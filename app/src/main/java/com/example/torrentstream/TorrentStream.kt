@@ -83,6 +83,8 @@ class TorrentStream(
         val peers: Int,
         val fileProgress: Float,
         val bufferedAheadBytes: Long,
+        val state: String = "",
+        val tracker: String? = null,
     )
 
     fun stats(): Stats {
@@ -100,6 +102,8 @@ class TorrentStream(
             peers = st.numPeers(),
             fileProgress = if (wanted > 0) st.totalWantedDone().toFloat() / wanted else 0f,
             bufferedAheadBytes = max(0, bufferedEnd - readPosition),
+            state = runCatching { st.state().name.lowercase().replace('_', ' ') }.getOrDefault(""),
+            tracker = TorrentEngine.trackerMessage(infoHash),
         )
     }
 

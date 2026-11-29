@@ -15,6 +15,7 @@ import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
+import org.libtorrent4j.alerts.TorrentAlert
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -45,6 +46,7 @@ object TorrentEngine {
     /** info-hash hex → handle, for every torrent this app has added. */
     private val managed = ConcurrentHashMap<String, TorrentHandle>()
     private val trackersByHash = ConcurrentHashMap<String, List<String>>()
+    private val trackerMessages = ConcurrentHashMap<String, String>()
 
     lateinit var saveDir: File
         private set
@@ -63,8 +65,17 @@ object TorrentEngine {
         session.addListener(object : AlertListener {
             override fun types(): IntArray? = null // all alerts
             override fun alert(alert: Alert<*>) {
-                if (alert.type() == AlertType.PIECE_FINISHED) {
-                    pieceLock.withLock { pieceFinished.signalAll() }
+                when (alert.type()) {
+                    AlertType.PIECE_FINISHED -> pieceLock.withLock { pieceFinished.signalAll() }
+                    AlertType.TRACKER_ANNOUNCE,
+                    AlertType.TRACKER_REPLY,
+                    AlertType.TRACKER_WARNING,
+                    AlertType.TRACKER_ERROR -> {
+                        val ta = alert as? TorrentAlert<*> ?: return
+                        val hash = runCatching { ta.handle().infoHash().toHex() }.getOrNull() ?: return
+                        trackerMessages[hash] = redactPasskeys(alert.message())
+                    }
+                    else -> Unit
                 }
             }
         })
@@ -83,6 +94,13 @@ object TorrentEngine {
             if (shouldRestrict(ti, trackersByHash[hash].orEmpty(), s)) restrict(th)
         }
     }
+
+    /** Latest tracker announce result for a torrent (passkeys removed). */
+    fun trackerMessage(hash: String): String? = trackerMessages[hash]
+
+    private val hexKey = Regex("[0-9a-fA-F]{24,}")
+    private val queryKey = Regex("(?i)(passkey|pid|authkey|torrent_pass)=[^&\\s\"]+")
+    private fun redactPasskeys(s: String) = s.replace(queryKey, "$1=…").replace(hexKey, "…")
 
     /** Is this a private-tracker torrent (by flag, or by the user's host list)? */
     fun isPrivate(t: LoadedTorrent, s: AppSettings = Settings.current): Boolean =

@@ -89,7 +89,9 @@ class PlayerActivity : ComponentActivity() {
                     val s = withContext(Dispatchers.IO) { runCatching { stream.stats() }.getOrNull() }
                     if (s != null) {
                         status = "↓ ${formatBytes(s.downloadRate.toLong())}/s · ${s.peers} peers · " +
-                            "${formatBytes(s.bufferedAheadBytes)} ahead · ${(s.fileProgress * 100).toInt()}%"
+                            "${formatBytes(s.bufferedAheadBytes)} ahead · ${(s.fileProgress * 100).toInt()}%" +
+                            "\n${s.state}" +
+                            "\nTracker: ${s.tracker ?: "no response yet"}"
                     }
                     delay(1000)
                 }

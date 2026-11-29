@@ -50,12 +50,21 @@ data class AppSettings(
         return privateHostList().any { host == it || host.endsWith(".$it") }
     }
 
+    private companion object {
+        const val ALERT_MASK = (1 shl 0) or (1 shl 1) or (1 shl 2) or (1 shl 3) or (1 shl 4) or
+            (1 shl 6) or (1 shl 9) or (1 shl 22)
+    }
+
     fun toSettingsPack(): SettingsPack {
         val sp = SettingsPack()
         sp.setBoolean(settings_pack.bool_types.enable_dht.swigValue(), dhtOn)
         sp.setBoolean(settings_pack.bool_types.enable_lsd.swigValue(), lsdOn)
         sp.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), enableUpnp)
         sp.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), enableUpnp)
+
+        // Alert categories: error, peer, port mapping, storage, tracker, status,
+        // performance warnings, piece progress (needed for tracker messages and PIECE_FINISHED).
+        sp.setInteger(settings_pack.int_types.alert_mask.swigValue(), ALERT_MASK)
 
         sp.setInteger(settings_pack.int_types.upload_rate_limit.swigValue(), uploadLimitKBps * 1024)
         sp.setInteger(settings_pack.int_types.download_rate_limit.swigValue(), downloadLimitKBps * 1024)
