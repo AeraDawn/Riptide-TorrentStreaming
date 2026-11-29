@@ -47,11 +47,13 @@ class SeedService : Service() {
         )
         if (job == null) {
             job = scope.launch {
-                TorrentEngine.restoreSaved()
+                // After a crash, don't automatically resume torrents: if resuming is what
+                // crashes, that would crash the app again on every launch.
+                if (!CrashLog.previousRunCrashed) TorrentEngine.restoreSaved()
                 loop()
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private suspend fun CoroutineScope.loop() {

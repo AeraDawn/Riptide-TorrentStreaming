@@ -63,7 +63,9 @@ object TorrentEngine {
     val clientIdentity: String get() = "libtorrent ${runCatching { LibTorrent.version() }.getOrDefault("2.x")}"
 
     fun init(context: Context) {
-        saveDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads")
+        // App-private internal storage: libtorrent 2.x memory-maps files while writing, and
+        // mmap on Android's shared/external storage (FUSE) can crash the app with SIGBUS.
+        saveDir = File(context.filesDir, "downloads")
             .apply { mkdirs() }
 
         session.addListener(object : AlertListener {
@@ -101,9 +103,25 @@ object TorrentEngine {
     private fun ensureStarted() {
         if (started.compareAndSet(false, true)) {
             log("APP", "Starting libtorrent session ($clientIdentity)")
-            session.start(SessionParams(Settings.current.toSettingsPack()))
+            val params = SessionParams(Settings.current.toSettingsPack())
+            log("APP", "Disk I/O: ${usePosixDiskIo(params)}")
+            session.start(params)
             log("APP", "Session running: ${runCatching { session.isRunning }.getOrDefault(false)}")
         }
+    }
+
+    /**
+     * Prefer plain read/write file I/O over libtorrent's default memory-mapped I/O, which is
+     * crash-prone on Android. Looked up by name so the build doesn't depend on the exact API.
+     */
+    private fun usePosixDiskIo(params: SessionParams): String {
+        val candidates = listOf("setPosixDiskIO", "setPosixDiskIo", "posixDiskIO", "setPosixDiskIOConstructor")
+        for (name in candidates) {
+            val m = params.javaClass.methods.firstOrNull { it.name == name && it.parameterCount == 0 } ?: continue
+            return runCatching { m.invoke(params); "posix ($name)" }.getOrElse { "default (posix failed: ${it.message})" }
+        }
+        val available = params.javaClass.methods.map { it.name }.filter { "isk" in it || "IO" in it }.distinct()
+        return "default mmap (no posix option; methods: $available)"
     }
 
     // --- Diagnostics: recent libtorrent events, passkeys removed ---
