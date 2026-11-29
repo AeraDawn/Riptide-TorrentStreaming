@@ -74,6 +74,10 @@ object TorrentEngine {
                     pieceLock.withLock { pieceFinished.signalAll() }
                     return
                 }
+                // Per-block and per-peer chatter would push everything useful out of the log.
+                if (type.name.startsWith("BLOCK_") || type.name.startsWith("PEER_LOG") ||
+                    type == AlertType.STATE_UPDATE || type == AlertType.SESSION_STATS
+                ) return
                 log(type.name, runCatching { alert.message() }.getOrDefault(""))
                 when (type) {
                     AlertType.TRACKER_ANNOUNCE,
@@ -82,7 +86,11 @@ object TorrentEngine {
                     AlertType.TRACKER_ERROR -> {
                         val ta = alert as? TorrentAlert<*> ?: return
                         val hash = runCatching { ta.handle().infoHash().toHex() }.getOrNull() ?: return
-                        trackerMessages[hash] = redactPasskeys(alert.message())
+                        val msg = redactPasskeys(alert.message())
+                        // With no IPv6 internet, libtorrent skips each tracker's IPv6 announce.
+                        // That's harmless, so don't let it replace a real IPv4 reply.
+                        val unreachableSkip = "skipping tracker announce (unreachable)" in msg
+                        if (!unreachableSkip || trackerMessages[hash] == null) trackerMessages[hash] = msg
                     }
                     else -> Unit
                 }
