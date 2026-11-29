@@ -36,14 +36,28 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build debug APK
+      # The same key must sign every build, or Android refuses to update the installed app.
+      - name: Decode signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d -i > "$RUNNER_TEMP/release.jks"
+            echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV
+          else
+            echo "::warning::SIGNING_KEYSTORE_B64 secret not set: this APK uses a temporary key and won't install over earlier builds."
+          fi
+
+      - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleRelease --stacktrace
 
       - name: Rename APK
-        run: cp "${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk" TorrentStream.apk
+        run: cp "${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/app-release.apk" TorrentStream.apk
 
       # Publishes the APK as a release so you can download it straight to your phone
       - name: Publish release
