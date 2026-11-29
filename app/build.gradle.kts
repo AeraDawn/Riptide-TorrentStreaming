@@ -1,13 +1,13 @@
-// Set by GitHub Actions. Each build gets a higher versionCode so Android installs it as an update.
-val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-// Permanent signing key, decoded from the SIGNING_KEYSTORE_B64 repo secret by the workflow.
-val keystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")?.takeIf { java.io.File(it).exists() }
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Set by GitHub Actions. Each build gets a higher versionCode so Android installs it as an update.
+val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+// Permanent signing key, decoded from the SIGNING_KEYSTORE_B64 repo secret by the workflow.
+val keystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")?.takeIf { file(it).exists() }
 
 android {
     namespace = "com.example.torrentstream"
