@@ -1,0 +1,215 @@
+package com.example.torrentstream
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.libtorrent4j.AlertListener
+import org.libtorrent4j.LibTorrent
+import org.libtorrent4j.Priority
+import org.libtorrent4j.SessionHandle
+import org.libtorrent4j.SessionManager
+import org.libtorrent4j.SessionParams
+import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.alerts.Alert
+import org.libtorrent4j.alerts.AlertType
+import java.io.File
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/**
+ * App-wide wrapper around a single libtorrent session.
+ *
+ * Private-tracker behaviour:
+ *  - Torrents with the private flag: libtorrent itself never uses DHT, PEX or LSD for them,
+ *    and this app never adds extra trackers, so peers come only from the torrent's trackers.
+ *  - Torrents whose announce URL matches a host in Settings → "private tracker hosts", or
+ *    every torrent when private-only mode is on, also get DISABLE_DHT/LSD/PEX flags.
+ *  - Private-only mode additionally switches DHT and LSD off session-wide.
+ */
+object TorrentEngine {
+
+    private val session = SessionManager()
+    private val started = AtomicBoolean(false)
+
+    private val pieceLock = ReentrantLock()
+    private val pieceFinished = pieceLock.newCondition()
+
+    /** info-hash hex → handle, for every torrent this app has added. */
+    private val managed = ConcurrentHashMap<String, TorrentHandle>()
+    private val trackersByHash = ConcurrentHashMap<String, List<String>>()
+
+    lateinit var saveDir: File
+        private set
+
+    /** The stream the PlayerActivity should play. */
+    @Volatile
+    var currentStream: TorrentStream? = null
+        private set
+
+    val clientIdentity: String get() = "libtorrent ${runCatching { LibTorrent.version() }.getOrDefault("2.x")}"
+
+    fun init(context: Context) {
+        saveDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads")
+            .apply { mkdirs() }
+
+        session.addListener(object : AlertListener {
+            override fun types(): IntArray? = null // all alerts
+            override fun alert(alert: Alert<*>) {
+                if (alert.type() == AlertType.PIECE_FINISHED) {
+                    pieceLock.withLock { pieceFinished.signalAll() }
+                }
+            }
+        })
+    }
+
+    private fun ensureStarted() {
+        if (started.compareAndSet(false, true)) {
+            session.start(SessionParams(Settings.current.toSettingsPack()))
+        }
+    }
+
+    fun applySettings(s: AppSettings) {
+        if (started.get()) session.applySettings(s.toSettingsPack())
+        managed.filterValues { it.isValid }.forEach { (hash, th) ->
+            val ti = th.torrentFile() ?: return@forEach
+            if (shouldRestrict(ti, trackersByHash[hash].orEmpty(), s)) restrict(th)
+        }
+    }
+
+    /** Is this a private-tracker torrent (by flag, or by the user's host list)? */
+    fun isPrivate(t: LoadedTorrent, s: AppSettings = Settings.current): Boolean =
+        isPrivate(t.info, t.trackers, s)
+
+    private fun isPrivate(ti: TorrentInfo, trackers: List<String>, s: AppSettings) =
+        ti.isPrivate || trackers.any { s.matchesPrivateHost(it) }
+
+    private fun shouldRestrict(ti: TorrentInfo, trackers: List<String>, s: AppSettings) =
+        s.privateOnlyMode || isPrivate(ti, trackers, s)
+
+    private fun restrict(th: TorrentHandle) {
+        th.setFlags(TorrentFlags.DISABLE_DHT)
+        th.setFlags(TorrentFlags.DISABLE_LSD)
+        th.setFlags(TorrentFlags.DISABLE_PEX)
+    }
+
+    /** Resolve a magnet link to full torrent metadata (file list etc.) via DHT/trackers. */
+    suspend fun fetchMetadata(magnet: String): LoadedTorrent = withContext(Dispatchers.IO) {
+        ensureStarted()
+        if (Settings.current.dhtOn) {
+            // Give the DHT a moment to bootstrap; magnets without trackers depend on it.
+            val dhtDeadline = System.currentTimeMillis() + 10_000
+            while (session.stats().dhtNodes() < 10 && System.currentTimeMillis() < dhtDeadline) {
+                delay(250)
+            }
+        }
+        val bytes = session.fetchMagnet(magnet, 120, saveDir)
+            ?: throw IOException(
+                "Couldn't get torrent metadata from peers (timed out). " +
+                    "For private trackers, download the .torrent file instead."
+            )
+        LoadedTorrent.from(bytes, LoadedTorrent.magnetTrackers(magnet))
+    }
+
+    fun parseTorrentFile(bytes: ByteArray): LoadedTorrent = LoadedTorrent.from(bytes)
+
+    /** Add [ti] if it isn't in the session yet, with only [wanted] files enabled. */
+    private suspend fun addOrFind(t: LoadedTorrent, wanted: Map<Int, Priority>): TorrentHandle {
+        ensureStarted()
+        val ti = t.info
+        val hash = TorrentStore.hashOf(ti)
+        var handle = session.find(ti.infoHash())
+        if (handle == null || !handle.isValid) {
+            session.download(ti, saveDir)
+            val deadline = System.currentTimeMillis() + 15_000
+            while (System.currentTimeMillis() < deadline) {
+                handle = session.find(ti.infoHash())
+                if (handle != null && handle.isValid) break
+                delay(100)
+            }
+        }
+        val th = handle?.takeIf { it.isValid } ?: throw IOException("libtorrent didn't accept the torrent")
+
+        trackersByHash[hash] = t.trackers
+        if (shouldRestrict(ti, t.trackers, Settings.current)) restrict(th)
+        th.prioritizeFiles(Array(ti.numFiles()) { wanted[it] ?: Priority.IGNORE })
+        th.resume()
+        managed[hash] = th
+        return th
+    }
+
+    /**
+     * Download only the chosen file (plus any you streamed before from this torrent, so
+     * they keep seeding), in playback order, and return a stream the player can read
+     * while it downloads.
+     */
+    suspend fun openStream(t: LoadedTorrent, fileIndex: Int): TorrentStream =
+        withContext(Dispatchers.IO) {
+            currentStream?.release()
+            val ti = t.info
+            TorrentStore.remember(t, fileIndex)
+            val hash = TorrentStore.hashOf(ti)
+            val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }
+                .associateWith { Priority.DEFAULT } + (fileIndex to Priority.TOP_PRIORITY)
+
+            val th = addOrFind(t, wanted)
+            th.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+            TorrentStream(th, ti, fileIndex, hash, saveDir).also { currentStream = it }
+        }
+
+    /** Re-add torrents from previous runs that haven't reached their seeding target. */
+    suspend fun restoreSaved() = withContext(Dispatchers.IO) {
+        for (e in TorrentStore.all()) {
+            if (e.done || managed[e.hash]?.isValid == true || e.files.isEmpty()) continue
+            runCatching { addOrFind(e.torrent, e.files.associateWith { Priority.DEFAULT }) }
+        }
+    }
+
+    fun managedTorrents(): Map<String, TorrentHandle> = managed.filterValues { it.isValid }
+
+    /** Called when playback ends and the user doesn't want to keep seeding. */
+    fun stopSharing(hash: String) {
+        managed[hash]?.takeIf { it.isValid }?.pause()
+    }
+
+    fun stopAll() {
+        managed.values.filter { it.isValid }.forEach { it.pause() }
+    }
+
+    /** Block the calling (player loader) thread until [piece] is downloaded and verified. */
+    internal fun awaitPiece(handle: TorrentHandle, piece: Int, isClosed: () -> Boolean) {
+        while (!handle.havePiece(piece)) {
+            if (isClosed() || Thread.currentThread().isInterrupted) {
+                throw InterruptedIOException("Stream closed while waiting for piece $piece")
+            }
+            try {
+                // Woken by PIECE_FINISHED; the timeout covers a missed signal.
+                pieceLock.withLock { pieceFinished.await(250, TimeUnit.MILLISECONDS) }
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw InterruptedIOException("Interrupted while waiting for piece $piece")
+            }
+        }
+    }
+
+    fun clearCurrentStream() {
+        currentStream?.release()
+        currentStream = null
+    }
+
+    /** Remove all torrents and delete everything downloaded so far. */
+    fun clearDownloads() {
+        clearCurrentStream()
+        val all = managed.values.toList().also { managed.clear(); trackersByHash.clear() }
+        all.filter { it.isValid }.forEach { session.remove(it, SessionHandle.DELETE_FILES) }
+        TorrentStore.clear()
+        saveDir.listFiles()?.forEach { it.deleteRecursively() }
+    }
+}
