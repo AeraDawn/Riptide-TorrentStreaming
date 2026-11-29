@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.libtorrent4j.AlertListener
+import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.LibTorrent
 import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionHandle
@@ -200,9 +201,17 @@ object TorrentEngine {
         val th = handle?.takeIf { it.isValid } ?: throw IOException("libtorrent didn't accept the torrent")
 
         trackersByHash[hash] = t.trackers
+        // libtorrent 2.1 doesn't take announce URLs from the .torrent's metadata, so add them here
+        // (read from the file / magnet ourselves). Without this, trackers are never contacted.
+        var added = 0
+        for (url in t.trackers) {
+            if (runCatching { th.addTracker(AnnounceEntry(url)) }.isSuccess) added++
+        }
+        log("APP", "Added $added of ${t.trackers.size} trackers to ${hash.take(8)}")
         if (shouldRestrict(ti, t.trackers, Settings.current)) restrict(th)
         th.prioritizeFiles(Array(ti.numFiles()) { wanted[it] ?: Priority.IGNORE })
         th.resume()
+        runCatching { th.forceReannounce() }
         managed[hash] = th
         return th
     }
