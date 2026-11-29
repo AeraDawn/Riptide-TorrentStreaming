@@ -19,6 +19,9 @@ import org.libtorrent4j.alerts.TorrentAlert
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -65,8 +68,13 @@ object TorrentEngine {
         session.addListener(object : AlertListener {
             override fun types(): IntArray? = null // all alerts
             override fun alert(alert: Alert<*>) {
-                when (alert.type()) {
-                    AlertType.PIECE_FINISHED -> pieceLock.withLock { pieceFinished.signalAll() }
+                val type = alert.type()
+                if (type == AlertType.PIECE_FINISHED) {
+                    pieceLock.withLock { pieceFinished.signalAll() }
+                    return
+                }
+                log(type.name, runCatching { alert.message() }.getOrDefault(""))
+                when (type) {
                     AlertType.TRACKER_ANNOUNCE,
                     AlertType.TRACKER_REPLY,
                     AlertType.TRACKER_WARNING,
@@ -83,8 +91,44 @@ object TorrentEngine {
 
     private fun ensureStarted() {
         if (started.compareAndSet(false, true)) {
+            log("APP", "Starting libtorrent session ($clientIdentity)")
             session.start(SessionParams(Settings.current.toSettingsPack()))
+            log("APP", "Session running: ${runCatching { session.isRunning }.getOrDefault(false)}")
         }
+    }
+
+    // --- Diagnostics: recent libtorrent events, passkeys removed ---
+    private val events = ArrayDeque<String>()
+    private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+    private fun log(tag: String, message: String) = synchronized(events) {
+        events.addLast("${timeFormat.format(Date())} $tag: ${redactPasskeys(message).take(400)}")
+        while (events.size > 300) events.removeFirst()
+    }
+
+    fun diagnostics(): String = buildString {
+        appendLine("Client: $clientIdentity")
+        appendLine("Session started: ${started.get()}")
+        if (started.get()) {
+            appendLine("DHT nodes: ${runCatching { session.stats().dhtNodes() }.getOrDefault(-1)}")
+        }
+        val s = Settings.current
+        appendLine(
+            "Settings: privateOnly=${s.privateOnlyMode} dht=${s.dhtOn} lsd=${s.lsdOn} " +
+                "upnp=${s.enableUpnp} encryption=${s.encryption} port=${s.listenPort.takeIf { it > 0 } ?: "auto"}"
+        )
+        for ((hash, th) in managedTorrents()) {
+            val st = runCatching { th.status() }.getOrNull()
+            val hosts = trackersByHash[hash].orEmpty()
+                .mapNotNull { runCatching { java.net.URI(it).host }.getOrNull() }.distinct()
+            appendLine(
+                "Torrent ${hash.take(8)}: state=${st?.state()} peers=${st?.numPeers()} " +
+                    "seeds=${st?.numSeeds()} down=${st?.downloadRate()}B/s trackers=$hosts"
+            )
+            appendLine("  Last tracker message: ${trackerMessages[hash] ?: "none"}")
+        }
+        appendLine("--- Recent events (oldest first) ---")
+        synchronized(events) { events.forEach { appendLine(it) } }
     }
 
     fun applySettings(s: AppSettings) {

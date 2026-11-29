@@ -121,6 +121,12 @@ class MainActivity : ComponentActivity() {
 private fun MainScreen(vm: MainViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+    if (showDiagnostics) {
+        BackHandler { showDiagnostics = false }
+        DiagnosticsScreen(onClose = { showDiagnostics = false })
+        return
+    }
     if (showSettings) {
         BackHandler { showSettings = false }
         SettingsScreen(onClose = { showSettings = false })
@@ -141,6 +147,7 @@ private fun MainScreen(vm: MainViewModel) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("TorrentStream", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showDiagnostics = true }) { Text("Diagnostics") }
                 TextButton(onClick = { showSettings = true }) { Text("Settings") }
             }
 
