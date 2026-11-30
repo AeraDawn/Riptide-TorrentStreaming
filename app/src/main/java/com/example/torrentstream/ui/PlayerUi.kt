@@ -174,7 +174,8 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
     // Pause the phone the moment a cast begins (while the TV connects, too), so it never
     // plays on both screens or keeps going while the TV gets ready.
     LaunchedEffect(castState) {
-        if (castState is CastManager.State.Casting || castState is CastManager.State.Connecting) c.player.pause()
+        if (castState is CastManager.State.Casting || castState is CastManager.State.Connecting) c.suspendForCast()
+        else c.readyAfterCast() // a failed or cancelled cast: make the phone playable again
     }
 
     val buffering = c.playbackState == Player.STATE_BUFFERING || c.playbackState == Player.STATE_IDLE
@@ -390,8 +391,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
 
         if (casting) {
             CastingOverlay(c, castState, onBack) { local ->
-                c.seekTo(local)
-                c.player.play()
+                c.resumeAfterCast(local)
             }
         }
 

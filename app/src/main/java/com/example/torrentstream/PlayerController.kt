@@ -206,6 +206,38 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         ioScope.launch { runCatching { Library.saveProgress(v, pos, dur) } }
     }
 
+    private var castSuspended = false
+
+    /**
+     * While a TV plays, stop this phone's player completely. A paused player keeps buffering,
+     * and its reads would pull the torrent's downloading back to where the phone stopped,
+     * fighting the TV's conversion (slow starts, skips that never arrive).
+     */
+    fun suspendForCast() {
+        if (castSuspended) return
+        castSuspended = true
+        saveProgress()
+        player.pause()
+        player.stop()
+    }
+
+    /** Cast ended without handing back a position: just make the phone player usable again. */
+    fun readyAfterCast() {
+        if (!castSuspended) return
+        castSuspended = false
+        player.prepare()
+    }
+
+    /** Back from the TV: pick up on the phone where the TV got to. */
+    fun resumeAfterCast(positionMs: Long) {
+        if (castSuspended) {
+            castSuspended = false
+            player.prepare()
+        }
+        player.seekTo(positionMs)
+        player.play()
+    }
+
     fun togglePlay() {
         when {
             playbackState == Player.STATE_ENDED -> { player.seekTo(0); player.play() }
