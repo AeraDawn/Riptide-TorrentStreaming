@@ -66,7 +66,7 @@ fun AddSheet(onDismiss: () -> Unit) {
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Palette.Night,
         dragHandle = {
-            Box(Modifier.padding(top = 10.dp).size(width = 40.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Palette.Haze))
+            Box(Modifier.padding(top = 10.dp).size(width = 40.dp, height = 4.dp).clip(RoundedCornerShape(r(2))).background(Palette.Haze))
         },
     ) {
         Column(
@@ -97,7 +97,7 @@ fun AddSheet(onDismiss: () -> Unit) {
                     ) {
                         Text(s.message, style = MaterialTheme.typography.titleSmall)
                         LinearProgressIndicator(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(r(4))),
                             color = Palette.Coral,
                             trackColor = Palette.Haze,
                         )
@@ -107,7 +107,7 @@ fun AddSheet(onDismiss: () -> Unit) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(r(14)))
                                     .background(MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -130,7 +130,7 @@ fun AddSheet(onDismiss: () -> Unit) {
                             onValueChange = { magnet = it },
                             placeholder = { Text("magnet:?xt=urn:btih:…") },
                             singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(r(16)),
                             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze),
                             trailingIcon = {
                                 Icon(

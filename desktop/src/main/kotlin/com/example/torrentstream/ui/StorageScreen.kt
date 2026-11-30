@@ -112,7 +112,7 @@ fun StorageScreen(onBack: () -> Unit) {
                         .fillMaxWidth()
                         .animateItem()
                         .entrance(i)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(r(16)))
                         .background(Palette.Night)
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,

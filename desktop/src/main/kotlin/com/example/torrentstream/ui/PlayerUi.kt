@@ -315,7 +315,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 90.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(r(14)))
                     .background(Color.Black.copy(alpha = 0.6f))
                     .padding(horizontal = 18.dp, vertical = 8.dp),
             )
@@ -328,7 +328,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     .align(Alignment.BottomStart)
                     .safeDrawingPadding()
                     .padding(start = 24.dp, bottom = 120.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(r(14)))
                     .background(Palette.Dusk.copy(alpha = 0.92f))
                     .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -340,7 +340,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     color = Palette.Coral,
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(r(10)))
                         .bouncyClickable { c.seekTo(0); c.resumedFrom = null }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
@@ -357,9 +357,9 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     .align(Alignment.Center)
                     .widthIn(max = 460.dp)
                     .padding(24.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(r(22)))
                     .background(Palette.Night.copy(alpha = 0.96f))
-                    .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f), RoundedCornerShape(22.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f), RoundedCornerShape(r(22)))
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -382,7 +382,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     .align(Alignment.Center)
                     .widthIn(max = 460.dp)
                     .padding(24.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(r(22)))
                     .background(Palette.Night.copy(alpha = 0.97f))
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -540,7 +540,7 @@ private fun TorrentSeekBar(
                 modifier = Modifier
                     .offset(x = (barWidth * dragFraction - 34.dp).coerceIn(0.dp, barWidth - 68.dp), y = (-34).dp)
                     .width(68.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(r(10)))
                     .background(BrandGradientH)
                     .padding(vertical = 5.dp),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -712,7 +712,7 @@ private fun LevelMeter(isVolume: Boolean, value: Float, modifier: Modifier = Mod
     val animated by animateFloatAsState(value, spring(stiffness = 960f), label = "lvl")
     Column(
         modifier
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(r(24)))
             .background(Color.Black.copy(alpha = 0.55f))
             .padding(horizontal = 12.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -756,9 +756,9 @@ private fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
     Column(
         modifier
             .width(320.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(r(22)))
             .background(Palette.Night.copy(alpha = 0.95f))
-            .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+            .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(22)))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -775,7 +775,7 @@ private fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
                 Modifier
                     .weight(1f)
                     .height(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(r(14)))
                     .background(Palette.Text.copy(alpha = 0.12f))
                     .bouncyClickable { cancelled = true; c.playNext() },
                 contentAlignment = Alignment.CenterStart,
@@ -845,7 +845,7 @@ private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(r(14)))
             .background(if (selected) Palette.Coral.copy(alpha = 0.14f) else Color.Transparent)
             .bouncyClickable(pressedScale = 0.97f, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -895,7 +895,7 @@ private fun CastPicker(c: PlayerController, onClose: () -> Unit) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(r(14)))
                 .bouncyClickable(pressedScale = 0.97f) {
                     val media = c.castMedia()
                     if (media == null) {

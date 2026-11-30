@@ -68,10 +68,10 @@ fun TabBar(current: String?, modifier: Modifier = Modifier, onSelect: (String) -
             Modifier
                 .fillMaxWidth()
                 .height(64.dp)
-                .shadow(18.dp, RoundedCornerShape(24.dp), clip = false)
-                .clip(RoundedCornerShape(24.dp))
+                .shadow(18.dp, RoundedCornerShape(r(24)), clip = false)
+                .clip(RoundedCornerShape(r(24)))
                 .background(Palette.Night.copy(alpha = 0.97f))
-                .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
+                .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(24)))
                 .padding(6.dp)
         ) {
             val slot = maxWidth / Tabs.size
@@ -81,7 +81,7 @@ fun TabBar(current: String?, modifier: Modifier = Modifier, onSelect: (String) -
                     .offset(x = x)
                     .width(slot)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(r(18)))
                     .background(BrandGradientH)
             )
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly) {

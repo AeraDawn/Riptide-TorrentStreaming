@@ -288,9 +288,9 @@ private fun SearchField(value: String, focus: androidx.compose.ui.focus.FocusReq
         Modifier
             .fillMaxWidth()
             .height(50.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(r(16)))
             .background(Palette.Text.copy(alpha = 0.07f))
-            .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+            .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(16)))
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -327,7 +327,7 @@ private fun KindSwitch(selected: String, modifier: Modifier = Modifier, onSelect
     BoxWithConstraints(
         modifier
             .height(44.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(r(14)))
             .background(Palette.Text.copy(alpha = 0.07f))
             .padding(4.dp)
     ) {
@@ -339,7 +339,7 @@ private fun KindSwitch(selected: String, modifier: Modifier = Modifier, onSelect
                 .offset(x = offset)
                 .width(segment)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(11.dp))
+                .clip(RoundedCornerShape(r(11)))
                 .background(BrandGradientH)
         )
         Row(Modifier.fillMaxSize()) {
@@ -422,7 +422,7 @@ private fun PosterTile(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .sharedBounds("poster-${media.id}", durationMs = 170) // the trip back home: quick
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(r(16)))
                 .then(if (loading) Modifier.shimmer() else Modifier)
         ) {
             PosterImage(media, Modifier.fillMaxSize())
@@ -458,7 +458,7 @@ private fun PosterTile(
 private fun TileBadge(text: String, modifier: Modifier = Modifier, highlight: Boolean = false) {
     Box(
         modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(r(8)))
             .background(if (highlight) BrandGradientH else Brush.linearGradient(listOf(Palette.Scrim.copy(alpha = 0.72f), Palette.Scrim.copy(alpha = 0.72f))))
             .padding(horizontal = 7.dp, vertical = 3.dp)
     ) {
@@ -475,7 +475,7 @@ private fun ContinueCard(video: VideoEntity, media: MediaEntity, modifier: Modif
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(r(18)))
         ) {
             PosterImage(media, Modifier.fillMaxSize(), textSize = 14)
             NetImage(video.stillUrl ?: media.backdropUrl, Modifier.fillMaxSize())
@@ -524,7 +524,7 @@ private fun EmptyLibrary(onAdd: () -> Unit) {
             Modifier
                 .graphicsLayer { translationY = with(density) { y.dp.toPx() } }
                 .size(96.dp)
-                .clip(RoundedCornerShape(30.dp))
+                .clip(RoundedCornerShape(r(30)))
                 .background(BrandGradient),
             contentAlignment = Alignment.Center,
         ) {

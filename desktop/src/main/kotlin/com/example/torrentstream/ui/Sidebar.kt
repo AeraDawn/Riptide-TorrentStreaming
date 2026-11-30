@@ -95,7 +95,7 @@ fun Sidebar(current: Screen, onSelect: (Screen) -> Unit, onAdd: () -> Unit) {
         ) {
             if (wide) Wordmark(Modifier.padding(start = 6.dp, bottom = 18.dp))
             else Box(Modifier.fillMaxWidth().padding(bottom = 18.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(BrandGradient).aeroGloss(), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(36.dp).clip(RoundedCornerShape(r(11))).background(BrandGradient).aeroGloss(), contentAlignment = Alignment.Center) {
                     Text("TS", color = Color.White, style = MaterialTheme.typography.labelLarge)
                 }
             }
@@ -110,7 +110,7 @@ fun Sidebar(current: Screen, onSelect: (Screen) -> Unit, onAdd: () -> Unit) {
             val seeding by SeedService.status.collectAsState()
             seeding?.let { line ->
                 if (wide) Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Text.copy(alpha = 0.05f)).padding(10.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(r(14))).background(Palette.Text.copy(alpha = 0.05f)).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.CloudUpload, null, tint = Palette.Mint, modifier = Modifier.size(18.dp))
@@ -121,7 +121,7 @@ fun Sidebar(current: Screen, onSelect: (Screen) -> Unit, onAdd: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             if (wide) GradientButton("Add torrent", Modifier.fillMaxWidth(), icon = Icons.Rounded.Add, onClick = onAdd)
             else Box(
-                Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(16.dp)).background(BrandGradientH).aeroGloss().bouncyClickable(onClick = onAdd),
+                Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(r(16))).background(BrandGradientH).aeroGloss().bouncyClickable(onClick = onAdd),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.Add, "Add torrent", tint = Color.White) }
         }
@@ -135,7 +135,7 @@ private fun SideItem(label: String, icon: ImageVector, selected: Boolean, wide: 
         Modifier
             .fillMaxWidth()
             .height(46.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(r(14)))
             .background(bg)
             .bouncyClickable(pressedScale = 0.96f, onClick = onClick)
             .padding(horizontal = 12.dp),
@@ -167,9 +167,9 @@ fun ToastHost(modifier: Modifier = Modifier) {
             color = Palette.Text,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(r(16)))
                 .background(Palette.Dusk)
-                .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(16)))
                 .padding(horizontal = 18.dp, vertical = 12.dp),
         )
     }

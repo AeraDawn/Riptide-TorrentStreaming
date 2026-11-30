@@ -274,6 +274,7 @@ private fun AeroSky(modifier: Modifier, intensity: Float) {
 @Composable
 fun Aurora(modifier: Modifier = Modifier, intensity: Float = 1f) {
     if (!ThemeState.aurora) return
+    @Suppress("NAME_SHADOWING") val intensity = intensity * ThemeState.glow
     if (ThemeState.isAero) { AeroSky(modifier, intensity); return }
     if (ThemeState.isVapor) { VaporSky(modifier, intensity); return }
     if (ThemeState.isBlack) return // OLED: keep the background truly black
@@ -310,7 +311,7 @@ fun Wordmark(modifier: Modifier = Modifier) {
         Box(
             Modifier
                 .size(30.dp)
-                .clip(RoundedCornerShape(9.dp))
+                .clip(RoundedCornerShape(r(9)))
                 .background(BrandGradient),
             contentAlignment = Alignment.Center,
         ) {
@@ -434,7 +435,7 @@ fun GradientButton(
     Box(
         modifier
             .height(52.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(r(16)))
             .background(if (enabled) BrandGradientH else Brush.linearGradient(listOf(Palette.Haze, Palette.Haze)))
             .aeroGloss()
             .bouncyClickable(enabled = enabled && !loading, onClick = onClick)
@@ -460,9 +461,9 @@ fun GhostButton(text: String, icon: ImageVector? = null, modifier: Modifier = Mo
     Row(
         modifier
             .height(52.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(r(16)))
             .background(Palette.Text.copy(alpha = 0.07f))
-            .border(1.dp, Palette.Text.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
+            .border(1.dp, Palette.Text.copy(alpha = 0.1f), RoundedCornerShape(r(16)))
             .bouncyClickable(onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -497,7 +498,7 @@ fun RatingBadges(media: MediaEntity, modifier: Modifier = Modifier) {
             Box(Modifier.entrance(i)) {
                 when (kind) {
                     "imdb" -> Badge {
-                        Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFFF5C518)).padding(horizontal = 5.dp, vertical = 1.dp)) {
+                        Box(Modifier.clip(RoundedCornerShape(r(4))).background(Color(0xFFF5C518)).padding(horizontal = 5.dp, vertical = 1.dp)) {
                             Text("IMDb", color = Color.Black, fontWeight = FontWeight.Black, fontSize = 11.sp)
                         }
                         Spacer(Modifier.width(6.dp))
@@ -524,7 +525,7 @@ fun RatingBadges(media: MediaEntity, modifier: Modifier = Modifier) {
                             else -> Color(0xFFFF0000)
                         }
                         Badge {
-                            Box(Modifier.size(22.dp).clip(RoundedCornerShape(5.dp)).background(color), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(22.dp).clip(RoundedCornerShape(r(5))).background(color), contentAlignment = Alignment.Center) {
                                 Text(mc, color = Color.Black, fontWeight = FontWeight.Black, fontSize = 11.sp)
                             }
                             Spacer(Modifier.width(6.dp))
@@ -546,9 +547,9 @@ fun RatingBadges(media: MediaEntity, modifier: Modifier = Modifier) {
 private fun Badge(content: @Composable () -> Unit) {
     Row(
         Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(r(10)))
             .background(Palette.Text.copy(alpha = 0.07f))
-            .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+            .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(10)))
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }
@@ -560,10 +561,10 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(r(22)))
             .background(Palette.Night)
             .aeroGloss(0.5f)
-            .border(1.dp, when { ThemeState.isAero -> Color.White; ThemeState.isBlack -> Palette.Haze; else -> Palette.Text.copy(alpha = 0.07f) }, RoundedCornerShape(22.dp))
+            .border(1.dp, when { ThemeState.isAero -> Color.White; ThemeState.isBlack -> Palette.Haze; else -> Palette.Text.copy(alpha = 0.07f) }, RoundedCornerShape(r(22)))
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) { content() }

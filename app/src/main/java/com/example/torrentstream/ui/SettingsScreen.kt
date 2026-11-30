@@ -109,7 +109,7 @@ enum class SettingsSection(val key: String, val title: String) {
         }
 
     fun summary(s: AppSettings): String = when (this) {
-        APPEARANCE -> if (s.themeMode == "AERO" || s.themeMode == "VAPOR") modeLabel(s.themeMode) else "${modeLabel(s.themeMode)} · ${s.accent.lowercase().replaceFirstChar { it.uppercase() }} accent"
+        APPEARANCE -> if (Presets[s.themeMode]?.accent1 != null) modeLabel(s.themeMode) else "${modeLabel(s.themeMode)} · ${s.accent.lowercase().replaceFirstChar { it.uppercase() }} accent"
         PLAYER -> "${s.skipSeconds}s skip · ${speedLabel(s.defaultSpeed)} · ${if (s.autoPlayNext) "auto-play next" else "no auto-play"}"
         SUBTITLES -> if (s.subtitlesOn) "Subtitles on${s.subtitleLanguage.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}" else "Subtitles off by default"
         STREAMING -> "${s.readaheadMb} MB read-ahead · ${limitLabel(s.downloadLimitKBps)} down${if (s.wifiOnly) " · Wi-Fi only" else ""}"
@@ -132,7 +132,7 @@ enum class SettingsSection(val key: String, val title: String) {
     }
 }
 
-private fun modeLabel(m: String) = when (m) { "LIGHT" -> "Light"; "BLACK" -> "OLED black"; "AERO" -> "Frutiger Aero"; "VAPOR" -> "Vaporwave"; else -> "Dark" }
+private fun modeLabel(m: String) = Presets[m]?.name ?: "Dark"
 private fun speedLabel(v: Float) = if (v == 1f) "normal speed" else "${v}×"
 private fun limitLabel(kbps: Int) = when {
     kbps == 0 -> "unlimited"
@@ -168,15 +168,15 @@ fun SettingsHome(onBack: (() -> Unit)?, onOpen: (SettingsSection) -> Unit, botto
                     Modifier
                         .fillMaxWidth()
                         .entrance(i)
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(r(20)))
                         .background(Palette.Night)
-                        .border(1.dp, Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(20.dp))
+                        .border(1.dp, Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(20)))
                         .bouncyClickable(pressedScale = 0.97f) { onOpen(section) }
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
-                        Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(BrandGradient),
+                        Modifier.size(42.dp).clip(RoundedCornerShape(r(13))).background(BrandGradient),
                         contentAlignment = Alignment.Center,
                     ) { Icon(section.icon, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
                     Spacer(Modifier.width(14.dp))
@@ -243,21 +243,39 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
             when (section) {
                 SettingsSection.APPEARANCE -> {
                     Group("Theme") {
-                        Choice(
-                            listOf("DARK" to "Dark", "BLACK" to "OLED black", "LIGHT" to "Light", "AERO" to "Frutiger Aero", "VAPOR" to "Vaporwave"),
-                            s.themeMode,
-                            icons = mapOf("DARK" to Icons.Rounded.DarkMode, "BLACK" to Icons.Rounded.Nightlight, "LIGHT" to Icons.Rounded.LightMode, "AERO" to Icons.Rounded.BubbleChart, "VAPOR" to Icons.Rounded.WbTwilight),
-                        ) { preview(s.copy(themeMode = it)) }
-                        Hint("OLED black is true black throughout (no glow), so OLED pixels switch off and save battery. Frutiger Aero brings back glossy glass, sky and bubbles; Vaporwave is neon pink and cyan over a retro grid. The app ignores the phone's own light/dark setting, and the player always stays dark.")
+                        ThemePicker(s.themeMode) { preview(s.copy(themeMode = it)) }
+                        Hint("OLED black is true black throughout (no glow), so OLED pixels switch off. Frutiger Aero brings back glossy glass, sky and bubbles; Vaporwave is neon pink and cyan over a retro grid. Themes ignore the system's light/dark setting, and the player follows the theme too.")
                     }
                     Group("Accent colour") {
-                        if (s.themeMode == "AERO") Hint("Frutiger Aero uses its own aqua and green.")
-                        else if (s.themeMode == "VAPOR") Hint("Vaporwave uses its own neon pink and cyan.")
-                        else AccentPicker(s.accent) { preview(s.copy(accent = it)) }
+                        val own = Presets[s.themeMode]?.accent1 != null
+                        if (own) Hint("${Presets[s.themeMode]?.name} uses its own colours. Pick Dark, OLED black, Light or Midnight blue to choose an accent.")
+                        else {
+                            AccentPicker(s.accent) { preview(s.copy(accent = it)) }
+                            if (s.accent == "CUSTOM") {
+                                Label("Custom colour")
+                                HueSlider(s.customHue) { preview(s.copy(customHue = it)) }
+                            }
+                        }
+                    }
+                    Group("Text & shapes") {
+                        Label("Font")
+                        Choice(listOf("DEFAULT" to "Default", "ROUNDED" to "Sans", "SERIF" to "Serif", "MONO" to "Mono"), s.fontStyle) { preview(s.copy(fontStyle = it)) }
+                        Label("Headings")
+                        Choice(listOf("BOLD" to "Bold", "LIGHT" to "Light & airy"), s.headingStyle) { preview(s.copy(headingStyle = it)) }
+                        Steps("Text size", listOf(0.85f, 0.9f, 1f, 1.1f, 1.2f, 1.3f), s.textScale, { "${(it * 100).toInt()}%" }) { preview(s.copy(textScale = it)) }
+                        Label("Corners")
+                        Choice(listOf("0.0" to "Square", "0.5" to "Subtle", "1.0" to "Rounded", "1.5" to "Extra round"), "%.1f".format(java.util.Locale.US, s.cornerScale)) {
+                            preview(s.copy(cornerScale = it.toFloat()))
+                        }
                     }
                     Group("Motion & effects") {
                         Toggle("Reduce motion", "Turns off drifting backgrounds, slow zooms and fly-in animations.", s.reduceMotion) { preview(s.copy(reduceMotion = it)) }
-                        Toggle("Background glow", "The soft colour glow behind the library and settings.", s.auroraGlow) { preview(s.copy(auroraGlow = it)) }
+                        Toggle("Background effect", "The theme's backdrop: glow, sky, or retro grid.", s.auroraGlow) { preview(s.copy(auroraGlow = it)) }
+                        if (s.auroraGlow) {
+                            Steps("Effect strength", listOf(0.4f, 0.7f, 1f, 1.3f, 1.6f), s.glowLevel, {
+                                when (it) { 0.4f -> "Faint"; 0.7f -> "Subtle"; 1f -> "Normal"; 1.3f -> "Strong"; else -> "Bold" }
+                            }) { preview(s.copy(glowLevel = it)) }
+                        }
                     }
                     Group("Library") {
                         Label("Poster size")
@@ -547,9 +565,10 @@ private fun <T> Steps(title: String, values: List<T>, current: T, label: (T) -> 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AccentPicker(selected: String, onSelect: (String) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AccentChoices.forEach { (key, c1, c2) ->
             val scale by animateFloatAsState(if (key == selected) 1.12f else 1f, spring(dampingRatio = 0.45f), label = "acc")
             Box(
@@ -592,7 +611,7 @@ private fun SubtitlePreview(s: AppSettings) {
         Modifier
             .fillMaxWidth()
             .height(90.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(r(14)))
             .background(Brush.linearGradient(listOf(Color(0xFF2B3A55), Color(0xFF6B4F3A)))),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -613,7 +632,7 @@ internal fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(r(14)))
             .background(Palette.Text.copy(alpha = 0.05f))
             .bouncyClickable(pressedScale = 0.97f, onClick = onClick)
             .padding(14.dp),
@@ -642,7 +661,7 @@ internal fun Field(
         label = { Text(label) },
         placeholder = { Text(placeholder, color = Palette.TextFaint) },
         singleLine = true,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(r(14)),
         keyboardOptions = KeyboardOptions(keyboardType = keyboard),
         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze, cursorColor = Palette.Coral),
         modifier = modifier,
@@ -657,7 +676,7 @@ internal fun KeyField(label: String, value: String, onChange: (String) -> Unit) 
         onValueChange = { onChange(it.trim()) },
         label = { Text(label) },
         singleLine = true,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(r(14)),
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
         trailingIcon = {
             Text(
@@ -670,4 +689,57 @@ internal fun KeyField(label: String, value: String, onChange: (String) -> Unit) 
         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze, cursorColor = Palette.Coral),
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+
+/** Grid of theme previews: each card shows the theme's background, a card and its accents. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThemePicker(selected: String, onSelect: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Presets.forEach { (key, t) ->
+            val on = key == selected
+            val a1 = Color(t.accent1 ?: 0xFFFF5C7A)
+            val a2 = Color(t.accent2 ?: 0xFF8B5CFF)
+            Column(
+                Modifier
+                    .width(104.dp)
+                    .bouncyClickable { onSelect(key) }
+                    .clip(RoundedCornerShape(r(14)))
+                    .background(Color(t.ink))
+                    .border(if (on) 2.5.dp else 1.dp, if (on) Palette.Coral else Color(t.haze), RoundedCornerShape(r(14)))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(r(8))).background(Color(t.night))) {
+                    Row(Modifier.align(Alignment.CenterStart).padding(start = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(a1))
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(a2))
+                    }
+                }
+                Box(Modifier.fillMaxWidth(0.7f).height(5.dp).clip(CircleShape).background(Brush.horizontalGradient(t.brand?.map { Color(it) } ?: listOf(a1, a2))))
+                Text(t.name, color = Color(t.text), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** A rainbow bar to pick the custom accent's hue. */
+@Composable
+private fun HueSlider(hue: Int, onChange: (Int) -> Unit) {
+    val colors = remember { (0..12).map { Color.hsv(it * 30f % 360f, 0.7f, 1f) } }
+    Box(Modifier.fillMaxWidth().height(34.dp)) {
+        Box(Modifier.fillMaxWidth().height(14.dp).align(Alignment.Center).clip(CircleShape).background(Brush.horizontalGradient(colors)))
+        androidx.compose.material3.Slider(
+            value = hue.toFloat(),
+            onValueChange = { onChange(it.toInt()) },
+            valueRange = 0f..359f,
+            colors = androidx.compose.material3.SliderDefaults.colors(
+                thumbColor = Color.hsv(hue.toFloat(), 0.7f, 1f),
+                activeTrackColor = Color.Transparent,
+                inactiveTrackColor = Color.Transparent,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }

@@ -65,7 +65,7 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(r(16)))
                 .background(Palette.Night)
                 .verticalScroll(rememberScrollState())
                 .horizontalScroll(rememberScrollState())

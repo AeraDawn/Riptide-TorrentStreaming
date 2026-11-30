@@ -110,7 +110,7 @@ fun MatchScreen(mediaId: Long, onBack: () -> Unit, onMatched: (Long) -> Unit, on
                 onValueChange = { query = it },
                 label = { Text("Title") },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(r(16)),
                 colors = fieldColors,
                 trailingIcon = { Icon(Icons.Rounded.Search, "Search", Modifier.bouncyClickable { search() }) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -126,7 +126,7 @@ fun MatchScreen(mediaId: Long, onBack: () -> Unit, onMatched: (Long) -> Unit, on
                     onValueChange = { year = it.filter(Char::isDigit).take(4) },
                     label = { Text("Year") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(r(14)),
                     colors = fieldColors,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { search() }),
@@ -160,9 +160,9 @@ fun MatchScreen(mediaId: Long, onBack: () -> Unit, onMatched: (Long) -> Unit, on
                             Modifier
                                 .fillMaxWidth()
                                 .entrance(i)
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(r(18)))
                                 .background(Palette.Night)
-                                .border(1.dp, Palette.Text.copy(alpha = 0.07f), RoundedCornerShape(18.dp))
+                                .border(1.dp, Palette.Text.copy(alpha = 0.07f), RoundedCornerShape(r(18)))
                                 .bouncyClickable(pressedScale = 0.97f, enabled = applying == null) {
                                     applying = r.id
                                     scope.launch {
@@ -181,7 +181,7 @@ fun MatchScreen(mediaId: Long, onBack: () -> Unit, onMatched: (Long) -> Unit, on
                                 Modifier
                                     .width(70.dp)
                                     .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(r(10)))
                                     .background(Palette.Dusk)
                             ) {
                                 NetImage(r.posterUrl, Modifier.fillMaxSize())

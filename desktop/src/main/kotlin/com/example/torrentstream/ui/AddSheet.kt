@@ -89,7 +89,7 @@ fun AddSheet(onDismiss: () -> Unit) {
                     ) {
                         Text(s.message, style = MaterialTheme.typography.titleSmall)
                         LinearProgressIndicator(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(r(4))),
                             color = Palette.Coral,
                             trackColor = Palette.Haze,
                         )
@@ -99,7 +99,7 @@ fun AddSheet(onDismiss: () -> Unit) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(r(14)))
                                     .background(MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -122,7 +122,7 @@ fun AddSheet(onDismiss: () -> Unit) {
                             onValueChange = { magnet = it },
                             placeholder = { Text("magnet:?xt=urn:btih:…") },
                             singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(r(16)),
                             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze),
                             trailingIcon = {
                                 Icon(
@@ -170,10 +170,10 @@ fun ModalCard(onDismiss: () -> Unit, width: androidx.compose.ui.unit.Dp = 520.dp
                 .widthIn(max = width)
                 .fillMaxWidth()
                 .padding(24.dp)
-                .clip(RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(r(28)))
                 .background(if (ThemeState.isAero) Palette.Dusk else Palette.Night)
                 .aeroGloss(0.4f)
-                .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(28.dp))
+                .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(28)))
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(top = 8.dp)
         ) { content() }

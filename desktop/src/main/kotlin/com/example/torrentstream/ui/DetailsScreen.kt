@@ -270,7 +270,7 @@ fun DetailsScreen(
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(r(14)))
                                     .background(Palette.Night)
                                     .bouncyClickable(pressedScale = 0.97f) { Playback.play(v) }
                                     .padding(14.dp),
@@ -448,8 +448,8 @@ private fun Hero(m: MediaEntity, scroll: Int) {
                     .width(190.dp)
                     .aspectRatio(2f / 3f)
                     .sharedBounds("poster-${m.id}")
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(r(16)))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(r(16)))
             ) { PosterImage(m, Modifier.fillMaxSize(), textSize = 14) }
             Spacer(Modifier.width(28.dp))
             Column(Modifier.weight(1f).padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -474,7 +474,7 @@ private fun MatchNotice(m: MediaEntity, matching: Boolean, onFixMatch: () -> Uni
         matching -> Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(r(16)))
                 .background(Palette.Night)
                 .shimmer()
                 .padding(16.dp),
@@ -499,9 +499,9 @@ private fun NoticeCard(icon: @Composable () -> Unit, title: String, body: String
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(r(18)))
             .background(Brush.linearGradient(listOf(Palette.Dusk, Palette.Night)))
-            .border(1.dp, Palette.Amber.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+            .border(1.dp, Palette.Amber.copy(alpha = 0.25f), RoundedCornerShape(r(18)))
             .padding(16.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -555,7 +555,7 @@ private fun EpisodeRow(
             Modifier
                 .width(148.dp)
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(r(12)))
         ) {
             PosterImage(m, Modifier.fillMaxSize(), textSize = 11)
             NetImage(v.stillUrl ?: m.backdropUrl, Modifier.fillMaxSize())
@@ -595,7 +595,7 @@ private fun SourceRow(t: TorrentEntity) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(r(14)))
             .background(Palette.Night)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -657,9 +657,9 @@ private fun SeasonCard(
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(r(18)))
             .background(Palette.Night)
-            .border(1.dp, Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(18.dp))
+            .border(1.dp, Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(18)))
             .bouncyClickable(pressedScale = 0.97f, onClick = onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -668,7 +668,7 @@ private fun SeasonCard(
             Modifier
                 .width(132.dp)
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(r(12)))
         ) {
             PosterImage(media, Modifier.fillMaxSize(), textSize = 11)
             NetImage(thumb ?: media.backdropUrl, Modifier.fillMaxSize())
