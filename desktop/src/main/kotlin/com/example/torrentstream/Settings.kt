@@ -29,6 +29,7 @@ data class AppSettings(
     val textScale: Float = 1f,
     val cornerScale: Float = 1f,
     val headingStyle: String = "BOLD",
+    val solidSearch: Boolean = false,
     /** Torrent search through the user's own Jackett or Prowlarr. */
     val searchBackend: String = "JACKETT",
     val searchUrl: String = "",
@@ -175,7 +176,7 @@ data class AppSettings(
     fun toJson(): String = JSONObject().apply {
         put("themeMode", themeMode); put("accent", accent); put("reduceMotion", reduceMotion)
         put("auroraGlow", auroraGlow); put("customHue", customHue); put("glowLevel", glowLevel.toDouble())
-        put("fontStyle", fontStyle); put("textScale", textScale.toDouble()); put("cornerScale", cornerScale.toDouble()); put("headingStyle", headingStyle)
+        put("fontStyle", fontStyle); put("textScale", textScale.toDouble()); put("cornerScale", cornerScale.toDouble()); put("headingStyle", headingStyle); put("solidSearch", solidSearch)
         put("searchBackend", searchBackend); put("searchUrl", searchUrl); put("searchApiKey", searchApiKey)
         put("searchDisabled", searchDisabled); put("searchVideoOnly", searchVideoOnly); put("searchMinSeeders", searchMinSeeders)
         put("searchSites", searchSites)
@@ -216,6 +217,7 @@ data class AppSettings(
                 textScale = j.optDouble("textScale", d.textScale.toDouble()).toFloat(),
                 cornerScale = j.optDouble("cornerScale", d.cornerScale.toDouble()).toFloat(),
                 headingStyle = j.optString("headingStyle", d.headingStyle),
+                solidSearch = j.optBoolean("solidSearch", d.solidSearch),
                 searchBackend = j.optString("searchBackend", d.searchBackend),
                 searchUrl = j.optString("searchUrl", d.searchUrl),
                 searchApiKey = j.optString("searchApiKey", d.searchApiKey),
@@ -344,5 +346,6 @@ object Settings {
         ThemeState.textScale = s.textScale
         ThemeState.corners = s.cornerScale
         ThemeState.headings = s.headingStyle
+        ThemeState.solidSearch = s.solidSearch
     }
 }

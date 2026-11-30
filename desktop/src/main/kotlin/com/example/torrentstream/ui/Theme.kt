@@ -48,6 +48,10 @@ object ThemeState {
     /** Text weight of headings: BOLD (default) or LIGHT. */
     var headings by mutableStateOf("BOLD")
     var forceDark by mutableStateOf(false)
+    /** "Solid search bars" setting. */
+    var solidSearch by mutableStateOf(false)
+    /** Search bars are solid when asked, and always in Vaporwave (its busy backdrop hurts legibility). */
+    val opaqueSearch: Boolean get() = solidSearch || isVapor
 
     val preset: ThemePreset get() = if (forceDark) Presets.getValue("DARK") else Presets[mode] ?: Presets.getValue("DARK")
     val isLight: Boolean get() = preset.light

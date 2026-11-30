@@ -313,8 +313,8 @@ private fun SearchField(value: String, focus: androidx.compose.ui.focus.FocusReq
             .fillMaxWidth()
             .height(50.dp)
             .clip(RoundedCornerShape(r(16)))
-            .background(Palette.Text.copy(alpha = 0.07f))
-            .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(16)))
+            .background(if (ThemeState.opaqueSearch) Palette.Sheet else Palette.Text.copy(alpha = 0.07f))
+            .border(1.dp, if (ThemeState.opaqueSearch) Palette.Haze else Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(16)))
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

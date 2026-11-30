@@ -114,7 +114,11 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                 shape = RoundedCornerShape(r(18)),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { run() }),
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze,
+                    focusedContainerColor = if (ThemeState.opaqueSearch) Palette.Sheet else androidx.compose.ui.graphics.Color.Transparent,
+                    unfocusedContainerColor = if (ThemeState.opaqueSearch) Palette.Sheet else androidx.compose.ui.graphics.Color.Transparent,
+                ),
                 trailingIcon = {
                     Box(Modifier.padding(end = 6.dp).clip(RoundedCornerShape(r(12))).background(BrandGradientH).bouncyClickable { run() }.padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text("Search", color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelLarge)

@@ -284,6 +284,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                     Group("Motion & effects") {
                         Toggle("Reduce motion", "Turns off drifting backgrounds, slow zooms and fly-in animations.", s.reduceMotion) { preview(s.copy(reduceMotion = it)) }
                         Toggle("Background effect", "The theme's backdrop: glow, sky, or retro grid.", s.auroraGlow) { preview(s.copy(auroraGlow = it)) }
+                        Toggle("Solid search bars", "Opaque search bars, easier to read over busy backgrounds (always on in Vaporwave).", s.solidSearch) { preview(s.copy(solidSearch = it)) }
                         if (s.auroraGlow) {
                             Steps("Effect strength", listOf(0.4f, 0.7f, 1f, 1.3f, 1.6f), s.glowLevel, {
                                 when (it) { 0.4f -> "Faint"; 0.7f -> "Subtle"; 1f -> "Normal"; 1.3f -> "Strong"; else -> "Bold" }
