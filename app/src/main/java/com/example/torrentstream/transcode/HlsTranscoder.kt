@@ -68,6 +68,16 @@ class HlsTranscoder(
     /** Completes once enough segments exist for a TV to start, or fails with a reason. */
     val ready = CompletableDeferred<Unit>()
 
+    /** Human-readable progress, shown while the TV waits. */
+    var onStatus: ((String) -> Unit)? = null
+    private fun status(msg: String) {
+        com.example.torrentstream.TorrentEngine.note("CONVERT", msg)
+        main.post { onStatus?.invoke(msg) }
+    }
+    @Volatile private var framesDrawn = 0L
+    @Volatile private var videoPackets = 0L
+    @Volatile private var audioPackets = 0L
+
     private val main = Handler(Looper.getMainLooper())
     private val muxer = TsMuxer(dir.apply { deleteRecursively(); mkdirs() })
     @Volatile private var stopped = false
@@ -87,7 +97,10 @@ class HlsTranscoder(
     private var audioInChannels = 2
 
     init {
-        muxer.onPlaylistUpdated = { count -> if (count >= 2 && !ready.isCompleted) ready.complete(Unit) }
+        muxer.onPlaylistUpdated = { count ->
+            if (count <= 3) status("Encoding: $count of 2 segments ready (frames $framesDrawn, video packets $videoPackets, audio packets $audioPackets)")
+            if (count >= 2 && !ready.isCompleted) ready.complete(Unit)
+        }
     }
 
     fun start() {
@@ -118,6 +131,7 @@ class HlsTranscoder(
     }
 
     private fun fail(message: String) {
+        status("Failed: $message")
         if (!ready.isCompleted) ready.completeExceptionally(IllegalStateException(message))
         stop()
     }
@@ -125,6 +139,7 @@ class HlsTranscoder(
     // ---------------- Player ----------------
 
     private fun startPlayer() {
+        status("Starting converter at ${startMs / 1000}s")
         val tee = TeeAudioProcessor(object : TeeAudioProcessor.AudioBufferSink {
             override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
                 if (audioEncoder == null) setUpAudioEncoder(sampleRateHz, channelCount)
@@ -156,6 +171,8 @@ class HlsTranscoder(
                 if (videoEncoder != null) return
                 val format = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }?.getTrackFormat(0) ?: return
                 if (format.width <= 0 || format.height <= 0) return
+                status("Source video: ${format.sampleMimeType} ${format.width}x${format.height}; audio: " +
+                    (tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }?.getTrackFormat(0)?.sampleMimeType ?: "none"))
                 setUpVideo(format.width, format.height, p)
             }
             override fun onPlayerError(error: PlaybackException) = fail("Couldn't convert this video: ${error.errorCodeName}")
@@ -199,6 +216,7 @@ class HlsTranscoder(
         }
         val input = enc.createInputSurface()
         enc.start()
+        status("Video encoder started: ${w}x$h, ${enc.name}")
         videoEncoder = enc
         thread(name = "video-drain") { drainVideo(enc) }
 
@@ -209,6 +227,7 @@ class HlsTranscoder(
             try {
                 val bridge = GlBridge(input, w, h, handler) { textureTimestampNs -> onFrame(textureTimestampNs) }
                 gl = bridge
+                status("Video pipeline ready; waiting for frames…")
                 main.post {
                     if (stopped) return@post
                     p.setVideoSurface(bridge.inputSurface)
@@ -222,6 +241,7 @@ class HlsTranscoder(
 
     /** Presentation time (µs from stream start) for a frame the player just rendered. */
     private fun onFrame(releaseTimeNs: Long): Long? {
+        if (++framesDrawn == 1L) status("First video frame received")
         val pts = frameTimes.remove(releaseTimeNs)
             ?: frameTimes.keys.minByOrNull { kotlin.math.abs(it - releaseTimeNs) }
                 ?.takeIf { kotlin.math.abs(it - releaseTimeNs) < 4_000_000 }?.let { frameTimes.remove(it) }
@@ -249,6 +269,7 @@ class HlsTranscoder(
                 if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
                     muxer.videoConfig = data
                 } else {
+                    if (++videoPackets == 1L) status("First encoded video frame")
                     muxer.writeVideo(data, info.presentationTimeUs, info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0)
                 }
             }
@@ -272,8 +293,10 @@ class HlsTranscoder(
             enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             enc.start()
             audioEncoder = enc
+            status("Audio encoder started: $sampleRate Hz, $channels ch in")
             thread(name = "audio-drain") { drainAudio(enc) }
         } catch (e: Exception) {
+            status("Audio encoder failed: ${e.message}")
             audioEncoder = null
         }
     }
@@ -327,6 +350,7 @@ class HlsTranscoder(
                 val data = ByteArray(info.size)
                 buf.position(info.offset)
                 buf.get(data)
+                if (++audioPackets == 1L) status("First encoded audio frame")
                 muxer.writeAudio(TsMuxer.adts(data, audioRate, 2), info.presentationTimeUs)
             }
             runCatching { enc.releaseOutputBuffer(index, false) }

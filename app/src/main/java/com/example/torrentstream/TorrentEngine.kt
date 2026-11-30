@@ -140,6 +140,9 @@ object TorrentEngine {
     private val events = ArrayDeque<String>()
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
 
+    /** Add a line to the diagnostics log from elsewhere in the app (casting, conversion). */
+    fun note(tag: String, message: String) = log(tag, message)
+
     private fun log(tag: String, message: String) = synchronized(events) {
         events.addLast("${timeFormat.format(Date())} $tag: ${redactPasskeys(message).take(400)}")
         while (events.size > 300) events.removeFirst()

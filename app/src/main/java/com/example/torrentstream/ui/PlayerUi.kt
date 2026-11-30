@@ -1019,6 +1019,12 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
                 color = Color.White,
                 style = MaterialTheme.typography.titleLarge,
             )
+            if (connecting) {
+                val step by CastManager.status.collectAsState()
+                step?.let {
+                    Text(it, color = Palette.Amber, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
             Text(
                 listOfNotNull(c.title, c.subtitle).joinToString("  ·  "),
                 color = Palette.TextDim,

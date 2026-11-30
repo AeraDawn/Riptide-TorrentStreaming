@@ -89,7 +89,9 @@ object CastManager {
         val dir = java.io.File(ctx.cacheDir, "hls/$id")
         val height = if (com.example.torrentstream.Settings.current.castQuality == "720") 720 else 1080
         val t = com.example.torrentstream.transcode.HlsTranscoder(ctx, stream, fromMs, dir, height)
+        t.onStatus = { status.value = it }
         transcoder = t
+        step("Converting for ${device.name} (${height}p) from ${fromMs / 1000}s")
         t.start()
         main.launch {
             try {
@@ -105,6 +107,7 @@ object CastManager {
                 return@launch
             }
             if (transcoder !== t) return@launch
+            step("Converted stream ready; sending it to ${device.name}…")
             val url = StreamServer.serveHls(ctx, id, dir) ?: run {
                 _state.value = State.Failed("Connect your phone to the same Wi-Fi as the TV to cast.")
                 return@launch
@@ -114,6 +117,7 @@ object CastManager {
                 Type.AIRPLAY -> playOnAirPlay(device, hls, converted = true)
                 Type.CHROMECAST -> {
                     pending = hls
+                    armWatchdog(30_000, "${device.name} didn't respond. Check the TV is on and on the same network, then try again.")
                     val session = castContext?.sessionManager?.currentCastSession
                     if (session != null && session.isConnected) loadOnCast(session)
                     else castRoutes.firstOrNull { "cast:${it.id}" == device.id }?.select()
@@ -143,6 +147,27 @@ object CastManager {
     val durationMs = MutableStateFlow(0L)
     val playing = MutableStateFlow(false)
 
+    /** What's happening right now while connecting/preparing (shown on the casting screen). */
+    val status = MutableStateFlow<String?>(null)
+    private fun step(msg: String) {
+        status.value = msg
+        com.example.torrentstream.TorrentEngine.note("CAST", msg)
+    }
+
+    /** Fail if the TV hasn't started playing within [ms]: no more endless spinners. */
+    private var watchdog: Job? = null
+    private fun armWatchdog(ms: Long, message: String) {
+        watchdog?.cancel()
+        watchdog = main.launch {
+            delay(ms)
+            if (_state.value is State.Connecting) {
+                step("Timed out: $message")
+                stopTranscoder()
+                _state.value = State.Failed(message)
+            }
+        }
+    }
+
     private var pending: Media? = null
     private var pollJob: Job? = null
 
@@ -164,9 +189,13 @@ object CastManager {
     }
 
     private val sessionListener = object : SessionManagerListener<CastSession> {
-        override fun onSessionStarted(session: CastSession, sessionId: String) = loadOnCast(session)
+        override fun onSessionStarted(session: CastSession, sessionId: String) {
+            step("Connected to ${session.castDevice?.friendlyName}; loading video…")
+            loadOnCast(session)
+        }
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) = loadOnCast(session)
         override fun onSessionStartFailed(session: CastSession, error: Int) {
+            step("Chromecast session failed: error $error")
             _state.value = State.Failed("Couldn't connect to the Chromecast (error $error).")
         }
         override fun onSessionEnded(session: CastSession, error: Int) {
@@ -295,6 +324,8 @@ object CastManager {
         converting = false
         offsetMs = 0
         stopTranscoder()
+        step("Casting ${media.fileName.ifEmpty { "video" }} directly to ${device.name}")
+        armWatchdog(30_000, "${device.name} didn't respond. Check the TV is on and on the same network, then try again.")
         // Leave any AirPlay session; a different Chromecast is swapped when its route is selected.
         air?.let { a -> main.launch(Dispatchers.IO) { a.stop() } }
         air = null
@@ -309,8 +340,12 @@ object CastManager {
                     return
                 }
                 val session = castContext?.sessionManager?.currentCastSession
-                if (session != null && session.isConnected && session.castDevice?.friendlyName == device.name) loadOnCast(session)
-                else route.select()
+                if (session != null && session.isConnected && session.castDevice?.friendlyName == device.name) {
+                    loadOnCast(session)
+                } else {
+                    step("Asking ${device.name} to start a cast session…")
+                    route.select()
+                }
             }
             Type.AIRPLAY -> {
                 playOnAirPlay(device, media, converted = false)
@@ -359,6 +394,7 @@ object CastManager {
                 .setCurrentTime(if (converting) 0 else media.startMs)
                 .build()
         ).setResultCallback { result ->
+            step("TV answered the load request: code ${result.status.statusCode} ${result.status.statusMessage.orEmpty()}")
             if (result.status.isSuccess) {
                 val name = session.castDevice?.friendlyName ?: "Chromecast"
                 _state.value = State.Casting(Device("cast:${session.castDevice?.deviceId}", name, Type.CHROMECAST, null), converting = converting)
