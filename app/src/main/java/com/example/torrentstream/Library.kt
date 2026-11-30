@@ -27,6 +27,7 @@ object Library {
 
     fun init(context: Context) {
         db = Room.databaseBuilder(context, LibraryDb::class.java, "library.db")
+            .addMigrations(MIGRATION_1_2)
             .fallbackToDestructiveMigration()
             .build()
     }
@@ -83,9 +84,10 @@ object Library {
             )
         })
 
-        if (existing?.tmdbId != null) {
-            scope.launch { runCatching { fetchEpisodes(existing.id, existing.tmdbId) } }
-        } else if (Settings.current.autoMatch && Metadata.hasTmdb()) {
+        val knownId = existing?.imdbId
+        if (existing != null && knownId != null) {
+            scope.launch { runCatching { fetchEpisodes(existing.id, Metadata.details(knownId, existing.kind)) } }
+        } else if (Settings.current.autoMatch) {
             scope.launch { autoMatch(mediaId) }
         }
         mediaId
@@ -101,7 +103,7 @@ object Library {
                 dao.updateMedia(m.copy(matchState = MatchState.UNMATCHED))
                 false
             } else {
-                applyMatch(mediaId, best.tmdbId, best.kind, manual = false)
+                applyMatch(mediaId, best.id, best.kind, manual = false)
                 true
             }
         } catch (e: Exception) {
@@ -111,52 +113,53 @@ object Library {
         }
     }
 
-    /** Match every item that hasn't been matched yet (e.g. after adding an API key). */
-    fun matchAllPending() {
+    /** Match items that haven't been identified. With [onlyNew], skip ones already tried. */
+    fun matchAllPending(onlyNew: Boolean = false) {
         scope.launch {
-            dao.allMediaNow().filter { it.tmdbId == null }.forEach { autoMatch(it.id) }
+            dao.allMediaNow()
+                .filter { it.imdbId == null && (!onlyNew || it.matchState == MatchState.PENDING) }
+                .forEach { autoMatch(it.id) }
         }
     }
 
     /** Re-fetch details and ratings for everything already matched. */
     fun refreshAll() {
         scope.launch {
-            dao.allMediaNow().filter { it.tmdbId != null }.forEach { m ->
+            dao.allMediaNow().forEach { m ->
+                val id = m.imdbId ?: return@forEach
                 matching.update { it + m.id }
-                runCatching { applyMatch(m.id, m.tmdbId!!, m.kind, manual = m.matchState == MatchState.MANUAL) }
+                runCatching { applyMatch(m.id, id, m.kind, manual = m.matchState == MatchState.MANUAL) }
                 matching.update { it - m.id }
             }
         }
     }
 
     /**
-     * Apply a TMDB match. If another library item already has this match, the two are merged
-     * and the surviving id is returned.
+     * Apply a match ([id] is an IMDb id). If another library item already has this match,
+     * the two are merged and the surviving id is returned.
      */
-    suspend fun applyMatch(mediaId: Long, tmdbId: Int, kind: String, manual: Boolean): Long = withContext(Dispatchers.IO) {
-        val d = Metadata.details(tmdbId, kind)
-        val r = d.imdbId?.let { runCatching { Metadata.ratings(it) }.getOrNull() }
+    suspend fun applyMatch(mediaId: Long, id: String, kind: String, manual: Boolean): Long = withContext(Dispatchers.IO) {
+        val d = Metadata.details(id, kind)
+        val r = runCatching { Metadata.ratings(id) }.getOrNull()
         val m = dao.mediaNow(mediaId) ?: return@withContext mediaId
         val updated = m.copy(
             kind = kind,
-            tmdbId = tmdbId,
+            imdbId = id,
             title = d.title,
-            year = d.year,
+            year = d.year ?: m.year,
             overview = d.overview,
-            tagline = d.tagline,
             posterUrl = d.posterUrl,
             backdropUrl = d.backdropUrl,
             genres = d.genres.joinToString(","),
             runtimeMin = d.runtimeMin,
-            tmdbRating = d.tmdbRating,
-            imdbId = d.imdbId,
             trailerKey = d.trailerKey,
-            imdbRating = r?.imdb ?: m.imdbRating,
+            awards = d.awards,
+            imdbRating = r?.imdb ?: d.imdbRating,
             rottenTomatoes = r?.rottenTomatoes ?: m.rottenTomatoes,
             metacritic = r?.metacritic ?: m.metacritic,
             matchState = if (manual) MatchState.MANUAL else MatchState.MATCHED,
         )
-        val dup = dao.findByTmdb(tmdbId, kind, mediaId)
+        val dup = dao.findByImdb(id, kind, mediaId)
         val targetId = if (dup != null) {
             dao.moveVideos(mediaId, dup.id)
             dao.deleteMedia(mediaId)
@@ -166,18 +169,15 @@ object Library {
             dao.updateMedia(updated)
             mediaId
         }
-        if (kind == Kind.SHOW) runCatching { fetchEpisodes(targetId, tmdbId) }
+        if (kind == Kind.SHOW) fetchEpisodes(targetId, d)
         targetId
     }
 
-    private suspend fun fetchEpisodes(mediaId: Long, tmdbId: Int) {
-        val videos = dao.videosForNow(mediaId)
-        for (season in videos.mapNotNull { it.season }.distinct()) {
-            val eps = runCatching { Metadata.season(tmdbId, season) }.getOrNull() ?: continue
-            videos.filter { it.season == season && it.episode != null }.forEach { v ->
-                eps.firstOrNull { it.episode == v.episode }?.let { e ->
-                    dao.updateVideo(v.copy(episodeTitle = e.title, episodeOverview = e.overview, stillUrl = e.stillUrl))
-                }
+    private suspend fun fetchEpisodes(mediaId: Long, d: Metadata.Details) {
+        if (d.episodes.isEmpty()) return
+        dao.videosForNow(mediaId).filter { it.episode != null }.forEach { v ->
+            d.episodes.firstOrNull { it.season == (v.season ?: 1) && it.episode == v.episode }?.let { e ->
+                dao.updateVideo(v.copy(episodeTitle = e.title, episodeOverview = e.overview, stillUrl = e.stillUrl))
             }
         }
     }

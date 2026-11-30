@@ -10,121 +10,100 @@ import java.net.URL
 import java.net.URLEncoder
 
 /**
- * TMDB (artwork, summaries, episodes, trailers, search) and OMDb (IMDb / Rotten Tomatoes /
- * Metacritic ratings). Both need a free API key, entered in Settings.
+ * Metadata with no setup: Cinemeta (Stremio's public IMDb-based catalog) provides artwork,
+ * summaries, genres, IMDb ratings, trailers and episode lists without any API key.
+ * OMDb is optional (free key by email) and adds Rotten Tomatoes and Metacritic scores.
  */
 object Metadata {
 
-    data class SearchResult(
-        val tmdbId: Int,
-        val kind: String,
-        val title: String,
-        val year: Int?,
-        val overview: String,
-        val posterUrl: String?,
-        val popularity: Double,
-        val rating: Double?,
-    )
+    private const val CINEMETA = "https://v3-cinemeta.strem.io"
 
-    data class Details(
-        val tmdbId: Int,
+    data class SearchResult(
+        /** IMDb id, e.g. "tt3718778". */
+        val id: String,
         val kind: String,
         val title: String,
         val year: Int?,
-        val overview: String?,
-        val tagline: String?,
         val posterUrl: String?,
-        val backdropUrl: String?,
-        val genres: List<String>,
-        val runtimeMin: Int?,
-        val tmdbRating: Double?,
-        val imdbId: String?,
-        val trailerKey: String?,
+        /** Search rank, higher is better. */
+        val rank: Double,
     )
 
     data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val stillUrl: String?)
 
+    data class Details(
+        val id: String,
+        val kind: String,
+        val title: String,
+        val year: Int?,
+        val overview: String?,
+        val posterUrl: String?,
+        val backdropUrl: String?,
+        val genres: List<String>,
+        val runtimeMin: Int?,
+        val imdbRating: String?,
+        val awards: String?,
+        val trailerKey: String?,
+        val episodes: List<Episode>,
+    )
+
     data class Ratings(val imdb: String?, val rottenTomatoes: String?, val metacritic: String?)
 
-    fun hasTmdb() = Settings.current.tmdbKey.isNotBlank()
     fun hasOmdb() = Settings.current.omdbKey.isNotBlank()
-
-    private fun poster(path: String?) = path?.let { "https://image.tmdb.org/t/p/w500$it" }
-    private fun backdrop(path: String?) = path?.let { "https://image.tmdb.org/t/p/w1280$it" }
-    private fun still(path: String?) = path?.let { "https://image.tmdb.org/t/p/w400$it" }
 
     private fun JSONObject.str(key: String): String? =
         if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() && it != "null" && it != "N/A" }
 
-    private fun encode(v: String) = URLEncoder.encode(v, "UTF-8")
+    private fun encode(v: String) = URLEncoder.encode(v, "UTF-8").replace("+", "%20")
 
-    private fun httpGet(url: String, headers: Map<String, String> = emptyMap()): String {
+    private fun cinemetaType(kind: String) = if (kind == Kind.SHOW) "series" else "movie"
+
+    /** Cinemeta gives small posters in lists; ask for the sharper size. */
+    private fun sharpen(url: String?) = url?.replace("/poster/small/", "/poster/medium/")
+
+    private fun httpGet(url: String): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 10_000
-            conn.readTimeout = 15_000
+            conn.readTimeout = 20_000
             conn.setRequestProperty("Accept", "application/json")
-            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
             val code = conn.responseCode
-            if (code !in 200..299) {
-                val body = runCatching { conn.errorStream?.bufferedReader()?.readText() }.getOrNull().orEmpty()
-                val msg = runCatching { JSONObject(body).optString("status_message") }.getOrNull()
-                throw IOException(
-                    when (code) {
-                        401 -> "The API key was rejected. Check it in Settings → Metadata."
-                        404 -> "Not found."
-                        else -> "HTTP $code ${msg.orEmpty()}".trim()
-                    }
-                )
-            }
+            if (code !in 200..299) throw IOException(if (code == 404) "Not found." else "Metadata service error (HTTP $code).")
             return conn.inputStream.bufferedReader().readText()
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun tmdb(path: String, params: Map<String, String> = emptyMap()): JSONObject {
-        val key = Settings.current.tmdbKey.trim()
-        if (key.isEmpty()) throw IOException("Add a TMDB API key in Settings → Metadata.")
-        // v4 "read access tokens" are long JWTs sent as a header; v3 keys are 32-char query params.
-        val bearer = key.length > 40
-        val query = (if (bearer) params else params + ("api_key" to key))
-            .entries.joinToString("&") { "${it.key}=${encode(it.value)}" }
-        val headers = if (bearer) mapOf("Authorization" to "Bearer $key") else emptyMap()
-        return JSONObject(httpGet("https://api.themoviedb.org/3$path?$query", headers))
-    }
-
     suspend fun search(query: String, kind: String?, year: Int?): List<SearchResult> = withContext(Dispatchers.IO) {
         val kinds = if (kind == null) listOf(Kind.MOVIE, Kind.SHOW) else listOf(kind)
         kinds.flatMap { k ->
-            val params = mutableMapOf("query" to query, "include_adult" to "false")
-            if (year != null) params[if (k == Kind.MOVIE) "year" else "first_air_date_year"] = year.toString()
-            val json = tmdb(if (k == Kind.MOVIE) "/search/movie" else "/search/tv", params)
-            val results = json.optJSONArray("results") ?: JSONArray()
-            (0 until results.length()).map { i ->
-                val r = results.getJSONObject(i)
-                val date = r.str(if (k == Kind.MOVIE) "release_date" else "first_air_date")
+            val json = JSONObject(httpGet("$CINEMETA/catalog/${cinemetaType(k)}/top/search=${encode(query)}.json"))
+            val metas = json.optJSONArray("metas") ?: JSONArray()
+            (0 until metas.length()).mapNotNull { i ->
+                val m = metas.getJSONObject(i)
+                val id = m.str("imdb_id") ?: m.str("id")?.takeIf { it.startsWith("tt") } ?: return@mapNotNull null
                 SearchResult(
-                    tmdbId = r.getInt("id"),
+                    id = id,
                     kind = k,
-                    title = r.str(if (k == Kind.MOVIE) "title" else "name") ?: "Untitled",
-                    year = date?.take(4)?.toIntOrNull(),
-                    overview = r.str("overview").orEmpty(),
-                    posterUrl = poster(r.str("poster_path")),
-                    popularity = r.optDouble("popularity", 0.0),
-                    rating = r.optDouble("vote_average", 0.0).takeIf { it > 0 },
+                    title = m.str("name") ?: return@mapNotNull null,
+                    year = m.str("releaseInfo")?.take(4)?.toIntOrNull(),
+                    posterUrl = sharpen(m.str("poster")),
+                    rank = 100.0 - i * 3,
                 )
             }
-        }.sortedByDescending { it.popularity }
+        }.let { list ->
+            // Cinemeta search has no year filter: put same-year results first.
+            if (year == null) list else list.sortedByDescending { if (it.year == year) 1 else 0 }
+        }
     }
 
-    /** Best automatic match: exact title and year win, then popularity. */
+    /** Best automatic match: exact title and year win, then search rank. */
     suspend fun bestMatch(title: String, kind: String, year: Int?): SearchResult? {
-        var results = search(title, kind, year)
-        if (results.isEmpty() && year != null) results = search(title, kind, null)
+        val results = search(title, kind, year)
         val norm = NameParser.normalize(title)
         return results.maxByOrNull { r ->
-            var score = r.popularity.coerceAtMost(100.0)
+            var score = r.rank
             if (NameParser.normalize(r.title) == norm) score += 200
             if (year != null && r.year == year) score += 150
             if (year != null && r.year != null && kotlin.math.abs(r.year - year) == 1) score += 50
@@ -132,52 +111,48 @@ object Metadata {
         }
     }
 
-    suspend fun details(tmdbId: Int, kind: String): Details = withContext(Dispatchers.IO) {
-        val movie = kind == Kind.MOVIE
-        val j = tmdb(if (movie) "/movie/$tmdbId" else "/tv/$tmdbId", mapOf("append_to_response" to "videos,external_ids"))
-        val genres = j.optJSONArray("genres")?.let { a -> (0 until a.length()).mapNotNull { a.getJSONObject(it).str("name") } }.orEmpty()
-        val runtime = if (movie) j.optInt("runtime", 0).takeIf { it > 0 }
-        else j.optJSONArray("episode_run_time")?.let { if (it.length() > 0) it.optInt(0) else null }
-        val imdb = j.str("imdb_id") ?: j.optJSONObject("external_ids")?.str("imdb_id")
-        val videos = j.optJSONObject("videos")?.optJSONArray("results")
-        val trailer = videos?.let { v ->
-            val list = (0 until v.length()).map { v.getJSONObject(it) }.filter { it.str("site") == "YouTube" }
-            (list.firstOrNull { it.str("type") == "Trailer" && it.optBoolean("official") }
-                ?: list.firstOrNull { it.str("type") == "Trailer" }
-                ?: list.firstOrNull { it.str("type") == "Teaser" })?.str("key")
+    suspend fun details(id: String, kind: String): Details = withContext(Dispatchers.IO) {
+        val m = JSONObject(httpGet("$CINEMETA/meta/${cinemetaType(kind)}/$id.json")).optJSONObject("meta")
+            ?: throw IOException("No details found for this title.")
+        val genres = (m.optJSONArray("genres") ?: m.optJSONArray("genre"))?.let { a ->
+            (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }
+        }.orEmpty()
+        val trailer = m.optJSONArray("trailers")?.let { a ->
+            (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.str("type") == "Trailer" }?.str("source")
+                ?: a.optJSONObject(0)?.str("source")
+        } ?: m.optJSONArray("trailerStreams")?.optJSONObject(0)?.str("ytId")
+        val videos = m.optJSONArray("videos") ?: JSONArray()
+        val episodes = (0 until videos.length()).mapNotNull { i ->
+            val v = videos.getJSONObject(i)
+            val season = v.optInt("season", -1)
+            val ep = v.optInt("episode", v.optInt("number", -1))
+            if (season < 0 || ep < 0) return@mapNotNull null
+            Episode(
+                season = season,
+                episode = ep,
+                title = v.str("name") ?: v.str("title") ?: "Episode $ep",
+                overview = v.str("overview") ?: v.str("description"),
+                stillUrl = v.str("thumbnail"),
+            )
         }
         Details(
-            tmdbId = tmdbId,
+            id = id,
             kind = kind,
-            title = j.str(if (movie) "title" else "name") ?: "Untitled",
-            year = j.str(if (movie) "release_date" else "first_air_date")?.take(4)?.toIntOrNull(),
-            overview = j.str("overview"),
-            tagline = j.str("tagline"),
-            posterUrl = poster(j.str("poster_path")),
-            backdropUrl = backdrop(j.str("backdrop_path")),
+            title = m.str("name") ?: "Untitled",
+            year = (m.str("year") ?: m.str("releaseInfo"))?.take(4)?.toIntOrNull(),
+            overview = m.str("description"),
+            posterUrl = sharpen(m.str("poster")),
+            backdropUrl = m.str("background"),
             genres = genres,
-            runtimeMin = runtime,
-            tmdbRating = j.optDouble("vote_average", 0.0).takeIf { it > 0 },
-            imdbId = imdb,
+            runtimeMin = m.str("runtime")?.let { Regex("""(\d+)""").find(it)?.value?.toIntOrNull() },
+            imdbRating = m.str("imdbRating"),
+            awards = m.str("awards"),
             trailerKey = trailer,
+            episodes = episodes,
         )
     }
 
-    suspend fun season(tmdbId: Int, season: Int): List<Episode> = withContext(Dispatchers.IO) {
-        val j = tmdb("/tv/$tmdbId/season/$season")
-        val eps = j.optJSONArray("episodes") ?: JSONArray()
-        (0 until eps.length()).map { i ->
-            val e = eps.getJSONObject(i)
-            Episode(
-                season = season,
-                episode = e.optInt("episode_number"),
-                title = e.str("name") ?: "Episode ${e.optInt("episode_number")}",
-                overview = e.str("overview"),
-                stillUrl = still(e.str("still_path")),
-            )
-        }
-    }
-
+    /** Optional: Rotten Tomatoes / Metacritic via OMDb. */
     suspend fun ratings(imdbId: String): Ratings? = withContext(Dispatchers.IO) {
         val key = Settings.current.omdbKey.trim()
         if (key.isEmpty()) return@withContext null

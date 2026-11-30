@@ -61,6 +61,7 @@ data class MediaEntity(
     val matchState: String = MatchState.PENDING,
     val addedAt: Long,
     val lastPlayedAt: Long = 0,
+    val awards: String? = null,
 ) {
     val genreList: List<String> get() = genres.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 }
@@ -111,8 +112,8 @@ interface LibraryDao {
     @Query("SELECT * FROM media WHERE id = :id")
     suspend fun mediaNow(id: Long): MediaEntity?
 
-    @Query("SELECT * FROM media WHERE tmdbId = :tmdbId AND kind = :kind AND id != :exceptId LIMIT 1")
-    suspend fun findByTmdb(tmdbId: Int, kind: String, exceptId: Long): MediaEntity?
+    @Query("SELECT * FROM media WHERE imdbId = :imdbId AND kind = :kind AND id != :exceptId LIMIT 1")
+    suspend fun findByImdb(imdbId: String, kind: String, exceptId: Long): MediaEntity?
 
     @Insert
     suspend fun insertMedia(m: MediaEntity): Long
@@ -184,7 +185,14 @@ interface LibraryDao {
     suspend fun touchTorrent(hash: String, now: Long)
 }
 
-@Database(entities = [TorrentEntity::class, MediaEntity::class, VideoEntity::class], version = 1, exportSchema = false)
+@Database(entities = [TorrentEntity::class, MediaEntity::class, VideoEntity::class], version = 2, exportSchema = false)
 abstract class LibraryDb : RoomDatabase() {
     abstract fun dao(): LibraryDao
+}
+
+/** v2: awards text from Cinemeta. Keeps existing libraries. */
+val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE media ADD COLUMN awards TEXT")
+    }
 }

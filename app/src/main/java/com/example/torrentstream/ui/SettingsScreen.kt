@@ -84,8 +84,7 @@ fun SettingsScreen(onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () 
             seedHours = hours.toIntOrNull()?.coerceAtLeast(0) ?: 0,
         )
         Settings.update(next)
-        if (next.tmdbKey.isNotBlank() && next.tmdbKey != original.tmdbKey) Library.matchAllPending()
-        else if (next.omdbKey.isNotBlank() && next.omdbKey != original.omdbKey) Library.refreshAll()
+        if (next.omdbKey.isNotBlank() && next.omdbKey != original.omdbKey) Library.refreshAll()
     }
 
     fun openUrl(url: String) = context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -110,11 +109,9 @@ fun SettingsScreen(onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () 
             }
 
             Section("Artwork & ratings", Icons.Rounded.Image) {
-                Hint("Posters, summaries, episode titles and trailers come from TMDB. IMDb, Rotten Tomatoes and Metacritic scores come from OMDb. Both keys are free.")
-                KeyField("TMDB API key or read access token", s.tmdbKey) { s = s.copy(tmdbKey = it) }
-                LinkText("Get a TMDB key: themoviedb.org → Settings → API") { openUrl("https://www.themoviedb.org/settings/api") }
-                KeyField("OMDb API key (optional)", s.omdbKey) { s = s.copy(omdbKey = it) }
-                LinkText("Get an OMDb key (free tier: 1,000 lookups a day)") { openUrl("https://www.omdbapi.com/apikey.aspx") }
+                Hint("Posters, summaries, episodes, IMDb ratings and trailers work automatically, with nothing to set up.")
+                KeyField("OMDb key for Rotten Tomatoes & Metacritic (optional)", s.omdbKey) { s = s.copy(omdbKey = it) }
+                LinkText("Get a free OMDb key: just an email address") { openUrl("https://www.omdbapi.com/apikey.aspx") }
                 Toggle("Identify new torrents automatically", "Uses the torrent and file names.", s.autoMatch) { s = s.copy(autoMatch = it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     GhostButton("Match unidentified", modifier = Modifier.weight(1f)) { save(); Library.matchAllPending() }

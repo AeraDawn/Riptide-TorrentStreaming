@@ -9,6 +9,8 @@ class App : Application() {
         Settings.init(this)
         TorrentStore.init(this)
         Library.init(this)
+        // Identify anything added before metadata worked without setup.
+        if (Settings.current.autoMatch) Library.matchAllPending(onlyNew = true)
         TorrentEngine.init(this)
     }
 }

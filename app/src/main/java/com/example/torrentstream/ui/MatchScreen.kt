@@ -65,11 +65,11 @@ fun MatchScreen(mediaId: Long, onBack: () -> Unit, onMatched: (Long) -> Unit, on
     var year by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Metadata.SearchResult>?>(null) }
     var searching by remember { mutableStateOf(false) }
-    var applying by remember { mutableStateOf<Int?>(null) }
+    var applying by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun search() {
-        if (query.isBlank() || !Metadata.hasTmdb()) return
+        if (query.isBlank()) return
         scope.launch {
             searching = true
             error = null
@@ -136,15 +136,6 @@ fun MatchScreen(mediaId: Long, onBack: () -> Unit, onMatched: (Long) -> Unit, on
         }
         Spacer(Modifier.height(8.dp))
 
-        if (!Metadata.hasTmdb()) {
-            Panel(Modifier.padding(16.dp)) {
-                Text("A TMDB key is needed to search", style = MaterialTheme.typography.titleSmall)
-                Text("It's free. Add it in Settings → Metadata.", color = Palette.TextDim)
-                GradientButton("Open settings", onClick = onOpenSettings)
-            }
-            return@Column
-        }
-
         AnimatedContent(
             targetState = Triple(searching, results, error),
             transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -164,7 +155,7 @@ fun MatchScreen(mediaId: Long, onBack: () -> Unit, onMatched: (Long) -> Unit, on
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    itemsIndexed(list, key = { _, r -> "${r.kind}${r.tmdbId}" }) { i, r ->
+                    itemsIndexed(list, key = { _, r -> "${r.kind}${r.id}" }) { i, r ->
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -173,10 +164,10 @@ fun MatchScreen(mediaId: Long, onBack: () -> Unit, onMatched: (Long) -> Unit, on
                                 .background(Palette.Night)
                                 .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(18.dp))
                                 .bouncyClickable(pressedScale = 0.97f, enabled = applying == null) {
-                                    applying = r.tmdbId
+                                    applying = r.id
                                     scope.launch {
                                         try {
-                                            onMatched(Library.applyMatch(mediaId, r.tmdbId, r.kind, manual = true))
+                                            onMatched(Library.applyMatch(mediaId, r.id, r.kind, manual = true))
                                         } catch (e: Exception) {
                                             error = e.message
                                         } finally {
@@ -199,13 +190,13 @@ fun MatchScreen(mediaId: Long, onBack: () -> Unit, onMatched: (Long) -> Unit, on
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(r.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    listOfNotNull(r.year?.toString(), if (r.kind == Kind.SHOW) "Series" else "Film", r.rating?.let { "★ %.1f".format(it) }).joinToString(" · "),
+                                    listOfNotNull(r.year?.toString(), if (r.kind == Kind.SHOW) "Series" else "Film").joinToString(" · "),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Palette.Coral,
                                 )
-                                Text(r.overview, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                Text(r.id, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
                             }
-                            if (applying == r.tmdbId) {
+                            if (applying == r.id) {
                                 CircularProgressIndicator(Modifier.size(20.dp).align(Alignment.CenterVertically), strokeWidth = 2.dp, color = Palette.Coral)
                             }
                         }

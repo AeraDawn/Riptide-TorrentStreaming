@@ -44,6 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -150,6 +151,13 @@ fun DetailsScreen(
                         }
                     }
                     MatchNotice(m, m.id in matching, onFixMatch, onOpenSettings)
+                    m.awards?.let { awards ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.EmojiEvents, null, tint = Palette.Amber, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(awards, style = MaterialTheme.typography.labelLarge, color = Palette.Amber)
+                        }
+                    }
                     m.tagline?.let {
                         Text("“$it”", style = MaterialTheme.typography.titleMedium, fontStyle = FontStyle.Italic, color = Palette.TextDim)
                     }
@@ -256,13 +264,13 @@ fun DetailsScreen(
                         leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                         onClick = { menu = false; onFixMatch() },
                     )
-                    if (m.tmdbId != null) {
+                    m.imdbId?.let { imdb ->
                         DropdownMenuItem(
                             text = { Text("Refresh details") },
                             leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
                             onClick = {
                                 menu = false
-                                scope.launch { runCatching { Library.applyMatch(m.id, m.tmdbId, m.kind, m.matchState == MatchState.MANUAL) } }
+                                scope.launch { runCatching { Library.applyMatch(m.id, imdb, m.kind, m.matchState == MatchState.MANUAL) } }
                             },
                         )
                     }
@@ -375,13 +383,6 @@ private fun MatchNotice(m: MediaEntity, matching: Boolean, onFixMatch: () -> Uni
             Spacer(Modifier.width(12.dp))
             Text("Looking up artwork, ratings and episodes…", color = Palette.TextDim)
         }
-        !Metadata.hasTmdb() && m.tmdbId == null -> NoticeCard(
-            icon = { Icon(Icons.Rounded.VpnKey, null, tint = Palette.Amber) },
-            title = "Add artwork, summaries & ratings",
-            body = "Enter a free TMDB key (and optionally OMDb for IMDb and Rotten Tomatoes scores) in Settings.",
-            action = "Open settings",
-            onAction = onOpenSettings,
-        )
         m.matchState == MatchState.UNMATCHED -> NoticeCard(
             icon = { Icon(Icons.Rounded.Edit, null, tint = Palette.Amber) },
             title = "Couldn't identify this automatically",
