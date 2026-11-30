@@ -67,12 +67,12 @@ object SubtitleSearch {
         val s = Settings.current
         val jobs = buildList {
             // Needs no account: the OpenSubtitles catalogue as served to Stremio, by IMDb id.
-            if (q.imdbId != null) add("OpenSubtitles" to async(Dispatchers.IO) { stremioSubs(q) })
-            add("Podnapisi" to async(Dispatchers.IO) { podnapisi(q) })
-            if (s.openSubtitlesKey.isNotBlank()) add("OpenSubtitles account" to async(Dispatchers.IO) { openSubtitles(q) })
+            if (q.imdbId != null) add("OpenSubtitles" to async(Dispatchers.IO) { runCatching { stremioSubs(q) } })
+            add("Podnapisi" to async(Dispatchers.IO) { runCatching { podnapisi(q) } })
+            if (s.openSubtitlesKey.isNotBlank()) add("OpenSubtitles account" to async(Dispatchers.IO) { runCatching { openSubtitles(q) } })
         }
         val hits = jobs.flatMap { (name, job) ->
-            runCatching { job.await() }.onFailure { onNote("$name: ${friendly(it)}") }.getOrElse { emptyList() }
+            job.await().onFailure { onNote("$name: ${friendly(it)}") }.getOrElse { emptyList() }
                 .also { onNote("$name: ${it.size} result${if (it.size == 1) "" else "s"}") }
         }
         hits.filter { h ->
