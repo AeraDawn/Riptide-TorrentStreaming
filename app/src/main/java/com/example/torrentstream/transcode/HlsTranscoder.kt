@@ -255,6 +255,16 @@ class HlsTranscoder(
                     (tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }?.getTrackFormat(0)?.sampleMimeType ?: "none"))
                 setUpVideo(format.width, format.height, p)
             }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state != Player.STATE_READY || skipUntilUs > 0 || startMs < 3_000) return
+                // Drop anything before the start point (normally nothing: the seek lands there).
+                skipUntilUs = (startMs - 300) * 1000
+                if (!p.isCurrentMediaItemSeekable) {
+                    boosted = true
+                    status("This file has no seek index, so the converter runs through from the start to ${startMs / 1000}s first (fast)…")
+                    p.setPlaybackSpeed(8f)
+                }
+            }
             override fun onPlayerError(error: PlaybackException) = fail("Couldn't convert this video: ${error.errorCodeName}")
         })
         val item = MediaItem.fromUri(Uri.parse("torrent://convert/" + Uri.encode(stream.fileName)))
@@ -346,7 +356,20 @@ class HlsTranscoder(
     /** Presentation time (µs from stream start) for a frame the player just rendered. */
     /** Shared zero point (renderer time) for audio and video: whichever arrives first. */
     private val baseUs = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
+    /**
+     * Files without a seek index (some MKVs) always start at 0. Then everything before the
+     * start point is dropped while the converter races through at high speed.
+     */
+    @Volatile private var skipUntilUs = 0L
+    @Volatile private var boosted = false
+
     private fun relative(ptsUs: Long, what: String): Long? {
+        if (ptsUs < skipUntilUs) return null
+        if (boosted) {
+            boosted = false
+            status("Reached ${ptsUs / 1_000_000}s; converting from here")
+            android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { player?.setPlaybackSpeed(CONVERT_SPEED) } }
+        }
         if (baseUs.compareAndSet(Long.MIN_VALUE, ptsUs)) status("Timeline starts at ${ptsUs / 1000} ms ($what)")
         val rel = ptsUs - baseUs.get()
         if (rel < 0) {

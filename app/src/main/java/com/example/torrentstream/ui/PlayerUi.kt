@@ -897,6 +897,16 @@ private fun CastPicker(c: PlayerController, onClose: () -> Unit) {
     val subs = remember { c.selectedSubtitles() != null }
     val convertAirPlay = CastManager.needsConversion(CastManager.Type.AIRPLAY, name, subs)
     val convertCast = CastManager.needsConversion(CastManager.Type.CHROMECAST, name, subs)
+    val pick = remember { c.selectedSubtitles() }
+    if (pick?.forced == true) {
+        Text(
+            "The subtitle track showing is \"${pick.label ?: "Forced"}\", which only shows lines in other languages. " +
+                "For full subtitles on the TV, pick another track in Audio & subtitles first.",
+            color = Palette.Amber,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+    }
     if (convertAirPlay || convertCast) {
         Text(
             if (Settings.current.castConvert == "ALWAYS") "Videos are converted on your phone as they play, so any TV can show them."

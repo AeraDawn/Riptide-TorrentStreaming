@@ -58,7 +58,7 @@ object CastManager {
     )
 
     /** Identifies a subtitle track so the converter can pick the same one. */
-    data class SubtitlePick(val id: String?, val language: String?, val label: String?, val ordinal: Int)
+    data class SubtitlePick(val id: String?, val language: String?, val label: String?, val ordinal: Int, val forced: Boolean = false)
 
     // ---------- On-the-fly conversion (live HLS) ----------
 

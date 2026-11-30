@@ -151,6 +151,8 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         }
         val b = player.trackSelectionParameters.buildUpon()
         if (p.audioLanguage.isNotBlank()) b.setPreferredAudioLanguage(p.audioLanguage.trim())
+        // Forced tracks only show foreign-language lines; prefer full subtitles when they're on.
+        b.setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED)
         if (p.subtitlesOn) {
             b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             b.setPreferredTextLanguage(p.subtitleLanguage.trim().ifBlank { Locale.getDefault().language })
@@ -188,7 +190,10 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             for (i in 0 until g.length) {
                 if (g.isTrackSelected(i)) {
                     val f = g.getTrackFormat(i)
-                    return com.example.torrentstream.cast.CastManager.SubtitlePick(f.id, f.language, f.label, ordinal)
+                    return com.example.torrentstream.cast.CastManager.SubtitlePick(
+                        f.id, f.language, f.label, ordinal,
+                        forced = f.selectionFlags and C.SELECTION_FLAG_FORCED != 0 || f.label?.contains("forced", true) == true,
+                    )
                 }
                 ordinal++
             }
