@@ -46,6 +46,8 @@ data class AppSettings(
     val storageLimitGb: Int = 0,
     val autoPlayNext: Boolean = true,
     val showDiagnostics: Boolean = false,
+    /** App appearance; independent of the phone's own light/dark setting. */
+    val lightTheme: Boolean = false,
 ) {
     val storageLimitBytes: Long get() = storageLimitGb.toLong() * 1024 * 1024 * 1024
 
@@ -132,7 +134,9 @@ object Settings {
             storageLimitGb = prefs.getInt("storage_limit_gb", d.storageLimitGb),
             autoPlayNext = prefs.getBoolean("auto_play_next", d.autoPlayNext),
             showDiagnostics = prefs.getBoolean("show_diagnostics", d.showDiagnostics),
+            lightTheme = prefs.getBoolean("light_theme", d.lightTheme),
         )
+        com.example.torrentstream.ui.ThemeState.light = _flow.value.lightTheme
     }
 
     fun update(s: AppSettings) {
@@ -155,8 +159,10 @@ object Settings {
             .putInt("storage_limit_gb", s.storageLimitGb)
             .putBoolean("auto_play_next", s.autoPlayNext)
             .putBoolean("show_diagnostics", s.showDiagnostics)
+            .putBoolean("light_theme", s.lightTheme)
             .apply()
         _flow.value = s
+        com.example.torrentstream.ui.ThemeState.light = s.lightTheme
         TorrentEngine.applySettings(s)
     }
 }

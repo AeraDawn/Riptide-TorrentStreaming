@@ -4,7 +4,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -13,47 +19,69 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-object Palette {
-    val Ink = Color(0xFF09090F)
-    val Night = Color(0xFF12121C)
-    val Dusk = Color(0xFF1B1B29)
-    val Haze = Color(0xFF2A2A3D)
-    val Coral = Color(0xFFFF5C7A)
-    val Violet = Color(0xFF8B5CFF)
-    val Mint = Color(0xFF3DDC97)
-    val Amber = Color(0xFFFFC857)
-    val Sky = Color(0xFF4CC9F0)
-    val Text = Color(0xFFF4F3FF)
-    val TextDim = Color(0xFFA3A2BD)
-    val TextFaint = Color(0xFF6E6D88)
+/**
+ * App theme state. Deliberately independent of the phone's light/dark setting.
+ * [forceDark] is set while the player is open: video always plays on dark.
+ */
+object ThemeState {
+    var light by mutableStateOf(false)
+    var forceDark by mutableStateOf(false)
+    val isLight: Boolean get() = light && !forceDark
 }
 
-val BrandGradient = Brush.linearGradient(listOf(Palette.Coral, Palette.Violet))
-val BrandGradientH = Brush.horizontalGradient(listOf(Palette.Coral, Palette.Violet))
+/**
+ * Colours. Neutrals swap between light and dark; accents darken slightly in light mode so
+ * small text in them stays readable on white.
+ */
+object Palette {
+    private val l get() = ThemeState.isLight
 
-private val colors = darkColorScheme(
-    primary = Palette.Coral,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF3A1622),
-    onPrimaryContainer = Palette.Coral,
-    secondary = Palette.Violet,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFF261A47),
-    onSecondaryContainer = Color(0xFFD9CCFF),
+    val Ink get() = if (l) Color(0xFFF5F3FA) else Color(0xFF09090F)        // background
+    val Night get() = if (l) Color(0xFFFFFFFF) else Color(0xFF14141F)      // cards
+    val Dusk get() = if (l) Color(0xFFECE9F5) else Color(0xFF1D1D2C)       // raised / menus
+    val Haze get() = if (l) Color(0xFFD9D5E6) else Color(0xFF2E2E43)       // borders, tracks
+    val Text get() = if (l) Color(0xFF14121E) else Color(0xFFFFFFFF)
+    val TextDim get() = if (l) Color(0xFF4E4A63) else Color(0xFFC9C8DC)
+    val TextFaint get() = if (l) Color(0xFF6E6A85) else Color(0xFF9A99B3)
+
+    val Coral get() = if (l) Color(0xFFE0315A) else Color(0xFFFF5C7A)
+    val Violet get() = if (l) Color(0xFF6A3DE8) else Color(0xFF8B5CFF)
+    val Mint get() = if (l) Color(0xFF0E9F63) else Color(0xFF3DDC97)
+    val Amber get() = if (l) Color(0xFFA86400) else Color(0xFFFFC857)
+    val Sky get() = if (l) Color(0xFF1279A8) else Color(0xFF4CC9F0)
+
+    /** For scrims and badges drawn over artwork: the same in both themes. */
+    val Scrim = Color(0xFF09090F)
+}
+
+val BrandGradient get() = Brush.linearGradient(listOf(Palette.Coral, Palette.Violet))
+val BrandGradientH get() = Brush.horizontalGradient(listOf(Palette.Coral, Palette.Violet))
+
+private fun scheme() = if (ThemeState.isLight) lightColorScheme(
+    primary = Palette.Coral, onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFD9E0), onPrimaryContainer = Color(0xFF5C0A20),
+    secondary = Palette.Violet, onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE6DDFF), onSecondaryContainer = Color(0xFF22105C),
     tertiary = Palette.Mint,
-    background = Palette.Ink,
-    onBackground = Palette.Text,
-    surface = Palette.Ink,
-    onSurface = Palette.Text,
-    surfaceVariant = Palette.Dusk,
-    onSurfaceVariant = Palette.TextDim,
-    surfaceContainerLowest = Palette.Ink,
-    surfaceContainerLow = Palette.Night,
-    surfaceContainer = Palette.Night,
-    surfaceContainerHigh = Palette.Dusk,
-    surfaceContainerHighest = Palette.Haze,
-    outline = Palette.Haze,
-    outlineVariant = Color(0xFF22222F),
+    background = Palette.Ink, onBackground = Palette.Text,
+    surface = Palette.Ink, onSurface = Palette.Text,
+    surfaceVariant = Palette.Dusk, onSurfaceVariant = Palette.TextDim,
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Palette.Night, surfaceContainer = Palette.Night,
+    surfaceContainerHigh = Palette.Dusk, surfaceContainerHighest = Palette.Haze,
+    outline = Palette.Haze, outlineVariant = Palette.Dusk,
+    error = Color(0xFFC62828),
+) else darkColorScheme(
+    primary = Palette.Coral, onPrimary = Color.White,
+    primaryContainer = Color(0xFF3A1622), onPrimaryContainer = Palette.Coral,
+    secondary = Palette.Violet, onSecondary = Color.White,
+    secondaryContainer = Color(0xFF261A47), onSecondaryContainer = Color(0xFFD9CCFF),
+    tertiary = Palette.Mint,
+    background = Palette.Ink, onBackground = Palette.Text,
+    surface = Palette.Ink, onSurface = Palette.Text,
+    surfaceVariant = Palette.Dusk, onSurfaceVariant = Palette.TextDim,
+    surfaceContainerLowest = Palette.Ink, surfaceContainerLow = Palette.Night, surfaceContainer = Palette.Night,
+    surfaceContainerHigh = Palette.Dusk, surfaceContainerHighest = Palette.Haze,
+    outline = Palette.Haze, outlineVariant = Color(0xFF22222F),
     error = Color(0xFFFF6B6B),
 )
 
@@ -86,5 +114,8 @@ val CaptionStyle = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Bold, let
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = colors, typography = typography, shapes = shapes, content = content)
+    MaterialTheme(colorScheme = scheme(), typography = typography, shapes = shapes) {
+        // Plain Text/Icon outside a Surface would otherwise default to black.
+        CompositionLocalProvider(LocalContentColor provides Palette.Text, content = content)
+    }
 }

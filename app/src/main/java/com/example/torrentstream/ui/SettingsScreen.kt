@@ -2,6 +2,7 @@ package com.example.torrentstream.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Palette as PaletteIcon
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayCircleFilled
@@ -32,7 +36,9 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -75,16 +81,29 @@ fun SettingsScreen(onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () 
     var ratio by remember { mutableStateOf(s.seedRatio.toString()) }
     var hours by remember { mutableStateOf(s.seedHours.toString()) }
 
+    fun draft() = s.copy(
+        listenPort = port.toIntOrNull()?.coerceIn(0, 65535) ?: 0,
+        uploadLimitKBps = ul.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+        downloadLimitKBps = dl.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+        seedRatio = ratio.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
+        seedHours = hours.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+    )
+    var saved by remember { mutableStateOf(original) }
+    val dirty = draft() != saved
+    /** Where to go once the user has answered "save changes?". */
+    var pendingExit by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun leave(action: () -> Unit) { if (dirty) pendingExit = action else action() }
+    BackHandler { leave(onBack) }
+
     fun save() {
-        val next = s.copy(
-            listenPort = port.toIntOrNull()?.coerceIn(0, 65535) ?: 0,
-            uploadLimitKBps = ul.toIntOrNull()?.coerceAtLeast(0) ?: 0,
-            downloadLimitKBps = dl.toIntOrNull()?.coerceAtLeast(0) ?: 0,
-            seedRatio = ratio.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
-            seedHours = hours.toIntOrNull()?.coerceAtLeast(0) ?: 0,
-        )
+        val next = draft()
         Settings.update(next)
+        saved = next
         if (next.omdbKey.isNotBlank() && next.omdbKey != original.omdbKey) Library.refreshAll()
+    }
+
+    fun discard() {
+        ThemeState.light = saved.lightTheme // undo the live theme preview
     }
 
     fun openUrl(url: String) = context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -102,10 +121,22 @@ fun SettingsScreen(onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () 
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                BackButton { save(); onBack() }
+                BackButton { leave(onBack) }
                 Spacer(Modifier.width(12.dp))
                 Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-                GradientButton("Save") { save(); onBack() }
+                GradientButton("Save", enabled = dirty) { save(); onBack() }
+            }
+
+            Section("Appearance", Icons.Rounded.PaletteIcon) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Dark", selected = !s.lightTheme, icon = Icons.Rounded.DarkMode) {
+                        s = s.copy(lightTheme = false); ThemeState.light = false
+                    }
+                    Chip("Light", selected = s.lightTheme, icon = Icons.Rounded.LightMode) {
+                        s = s.copy(lightTheme = true); ThemeState.light = true
+                    }
+                }
+                Hint("The player always stays dark. This doesn't follow your phone's light/dark setting.")
             }
 
             Section("Artwork & ratings", Icons.Rounded.Image) {
@@ -147,9 +178,9 @@ fun SettingsScreen(onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () 
                     onValueChange = { s = s.copy(storageLimitGb = storageSteps[it.toInt().coerceIn(0, storageSteps.lastIndex)]) },
                     valueRange = 0f..storageSteps.lastIndex.toFloat(),
                     steps = storageSteps.size - 2,
-                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Palette.Coral, inactiveTrackColor = Palette.Haze),
+                    colors = SliderDefaults.colors(thumbColor = Palette.Coral, activeTrackColor = Palette.Coral, inactiveTrackColor = Palette.Haze),
                 )
-                NavRow("Manage downloads", "See what's using space and delete downloads") { save(); onStorage() }
+                NavRow("Manage downloads", "See what's using space and delete downloads") { leave(onStorage) }
             }
 
             Section("Private trackers", Icons.Rounded.Security) {
@@ -186,10 +217,28 @@ fun SettingsScreen(onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () 
 
             Section("Advanced", Icons.Rounded.BugReport) {
                 Toggle("Show diagnostics", "Adds a diagnostics button to the library for troubleshooting.", s.showDiagnostics) { s = s.copy(showDiagnostics = it) }
-                if (s.showDiagnostics) NavRow("Open diagnostics", "Live log of what the torrent engine is doing") { save(); onDiagnostics() }
+                if (s.showDiagnostics) NavRow("Open diagnostics", "Live log of what the torrent engine is doing") { leave(onDiagnostics) }
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    pendingExit?.let { exit ->
+        AlertDialog(
+            onDismissRequest = { pendingExit = null },
+            containerColor = Palette.Dusk,
+            title = { Text("Save your changes?") },
+            text = { Text("You changed some settings. Save them before leaving?") },
+            confirmButton = {
+                TextButton(onClick = { pendingExit = null; save(); exit() }) { Text("Save", color = Palette.Coral) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { pendingExit = null }) { Text("Keep editing", color = Palette.TextDim) }
+                    TextButton(onClick = { pendingExit = null; discard(); exit() }) { Text("Discard", color = Palette.Text) }
+                }
+            },
+        )
     }
 }
 
@@ -243,7 +292,7 @@ private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.04f))
+            .background(Palette.Text.copy(alpha = 0.05f))
             .bouncyClickable(pressedScale = 0.97f, onClick = onClick)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -273,12 +273,12 @@ fun CircleIconButton(icon: ImageVector, contentDescription: String, modifier: Mo
         modifier
             .size(44.dp)
             .clip(CircleShape)
-            .background(Palette.Ink.copy(alpha = 0.55f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+            .background(Palette.Night.copy(alpha = 0.8f))
+            .border(1.dp, Palette.Text.copy(alpha = 0.1f), CircleShape)
             .bouncyClickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription, tint = Color.White, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription, tint = Palette.Text, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -325,18 +325,18 @@ fun GhostButton(text: String, icon: ImageVector? = null, modifier: Modifier = Mo
         modifier
             .height(52.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(alpha = 0.07f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+            .background(Palette.Text.copy(alpha = 0.07f))
+            .border(1.dp, Palette.Text.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
             .bouncyClickable(onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         if (icon != null) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Icon(icon, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
             if (text.isNotEmpty()) Spacer(Modifier.width(8.dp))
         }
-        if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.labelLarge, color = Color.White)
+        if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.labelLarge, color = Palette.Text)
     }
 }
 
@@ -411,8 +411,8 @@ private fun Badge(content: @Composable () -> Unit) {
     Row(
         Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(Color.White.copy(alpha = 0.07f))
-            .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(10.dp))
+            .background(Palette.Text.copy(alpha = 0.07f))
+            .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }
@@ -426,7 +426,7 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(Palette.Night)
-            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(22.dp))
+            .border(1.dp, Palette.Text.copy(alpha = 0.07f), RoundedCornerShape(22.dp))
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) { content() }

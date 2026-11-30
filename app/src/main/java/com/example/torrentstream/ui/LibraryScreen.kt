@@ -259,8 +259,8 @@ private fun SearchField(value: String, onChange: (String) -> Unit) {
             .fillMaxWidth()
             .height(50.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(alpha = 0.07f))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(16.dp))
+            .background(Palette.Text.copy(alpha = 0.07f))
+            .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -298,7 +298,7 @@ private fun KindSwitch(selected: String, modifier: Modifier = Modifier, onSelect
         modifier
             .height(44.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.06f))
+            .background(Palette.Text.copy(alpha = 0.07f))
             .padding(4.dp)
     ) {
         val segment = maxWidth / options.size
@@ -322,9 +322,10 @@ private fun KindSwitch(selected: String, modifier: Modifier = Modifier, onSelect
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    val fg = if (key == selected) Color.White else Palette.Text
+                    Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1)
+                    Text(label, style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1)
                 }
             }
         }
@@ -355,7 +356,7 @@ private fun SortButton(sort: SortBy, onSelect: (SortBy) -> Unit) {
 
 @Composable
 fun Chip(label: String, selected: Boolean, icon: ImageVector? = null, onClick: () -> Unit) {
-    val bg = if (selected) BrandGradientH else Brush.linearGradient(listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.06f)))
+    val bg = if (selected) BrandGradientH else Brush.linearGradient(listOf(Palette.Text.copy(alpha = 0.07f), Palette.Text.copy(alpha = 0.07f)))
     Row(
         Modifier
             .height(34.dp)
@@ -366,7 +367,7 @@ fun Chip(label: String, selected: Boolean, icon: ImageVector? = null, onClick: (
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Icon(icon, null, tint = if (selected) Color.White else Palette.TextDim, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
         }
         Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) Color.White else Palette.TextDim)
@@ -397,7 +398,7 @@ private fun PosterTile(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Palette.Ink.copy(alpha = 0.75f))))
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Palette.Scrim.copy(alpha = 0.7f))))
             )
             if (media.kind == Kind.SHOW) {
                 TileBadge(
@@ -427,7 +428,7 @@ private fun TileBadge(text: String, modifier: Modifier = Modifier, highlight: Bo
     Box(
         modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (highlight) BrandGradientH else Brush.linearGradient(listOf(Palette.Ink.copy(alpha = 0.7f), Palette.Ink.copy(alpha = 0.7f))))
+            .background(if (highlight) BrandGradientH else Brush.linearGradient(listOf(Palette.Scrim.copy(alpha = 0.72f), Palette.Scrim.copy(alpha = 0.72f))))
             .padding(horizontal = 7.dp, vertical = 3.dp)
     ) {
         Text(text, style = MaterialTheme.typography.labelSmall, color = Color.White)
@@ -447,7 +448,7 @@ private fun ContinueCard(video: VideoEntity, media: MediaEntity, modifier: Modif
         ) {
             PosterImage(media, Modifier.fillMaxSize(), textSize = 14)
             NetImage(video.stillUrl ?: media.backdropUrl, Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink.copy(alpha = 0.85f)))))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Scrim.copy(alpha = 0.88f)))))
             Box(
                 Modifier
                     .align(Alignment.Center)
@@ -461,12 +462,12 @@ private fun ContinueCard(video: VideoEntity, media: MediaEntity, modifier: Modif
                 else Icon(Icons.Rounded.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(28.dp))
             }
             Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-                Text(media.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(media.title, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (media.kind == Kind.SHOW) {
                     Text(
                         listOfNotNull(video.label, video.episodeTitle).joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall,
-                        color = Palette.TextDim,
+                        color = Color.White.copy(alpha = 0.8f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

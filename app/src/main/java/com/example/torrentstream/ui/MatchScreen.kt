@@ -162,7 +162,7 @@ fun MatchScreen(mediaId: Long, onBack: () -> Unit, onMatched: (Long) -> Unit, on
                                 .entrance(i)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(Palette.Night)
-                                .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(18.dp))
+                                .border(1.dp, Palette.Text.copy(alpha = 0.07f), RoundedCornerShape(18.dp))
                                 .bouncyClickable(pressedScale = 0.97f, enabled = applying == null) {
                                     applying = r.id
                                     scope.launch {

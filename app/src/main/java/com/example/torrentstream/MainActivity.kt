@@ -62,6 +62,7 @@ import com.example.torrentstream.ui.MatchScreen
 import com.example.torrentstream.ui.Palette
 import com.example.torrentstream.ui.SettingsScreen
 import com.example.torrentstream.ui.StorageScreen
+import com.example.torrentstream.ui.ThemeState
 
 class MainActivity : ComponentActivity() {
 
@@ -79,6 +80,15 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
+            // Status/navigation bar icons follow the app theme, not the phone's.
+            val light = ThemeState.isLight
+            LaunchedEffect(light) {
+                val bar = Palette.Ink.toArgb()
+                enableEdgeToEdge(
+                    statusBarStyle = if (light) SystemBarStyle.light(bar, bar) else SystemBarStyle.dark(bar),
+                    navigationBarStyle = if (light) SystemBarStyle.light(bar, bar) else SystemBarStyle.dark(bar),
+                )
+            }
             AppTheme {
                 val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
                 LaunchedEffect(Unit) {

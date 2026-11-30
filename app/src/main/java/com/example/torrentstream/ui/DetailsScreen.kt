@@ -458,13 +458,13 @@ private fun EpisodeRow(
         ) {
             PosterImage(m, Modifier.fillMaxSize(), textSize = 11)
             NetImage(v.stillUrl ?: m.backdropUrl, Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Palette.Ink.copy(alpha = if (v.watched) 0.55f else 0.15f)))
+            Box(Modifier.fillMaxSize().background(Palette.Scrim.copy(alpha = if (v.watched) 0.55f else 0.15f)))
             Box(
                 Modifier
                     .align(Alignment.Center)
                     .size(34.dp)
                     .clip(CircleShape)
-                    .background(Palette.Ink.copy(alpha = 0.55f)),
+                    .background(Palette.Scrim.copy(alpha = 0.55f)),
                 contentAlignment = Alignment.Center,
             ) {
                 if (preparing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
@@ -483,7 +483,7 @@ private fun EpisodeRow(
         Icon(
             Icons.Rounded.CheckCircle,
             if (v.watched) "Watched" else "Mark watched",
-            tint = if (v.watched) Palette.Mint else Color.White.copy(alpha = 0.18f),
+            tint = if (v.watched) Palette.Mint else Palette.Text.copy(alpha = 0.22f),
             modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable(onClick = onToggleWatched),
         )
     }
