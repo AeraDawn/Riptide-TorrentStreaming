@@ -118,10 +118,7 @@ object CastManager {
                 Type.CHROMECAST -> {
                     pending = hls
                     armWatchdog(60_000, "${device.name} didn't respond. Check the TV is on and on the same network, then try again.")
-                    val session = castContext?.sessionManager?.currentCastSession
-                    if (session != null && session.isConnected) loadOnCast(session)
-                    else castRoutes.firstOrNull { "cast:${it.id}" == device.id }?.select()
-                        ?: run { _state.value = State.Failed("That Chromecast is no longer available.") }
+                    connectChromecast(device, allowReuse = true)
                 }
             }
         }
@@ -236,7 +233,8 @@ object CastManager {
     fun stopDiscovery() {
         if (!discovering) return
         discovering = false
-        router?.removeCallback(routerCallback)
+        // Keep listening for Cast devices while connecting or casting, so routes stay valid.
+        if (_state.value is State.Idle || _state.value is State.Failed) router?.removeCallback(routerCallback)
         runCatching { nsd?.stopServiceDiscovery(nsdListener) }
     }
 
@@ -333,20 +331,7 @@ object CastManager {
         pending = media
         _state.value = State.Connecting(device)
         when (device.type) {
-            Type.CHROMECAST -> {
-                val route = castRoutes.firstOrNull { "cast:${it.id}" == device.id }
-                if (route == null) {
-                    _state.value = State.Failed("That Chromecast is no longer available.")
-                    return
-                }
-                val session = castContext?.sessionManager?.currentCastSession
-                if (session != null && session.isConnected && session.castDevice?.friendlyName == device.name) {
-                    loadOnCast(session)
-                } else {
-                    step("Asking ${device.name} to start a cast session…")
-                    route.select()
-                }
-            }
+            Type.CHROMECAST -> connectChromecast(device, allowReuse = true)
             Type.AIRPLAY -> {
                 playOnAirPlay(device, media, converted = false)
             }
@@ -411,9 +396,58 @@ object CastManager {
         client.registerCallback(clientCallback)
     }
 
+    private var loadRetried = false
+    private var loadTimer: Job? = null
+
+    /**
+     * Start (or reuse) a Cast session with [device]. A reused session that doesn't answer the
+     * load request within 20 s is dropped and a fresh one started once.
+     */
+    private fun connectChromecast(device: Device, allowReuse: Boolean) {
+        val cc = castContext ?: run { _state.value = State.Failed("Google Cast isn't available on this phone."); return }
+        val session = cc.sessionManager.currentCastSession
+        if (session != null && session.isConnected) {
+            if (allowReuse && session.castDevice?.friendlyName == device.name) {
+                step("Reusing the open cast session with ${device.name}")
+                loadRetried = false
+                loadOnCast(session)
+                return
+            }
+            step("Closing the old cast session with ${session.castDevice?.friendlyName}")
+            runCatching { cc.sessionManager.endCurrentSession(true) }
+        }
+        val r = router
+        val sel = selector
+        if (r != null && sel != null) r.addCallback(sel, routerCallback, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
+        val route = r?.routes?.firstOrNull { "cast:${it.id}" == device.id }
+            ?: r?.routes?.firstOrNull { it.name == device.name && it.matchesSelector(sel ?: return@firstOrNull false) }
+        if (route == null) {
+            step("Couldn't find ${device.name} on the network")
+            _state.value = State.Failed("${device.name} is no longer available. Make sure it's on, then try again.")
+            return
+        }
+        step("Asking ${device.name} to start a cast session…")
+        loadRetried = true // a fresh session gets no second retry
+        route.select()
+    }
+
     private fun loadOnCast(session: CastSession) {
-        val media = pending ?: return
-        val client = session.remoteMediaClient ?: return
+        val media = pending ?: run { step("Connected, but there was nothing to load"); return }
+        val client = session.remoteMediaClient ?: run { step("Connected, waiting for the TV's media channel…"); return }
+        step("Sending the video to ${session.castDevice?.friendlyName}…")
+        loadTimer?.cancel()
+        val device = (_state.value as? State.Connecting)?.device
+        loadTimer = main.launch {
+            delay(20_000)
+            if (_state.value is State.Connecting && !loadRetried && device != null) {
+                loadRetried = true
+                step("The TV didn't answer; reconnecting from scratch")
+                pending = media
+                runCatching { castContext?.sessionManager?.endCurrentSession(true) }
+                delay(1500)
+                connectChromecast(device, allowReuse = false)
+            }
+        }
         val meta = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
             putString(MediaMetadata.KEY_TITLE, media.title)
             media.subtitle?.let { putString(MediaMetadata.KEY_SUBTITLE, it) }

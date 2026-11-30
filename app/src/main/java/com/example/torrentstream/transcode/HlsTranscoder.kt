@@ -32,7 +32,7 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
-import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
@@ -162,16 +162,33 @@ class HlsTranscoder(
 
     private fun startPlayer() {
         status("Starting converter at ${startMs / 1000}s")
-        val tee = TeeAudioProcessor(object : TeeAudioProcessor.AudioBufferSink {
-            override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
-                if (audioEncoder == null) setUpAudioEncoder(sampleRateHz, channelCount)
+        // Capture decoded PCM *with its timestamp* as it enters the audio sink. These timestamps
+        // share a clock with the video frames' timestamps, so audio and video stay in sync.
+        val sink = object : ForwardingAudioSink(
+            DefaultAudioSink.Builder(context).setEnableFloatOutput(false).build()
+        ) {
+            private var lastBuffer: ByteBuffer? = null
+            private var lastPts = Long.MIN_VALUE
+
+            override fun configure(inputFormat: androidx.media3.common.Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+                if (audioEncoder == null && inputFormat.pcmEncoding == C.ENCODING_PCM_16BIT) {
+                    setUpAudioEncoder(inputFormat.sampleRate, inputFormat.channelCount)
+                } else if (inputFormat.pcmEncoding != C.ENCODING_PCM_16BIT) {
+                    status("Audio isn't 16-bit PCM (${inputFormat.pcmEncoding}); TV audio may be missing")
+                }
+                super.configure(inputFormat, specifiedBufferSize, outputChannels)
             }
-            override fun handleBuffer(buffer: ByteBuffer) = feedAudio(buffer)
-        })
-        val sink = DefaultAudioSink.Builder(context)
-            .setAudioProcessors(arrayOf<AudioProcessor>(tee))
-            .setEnableFloatOutput(false)
-            .build()
+
+            override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+                // The same buffer is offered again until fully consumed: capture it once.
+                if (buffer !== lastBuffer || presentationTimeUs != lastPts) {
+                    lastBuffer = buffer
+                    lastPts = presentationTimeUs
+                    feedAudio(buffer, presentationTimeUs)
+                }
+                return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            }
+        }
         val renderers = RenderersFactory { handler, videoListener, audioListener, _, _ ->
             arrayOf<Renderer>(
                 MediaCodecVideoRenderer(context, MediaCodecSelector.DEFAULT, 0, handler, videoListener, 50),
@@ -265,6 +282,13 @@ class HlsTranscoder(
     }
 
     /** Presentation time (µs from stream start) for a frame the player just rendered. */
+    /** Shared zero point (renderer time) for audio and video: whichever arrives first. */
+    private val baseUs = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
+    private fun relative(ptsUs: Long): Long? {
+        baseUs.compareAndSet(Long.MIN_VALUE, ptsUs)
+        return (ptsUs - baseUs.get()).takeIf { it >= 0 }
+    }
+
     private fun onFrame(releaseTimeNs: Long): Long? {
         if (++framesDrawn == 1L) status("First video frame received")
         val pts = frameTimes.remove(releaseTimeNs)
@@ -276,7 +300,7 @@ class HlsTranscoder(
             return (releaseTimeNs - wallBaseNs) / 1000
         }
         if (firstVideoPtsUs < 0) firstVideoPtsUs = pts
-        return (pts - firstVideoPtsUs).coerceAtLeast(0)
+        return relative(pts)
     }
 
     @Volatile private var wallBaseNs = -1L
@@ -327,9 +351,10 @@ class HlsTranscoder(
     }
 
     /** PCM from the player (16-bit, any channel count) → stereo → AAC encoder. */
-    private fun feedAudio(buffer: ByteBuffer) {
+    private fun feedAudio(buffer: ByteBuffer, presentationTimeUs: Long) {
         val enc = audioEncoder ?: return
         if (stopped) return
+        val startUs = relative(presentationTimeUs) ?: return // before the shared start: skip
         val pcm = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val inCh = audioInChannels.coerceAtLeast(1)
         val frames = pcm.remaining() / (2 * inCh)
@@ -350,9 +375,10 @@ class HlsTranscoder(
             stereo.putShort(r.coerceIn(-32768, 32767).toShort())
         }
         stereo.flip()
-        val ptsUs = audioFrames * 1_000_000L / audioRate
         audioFrames += frames
+        var chunkFrames = 0L
         while (stereo.hasRemaining() && !stopped) {
+            val ptsUs = startUs + chunkFrames * 1_000_000L / audioRate
             val index = try { enc.dequeueInputBuffer(20_000) } catch (e: Exception) { return }
             if (index < 0) return // encoder busy: drop rather than stall playback
             val inBuf = enc.getInputBuffer(index) ?: return
@@ -362,6 +388,7 @@ class HlsTranscoder(
             inBuf.put(slice)
             stereo.position(stereo.position() + n)
             enc.queueInputBuffer(index, 0, n, ptsUs, 0)
+            chunkFrames += n / 4
         }
     }
 
