@@ -228,7 +228,7 @@ private fun ServiceGroup(s: Service, st: SyncManager.Status?, content: @Composab
                         it.message?.let { m -> append(m) }
                         if (it.signedIn && it.lastSync > 0 && !it.error) {
                             if (isNotEmpty()) append(" · ")
-                            append("last synced ").append(android.text.format.DateUtils.getRelativeTimeSpanString(it.lastSync))
+                            append("last synced ").append(relativeTime(it.lastSync))
                         }
                     }
                 }
@@ -299,3 +299,13 @@ private fun CopyRow(label: String, value: String) {
 
 private fun copyText(text: String) = com.example.torrentstream.Platform.copy(text)
 
+
+private fun relativeTime(t: Long): String {
+    val m = (System.currentTimeMillis() - t) / 60_000
+    return when {
+        m < 1 -> "just now"
+        m < 60 -> "$m min ago"
+        m < 1440 -> "${m / 60} h ago"
+        else -> "${m / 1440} days ago"
+    }
+}
