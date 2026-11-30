@@ -20,6 +20,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -105,13 +106,23 @@ fun Modifier.sharedBounds(key: String, durationMs: Int = 250): Modifier {
 fun Modifier.bouncyClickable(enabled: Boolean = true, pressedScale: Float = 0.94f, onClick: () -> Unit): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    // Remote / keyboard focus (TV, Chromebook, Windows): grow a little and draw an accent ring.
+    val focused by source.collectIsFocusedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) pressedScale else 1f,
+        targetValue = if (pressed) pressedScale else if (focused) 1.05f else 1f,
         animationSpec = spring(dampingRatio = 0.45f, stiffness = 1120f),
         label = "press",
     )
+    val ring = Palette.Coral
     this
         .graphicsLayer { scaleX = scale; scaleY = scale }
+        .drawWithContent {
+            drawContent()
+            if (focused) drawRoundRect(
+                ring, cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx()),
+            )
+        }
         .clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
 }
 
