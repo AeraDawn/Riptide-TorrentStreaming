@@ -29,7 +29,10 @@ object ThemeState {
     var reduceMotion by mutableStateOf(false)
     var aurora by mutableStateOf(true)
     var forceDark by mutableStateOf(false)
-    val isLight: Boolean get() = mode == "LIGHT" && !forceDark
+    /** Light themes: plain Light and Frutiger Aero (dark text on bright, glassy surfaces). */
+    val isLight: Boolean get() = (mode == "LIGHT" || mode == "AERO") && !forceDark
+    /** Frutiger Aero: sky blues, grass greens, glossy glass and bubbles. */
+    val isAero: Boolean get() = mode == "AERO" && !forceDark
     val isBlack: Boolean get() = mode == "BLACK" && !forceDark
 }
 
@@ -55,18 +58,20 @@ val AccentChoices: List<Triple<String, Color, Color>> =
 object Palette {
     private val l get() = ThemeState.isLight
     private val b get() = ThemeState.isBlack
+    private val x get() = ThemeState.isAero
     private val a get() = accents[ThemeState.accent] ?: accents.getValue("SUNSET")
 
-    val Ink get() = when { l -> Color(0xFFF5F3FA); b -> Color(0xFF000000); else -> Color(0xFF09090F) }   // background
-    val Night get() = when { l -> Color(0xFFFFFFFF); b -> Color(0xFF0D0D12); else -> Color(0xFF14141F) } // cards
-    val Dusk get() = when { l -> Color(0xFFECE9F5); b -> Color(0xFF17171E); else -> Color(0xFF1D1D2C) }  // raised / menus
-    val Haze get() = when { l -> Color(0xFFD9D5E6); b -> Color(0xFF2A2A33); else -> Color(0xFF2E2E43) }  // borders, tracks
-    val Text get() = if (l) Color(0xFF14121E) else Color(0xFFFFFFFF)
-    val TextDim get() = if (l) Color(0xFF4E4A63) else Color(0xFFC9C8DC)
-    val TextFaint get() = if (l) Color(0xFF6E6A85) else Color(0xFF9A99B3)
+    val Ink get() = when { x -> Color(0xFFE4F4FF); l -> Color(0xFFF5F3FA); b -> Color(0xFF000000); else -> Color(0xFF09090F) }   // background
+    val Night get() = when { x -> Color(0xD9FFFFFF); l -> Color(0xFFFFFFFF); b -> Color(0xFF0D0D12); else -> Color(0xFF14141F) } // cards (glass in Aero)
+    val Dusk get() = when { x -> Color(0xFFF1FAFF); l -> Color(0xFFECE9F5); b -> Color(0xFF17171E); else -> Color(0xFF1D1D2C) }  // raised / menus
+    val Haze get() = when { x -> Color(0xFFB9DCF2); l -> Color(0xFFD9D5E6); b -> Color(0xFF2A2A33); else -> Color(0xFF2E2E43) }  // borders, tracks
+    val Text get() = when { x -> Color(0xFF0A2440); l -> Color(0xFF14121E); else -> Color(0xFFFFFFFF) }
+    val TextDim get() = when { x -> Color(0xFF2C5372); l -> Color(0xFF4E4A63); else -> Color(0xFFC9C8DC) }
+    val TextFaint get() = when { x -> Color(0xFF4F7391); l -> Color(0xFF6E6A85); else -> Color(0xFF9A99B3) }
 
-    val Coral get() = Color(if (l) a.light1 else a.dark1)   // primary accent
-    val Violet get() = Color(if (l) a.light2 else a.dark2)  // secondary accent
+    // Aero has its own fixed accents: aqua blue and grass green.
+    val Coral get() = if (x) Color(0xFF0A78C8) else Color(if (l) a.light1 else a.dark1)   // primary accent
+    val Violet get() = if (x) Color(0xFF1E9E3E) else Color(if (l) a.light2 else a.dark2)  // secondary accent
     val Mint get() = if (l) Color(0xFF0E9F63) else Color(0xFF3DDC97)
     val Amber get() = if (l) Color(0xFFA86400) else Color(0xFFFFC857)
     val Sky get() = if (l) Color(0xFF1279A8) else Color(0xFF4CC9F0)
@@ -75,8 +80,12 @@ object Palette {
     val Scrim = Color(0xFF09090F)
 }
 
-val BrandGradient get() = Brush.linearGradient(listOf(Palette.Coral, Palette.Violet))
-val BrandGradientH get() = Brush.horizontalGradient(listOf(Palette.Coral, Palette.Violet))
+val BrandGradient get() = if (ThemeState.isAero)
+    Brush.linearGradient(listOf(Color(0xFF39B6FF), Color(0xFF0A78C8), Color(0xFF1E9E3E), Color(0xFF7ED957)))
+else Brush.linearGradient(listOf(Palette.Coral, Palette.Violet))
+val BrandGradientH get() = if (ThemeState.isAero)
+    Brush.horizontalGradient(listOf(Color(0xFF1A9BEA), Color(0xFF16A9A0), Color(0xFF2DB04B)))
+else Brush.horizontalGradient(listOf(Palette.Coral, Palette.Violet))
 
 private fun scheme() = if (ThemeState.isLight) lightColorScheme(
     primary = Palette.Coral, onPrimary = Color.White,

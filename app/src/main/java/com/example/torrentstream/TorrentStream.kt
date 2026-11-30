@@ -37,13 +37,32 @@ class TorrentStream(
     @Volatile var readPosition = 0L
         private set
 
+    /** Pieces covering the first few MB: the header plus the first seconds of video. */
+    private val headPieces = (HEAD_BYTES / pieceLength).toInt().coerceIn(2, 24)
+
     init {
-        // Containers keep their index at the start (and for many MP4s, the end), so the
-        // player needs those pieces before it can begin playing.
-        handle.setPieceDeadline(firstPiece, 0)
-        if (Settings.current.prioritizeEdges) {
-            if (lastPiece != firstPiece) handle.setPieceDeadline(lastPiece, 500)
-            if (lastPiece - 1 > firstPiece) handle.setPieceDeadline(lastPiece - 1, 600)
+        // Fast start: fetch the very start of the file before anything else, in order, with
+        // tight deadlines so libtorrent asks several peers for them at once.
+        prioritizeHead()
+        prioritizeTail()
+    }
+
+    /** Containers keep their index at the start; the first frames follow right after. */
+    private fun prioritizeHead() {
+        val end = min(lastPiece, firstPiece + headPieces - 1)
+        for ((i, piece) in (firstPiece..end).withIndex()) {
+            if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, i * 40)
+        }
+    }
+
+    /** MKV seek indexes and many MP4 headers sit at the end of the file: fetch it early too. */
+    private fun prioritizeTail() {
+        if (!Settings.current.prioritizeEdges) return
+        val tailPieces = (TAIL_BYTES / pieceLength).toInt().coerceIn(1, 4)
+        for (k in 0 until tailPieces) {
+            val piece = lastPiece - k
+            if (piece <= firstPiece + headPieces - 1) break
+            if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, 300 + k * 100)
         }
     }
 
@@ -55,6 +74,9 @@ class TorrentStream(
         handle.clearPieceDeadlines()
         windowStart = -1
         moveWindow(pieceAt(position))
+        // Opening (or re-reading the header) still needs the file's ends; keep them queued.
+        if (pieceAt(position) <= firstPiece + headPieces) prioritizeHead()
+        prioritizeTail()
     }
 
     private fun moveWindow(start: Int) {
@@ -74,6 +96,8 @@ class TorrentStream(
         readPosition = position
         val piece = pieceAt(position)
         moveWindow(piece)
+        // The player is waiting on this exact piece right now: make it the most urgent.
+        if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, 0)
         TorrentEngine.awaitPiece(handle, piece) { isClosed() || released }
         val pieceEndInFile = (piece + 1) * pieceLength - fileOffset
         return min(maxLen.toLong(), min(pieceEndInFile, length) - position).toInt()
@@ -116,6 +140,11 @@ class TorrentStream(
             val pos = ((i + 0.5) / segments * length).toLong().coerceIn(0, length - 1)
             runCatching { handle.havePiece(pieceAt(pos)) }.getOrDefault(false)
         }
+    }
+
+    companion object {
+        private const val HEAD_BYTES = 6L * 1024 * 1024
+        private const val TAIL_BYTES = 2L * 1024 * 1024
     }
 
     fun release() {

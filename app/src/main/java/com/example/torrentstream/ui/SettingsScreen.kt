@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ClosedCaption
@@ -107,7 +108,7 @@ enum class SettingsSection(val key: String, val title: String) {
         }
 
     fun summary(s: AppSettings): String = when (this) {
-        APPEARANCE -> "${modeLabel(s.themeMode)} · ${s.accent.lowercase().replaceFirstChar { it.uppercase() }} accent"
+        APPEARANCE -> if (s.themeMode == "AERO") "Frutiger Aero" else "${modeLabel(s.themeMode)} · ${s.accent.lowercase().replaceFirstChar { it.uppercase() }} accent"
         PLAYER -> "${s.skipSeconds}s skip · ${speedLabel(s.defaultSpeed)} · ${if (s.autoPlayNext) "auto-play next" else "no auto-play"}"
         SUBTITLES -> if (s.subtitlesOn) "Subtitles on${s.subtitleLanguage.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}" else "Subtitles off by default"
         STREAMING -> "${s.readaheadMb} MB read-ahead · ${limitLabel(s.downloadLimitKBps)} down${if (s.wifiOnly) " · Wi-Fi only" else ""}"
@@ -130,7 +131,7 @@ enum class SettingsSection(val key: String, val title: String) {
     }
 }
 
-private fun modeLabel(m: String) = when (m) { "LIGHT" -> "Light"; "BLACK" -> "Pure black"; else -> "Dark" }
+private fun modeLabel(m: String) = when (m) { "LIGHT" -> "Light"; "BLACK" -> "Pure black"; "AERO" -> "Frutiger Aero"; else -> "Dark" }
 private fun speedLabel(v: Float) = if (v == 1f) "normal speed" else "${v}×"
 private fun limitLabel(kbps: Int) = when {
     kbps == 0 -> "unlimited"
@@ -242,14 +243,15 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                 SettingsSection.APPEARANCE -> {
                     Group("Theme") {
                         Choice(
-                            listOf("DARK" to "Dark", "BLACK" to "Pure black", "LIGHT" to "Light"),
+                            listOf("DARK" to "Dark", "BLACK" to "Pure black", "LIGHT" to "Light", "AERO" to "Frutiger Aero"),
                             s.themeMode,
-                            icons = mapOf("DARK" to Icons.Rounded.DarkMode, "BLACK" to Icons.Rounded.Nightlight, "LIGHT" to Icons.Rounded.LightMode),
+                            icons = mapOf("DARK" to Icons.Rounded.DarkMode, "BLACK" to Icons.Rounded.Nightlight, "LIGHT" to Icons.Rounded.LightMode, "AERO" to Icons.Rounded.BubbleChart),
                         ) { preview(s.copy(themeMode = it)) }
-                        Hint("Pure black saves battery on OLED screens. The app ignores the phone's own light/dark setting, and the player always stays dark.")
+                        Hint("Pure black saves battery on OLED screens. Frutiger Aero brings back glossy glass, sky and bubbles. The app ignores the phone's own light/dark setting, and the player always stays dark.")
                     }
                     Group("Accent colour") {
-                        AccentPicker(s.accent) { preview(s.copy(accent = it)) }
+                        if (s.themeMode == "AERO") Hint("Frutiger Aero uses its own aqua and green.")
+                        else AccentPicker(s.accent) { preview(s.copy(accent = it)) }
                     }
                     Group("Motion & effects") {
                         Toggle("Reduce motion", "Turns off drifting backgrounds, slow zooms and fly-in animations.", s.reduceMotion) { preview(s.copy(reduceMotion = it)) }

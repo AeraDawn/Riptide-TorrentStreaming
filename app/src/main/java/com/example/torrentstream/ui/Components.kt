@@ -151,10 +151,86 @@ fun Modifier.shimmer(): Modifier = composed {
 
 // ---------- Decorative ----------
 
+/**
+ * Frutiger Aero gloss: a bright reflection over the top half, like a glass or plastic button.
+ * Does nothing in the other themes. Apply after clip() so it follows the shape.
+ */
+fun Modifier.aeroGloss(strength: Float = 1f): Modifier = composed {
+    if (!ThemeState.isAero) this
+    else this.drawWithContent {
+        drawContent()
+        drawRect(
+            Brush.verticalGradient(
+                0f to Color.White.copy(alpha = 0.55f * strength),
+                0.48f to Color.White.copy(alpha = 0.18f * strength),
+                0.5f to Color.Transparent,
+                1f to Color.White.copy(alpha = 0.10f * strength),
+            )
+        )
+    }
+}
+
+/** Sky, sun glare, glossy ribbons and rising bubbles: the Aero take on the background glow. */
+@Composable
+private fun AeroSky(modifier: Modifier, intensity: Float) {
+    var t = 0.3f
+    var w2 = 0.5f
+    if (!ThemeState.reduceMotion) {
+        val tr = rememberInfiniteTransition(label = "aero")
+        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Restart), label = "bubbles").value
+        w2 = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Reverse), label = "wave").value
+    }
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val k = intensity.coerceIn(0f, 1f)
+        // Sky.
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF3FA9F5).copy(alpha = 0.85f * k), Color(0xFF9FDCFF).copy(alpha = 0.6f * k), Color.Transparent)))
+        // Sun glare.
+        drawCircle(
+            Brush.radialGradient(listOf(Color.White.copy(alpha = 0.85f * k), Color.White.copy(alpha = 0f)), center = Offset(w * 0.82f, h * 0.08f), radius = w * 0.5f),
+            radius = w * 0.5f, center = Offset(w * 0.82f, h * 0.08f),
+        )
+        // Glossy ribbons (aqua and green), gently swaying.
+        fun ribbon(color: Color, y0: Float, amp: Float, phase: Float, thick: Float) {
+            val p = androidx.compose.ui.graphics.Path()
+            val steps = 24
+            for (i in 0..steps) {
+                val x = w * i / steps
+                val y = h * (y0 + amp * sin((i.toFloat() / steps * 2 * PI + phase * 2 * PI)).toFloat())
+                if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+            }
+            for (i in steps downTo 0) {
+                val x = w * i / steps
+                val y = h * (y0 + thick + amp * 0.7f * sin((i.toFloat() / steps * 2 * PI + phase * 2 * PI + 0.6)).toFloat())
+                p.lineTo(x, y)
+            }
+            p.close()
+            drawPath(p, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f * k), color.copy(alpha = 0.35f * k)), startY = h * y0, endY = h * (y0 + thick + amp)))
+        }
+        ribbon(Color(0xFF34C3FF), 0.42f, 0.05f, w2, 0.06f)
+        ribbon(Color(0xFF7ED957), 0.52f, 0.04f, 1f - w2, 0.05f)
+        // Bubbles drifting upward.
+        val seeds = listOf(0.08f to 0.9f, 0.22f to 0.35f, 0.37f to 0.7f, 0.55f to 0.15f, 0.68f to 0.55f, 0.83f to 0.8f, 0.93f to 0.3f)
+        seeds.forEachIndexed { i, (sx, phase) ->
+            val r = w * (0.025f + 0.018f * ((i * 37) % 5))
+            val prog = (t + phase) % 1f
+            val cx = w * sx + w * 0.02f * sin((prog * 4 * PI + i)).toFloat()
+            val cy = h * (1.05f - prog * 1.1f)
+            val fade = (1f - kotlin.math.abs(prog - 0.5f) * 2f).coerceIn(0f, 1f) * k
+            drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.05f * fade), Color(0xFF9FE3FF).copy(alpha = 0.35f * fade)), center = Offset(cx, cy), radius = r), radius = r, center = Offset(cx, cy))
+            drawCircle(Color.White.copy(alpha = 0.7f * fade), radius = r, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = r * 0.08f))
+            drawCircle(Color.White.copy(alpha = 0.8f * fade), radius = r * 0.22f, center = Offset(cx - r * 0.38f, cy - r * 0.38f))
+        }
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.45f, endY = h))
+    }
+}
+
 /** Slowly drifting glow blobs: the app's signature background. */
 @Composable
 fun Aurora(modifier: Modifier = Modifier, intensity: Float = 1f) {
     if (!ThemeState.aurora) return
+    if (ThemeState.isAero) { AeroSky(modifier, intensity); return }
     var a = 0.35f
     var b = 0.6f
     var c = 0.2f
@@ -314,6 +390,7 @@ fun GradientButton(
             .height(52.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (enabled) BrandGradientH else Brush.linearGradient(listOf(Palette.Haze, Palette.Haze)))
+            .aeroGloss()
             .bouncyClickable(enabled = enabled && !loading, onClick = onClick)
             .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
@@ -439,7 +516,8 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(Palette.Night)
-            .border(1.dp, Palette.Text.copy(alpha = 0.07f), RoundedCornerShape(22.dp))
+            .aeroGloss(0.5f)
+            .border(1.dp, if (ThemeState.isAero) Color.White else Palette.Text.copy(alpha = 0.07f), RoundedCornerShape(22.dp))
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) { content() }

@@ -392,6 +392,7 @@ fun Chip(label: String, selected: Boolean, icon: ImageVector? = null, onClick: (
             .height(34.dp)
             .clip(CircleShape)
             .background(bg)
+            .then(if (selected) Modifier.aeroGloss() else Modifier)
             .bouncyClickable(onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

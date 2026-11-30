@@ -288,7 +288,8 @@ object TorrentEngine {
 
             TorrentStore.remember(t, fileIndex)
             val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }
-                .associateWith { Priority.DEFAULT } + (fileIndex to Priority.TOP_PRIORITY)
+                // Other files kept from earlier (for seeding) only get leftover bandwidth.
+                .associateWith { Priority.LOW } + (fileIndex to Priority.TOP_PRIORITY)
 
             val th = addOrFind(t, wanted)
             if (Settings.current.sequential) th.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
