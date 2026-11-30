@@ -90,6 +90,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
 
             override fun onTracksChanged(tracks: Tracks) {
                 tracksVersion++
+                checkSubtitles(tracks)
             }
         })
         scope.launch {
@@ -111,6 +112,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
 
     fun open(s: TorrentStream, hash: String, index: Int) {
         stream = s
+        subtitlesChecked = false
         error = null
         stats = null
         pieces = BooleanArray(0)
@@ -137,6 +139,39 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     }
 
     private var preferencesApplied = false
+    private var subtitlesChecked = false
+
+    /**
+     * Once per video: log the subtitle tracks, and if the player picked a "forced" track (which
+     * only shows the odd foreign-language line, so looks like no subtitles at all) while a full
+     * track exists, switch to the full one. A default flag on the forced track otherwise wins.
+     */
+    private fun checkSubtitles(tracks: Tracks) {
+        val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        if (subtitlesChecked || text.isEmpty()) return
+        subtitlesChecked = true
+        fun forced(f: Format) = f.selectionFlags and C.SELECTION_FLAG_FORCED != 0 || f.label?.contains("forced", true) == true
+        val all = text.flatMap { g -> (0 until g.length).map { Triple(g, it, g.getTrackFormat(it)) } }
+        TorrentEngine.note("PLAYER", "Subtitle tracks: " + all.joinToString("; ") { (g, i, f) ->
+            listOfNotNull(f.label, f.language, f.sampleMimeType?.substringAfter('/'), "forced".takeIf { forced(f) },
+                "default".takeIf { f.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0 },
+                "unsupported".takeIf { !g.isTrackSupported(i) }, "SELECTED".takeIf { g.isTrackSelected(i) }).joinToString(" ")
+        } + if (subtitlesDisabled) " (subtitles switched off)" else "")
+        if (subtitlesDisabled || !Settings.current.subtitlesOn) return
+        val picked = all.firstOrNull { (g, i, _) -> g.isTrackSelected(i) }
+        if (picked != null && !forced(picked.third)) return
+        val lang = picked?.third?.language
+        val full = all.filter { (g, i, f) -> g.isTrackSupported(i) && !forced(f) }
+        val best = full.firstOrNull { it.third.language == lang && lang != null }
+            ?: full.firstOrNull { it.third.language?.let { l -> Locale(l).language == Locale(Settings.current.subtitleLanguage.trim().ifBlank { Locale.getDefault().language }).language } == true }
+            ?: full.firstOrNull().takeIf { picked != null }
+            ?: return
+        TorrentEngine.note("PLAYER", "Showing full subtitles (${best.third.label ?: best.third.language}) instead of " + (picked?.let { "the forced track" } ?: "none"))
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(TrackSelectionOverride(best.first.mediaTrackGroup, best.second))
+            .build()
+    }
 
     /** Default speed, zoom and language/subtitle preferences from Settings (once per screen). */
     private fun applyPreferences() {
