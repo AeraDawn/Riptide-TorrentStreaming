@@ -169,6 +169,15 @@ class HlsTranscoder(
         ) {
             private var lastBuffer: ByteBuffer? = null
             private var lastPts = Long.MIN_VALUE
+            // The sink sees renderer time (media time + a large stream offset); video frame
+            // callbacks see media time. Subtract the offset so both use the same clock.
+            @Volatile private var offsetUs = 0L
+            private var loggedAudioTime = false
+
+            override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
+                offsetUs = outputStreamOffsetUs
+                super.setOutputStreamOffsetUs(outputStreamOffsetUs)
+            }
 
             override fun configure(inputFormat: androidx.media3.common.Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
                 if (audioEncoder == null && inputFormat.pcmEncoding == C.ENCODING_PCM_16BIT) {
@@ -184,7 +193,11 @@ class HlsTranscoder(
                 if (buffer !== lastBuffer || presentationTimeUs != lastPts) {
                     lastBuffer = buffer
                     lastPts = presentationTimeUs
-                    feedAudio(buffer, presentationTimeUs)
+                    var mediaUs = presentationTimeUs - offsetUs
+                    // Fallback if the offset never arrived: Media3 starts renderer time at 10^12 µs.
+                    if (mediaUs >= 500_000_000_000L) mediaUs -= 1_000_000_000_000L
+                    if (!loggedAudioTime) { loggedAudioTime = true; status("First audio timestamp: ${mediaUs / 1000} ms") }
+                    feedAudio(buffer, mediaUs)
                 }
                 return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
             }
@@ -284,10 +297,25 @@ class HlsTranscoder(
     /** Presentation time (µs from stream start) for a frame the player just rendered. */
     /** Shared zero point (renderer time) for audio and video: whichever arrives first. */
     private val baseUs = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
-    private fun relative(ptsUs: Long): Long? {
-        baseUs.compareAndSet(Long.MIN_VALUE, ptsUs)
-        return (ptsUs - baseUs.get()).takeIf { it >= 0 }
+    private fun relative(ptsUs: Long, what: String): Long? {
+        if (baseUs.compareAndSet(Long.MIN_VALUE, ptsUs)) status("Timeline starts at ${ptsUs / 1000} ms ($what)")
+        val rel = ptsUs - baseUs.get()
+        if (rel < 0) {
+            if (rel < -10_000_000L && !rebased) {
+                // Clocks disagree wildly (shouldn't happen): restart the timeline instead of
+                // silently dropping every frame.
+                rebased = true
+                status("Timeline mismatch ($what at ${ptsUs / 1000} ms); restarting it")
+                baseUs.set(ptsUs)
+                return 0
+            }
+            if (++dropped == 50L) status("Still skipping $what before the start point…")
+            return null
+        }
+        return rel
     }
+    @Volatile private var rebased = false
+    @Volatile private var dropped = 0L
 
     private fun onFrame(releaseTimeNs: Long): Long? {
         if (++framesDrawn == 1L) status("First video frame received")
@@ -299,8 +327,8 @@ class HlsTranscoder(
             if (wallBaseNs < 0) wallBaseNs = releaseTimeNs
             return (releaseTimeNs - wallBaseNs) / 1000
         }
-        if (firstVideoPtsUs < 0) firstVideoPtsUs = pts
-        return relative(pts)
+        if (firstVideoPtsUs < 0) { firstVideoPtsUs = pts; status("First video timestamp: ${pts / 1000} ms") }
+        return relative(pts, "video")
     }
 
     @Volatile private var wallBaseNs = -1L
@@ -354,7 +382,7 @@ class HlsTranscoder(
     private fun feedAudio(buffer: ByteBuffer, presentationTimeUs: Long) {
         val enc = audioEncoder ?: return
         if (stopped) return
-        val startUs = relative(presentationTimeUs) ?: return // before the shared start: skip
+        val startUs = relative(presentationTimeUs, "audio") ?: return // before the shared start: skip
         val pcm = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val inCh = audioInChannels.coerceAtLeast(1)
         val frames = pcm.remaining() / (2 * inCh)
