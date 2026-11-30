@@ -62,6 +62,7 @@ object Library {
         )
 
         dao.upsertTorrent(TorrentEntity(hash, torrentName, t.info.totalSize(), TorrentEngine.isPrivate(t), now))
+        com.example.torrentstream.sync.SyncManager.requestSync(5_000)
         val keep = if (isShow) files.filter { it.third >= MIN_EPISODE_BYTES || it == largest }
         else files.filter { it.third >= largest.third / 4 }
         dao.insertVideos(keep.map { f ->
@@ -189,6 +190,17 @@ object Library {
                 dao.deleteTorrent(hash)
             }
         }
+        com.example.torrentstream.sync.SyncManager.requestSync()
+    }
+
+    /** Remove one torrent (removed on another device); drops shows/movies left with nothing. */
+    suspend fun removeTorrent(hash: String) = withContext(Dispatchers.IO) {
+        val mediaIds = dao.allVideosNow().filter { it.infoHash == hash }.map { it.mediaId }.distinct()
+        dao.deleteVideosOfTorrent(hash)
+        for (id in mediaIds) if (dao.videosForNow(id).isEmpty()) dao.deleteMedia(id)
+        TorrentEngine.deleteData(hash)
+        TorrentStore.deleteTorrentFile(hash)
+        dao.deleteTorrent(hash)
     }
 
     suspend fun saveProgress(video: VideoEntity, positionMs: Long, durationMs: Long) {

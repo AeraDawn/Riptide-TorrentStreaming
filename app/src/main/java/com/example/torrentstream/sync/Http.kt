@@ -7,7 +7,8 @@ import java.net.URLEncoder
 
 /** A tiny HTTP helper for the sync services (JSON in, JSON/text out). */
 internal object Http {
-    class Response(val code: Int, val body: String, val headers: Map<String, String>) {
+    class Response(val code: Int, val raw: ByteArray, val headers: Map<String, String>) {
+        val body: String by lazy { raw.decodeToString() }
         val ok get() = code in 200..299
     }
 
@@ -33,9 +34,9 @@ internal object Http {
                 c.outputStream.use { it.write(body) }
             }
             val code = c.responseCode
-            val text = (if (code in 200..399) c.inputStream else c.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty()
+            val data = (if (code in 200..399) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
             val h = c.headerFields.filterKeys { it != null }.mapKeys { it.key.lowercase() }.mapValues { it.value.firstOrNull().orEmpty() }
-            return Response(code, text, h)
+            return Response(code, data, h)
         } finally {
             c.disconnect()
         }

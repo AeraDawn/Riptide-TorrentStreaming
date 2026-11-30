@@ -72,7 +72,7 @@ internal object Drive {
         SyncStore.putLong("drive.expires", System.currentTimeMillis() + j.optLong("expires_in", 3600) * 1000)
     }
 
-    private fun token(): String {
+    internal fun token(): String {
         if (SyncStore.get("drive.token").isBlank()) throw SignInNeeded("Sign in to Google Drive again")
         if (SyncStore.getLong("drive.expires") - System.currentTimeMillis() < 120_000) {
             val rt = SyncStore.get("drive.refresh").ifBlank { throw SignInNeeded("Sign in to Google Drive again") }

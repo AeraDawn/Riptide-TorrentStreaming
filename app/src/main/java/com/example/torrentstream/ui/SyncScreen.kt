@@ -145,7 +145,7 @@ fun SyncScreen(onBack: () -> Unit) {
                 if (status[Service.DRIVE]?.signedIn != true) {
                     Hint(
                         "Stores a small file in a hidden folder of your Google Drive that only this app can see. " +
-                            "Also syncs where you stopped, so you can resume on another device. Only syncs between copies of this app."
+                            "Also syncs where you stopped and the torrents in your library, so everything carries over to your other devices. Only syncs between copies of this app."
                     )
                     val sha1 = remember { signingSha1(context) }
                     SetupSteps(
@@ -176,7 +176,15 @@ fun SyncScreen(onBack: () -> Unit) {
                             }
                         }
                     }
-                } else SignedInActions(Service.DRIVE)
+                } else {
+                    var torrents by remember { mutableStateOf(SyncManager.syncTorrents) }
+                    Toggle(
+                        "Sync library torrents",
+                        "Torrents you add or remove here are added or removed on your other devices too (stored privately in your Drive, passkeys included).",
+                        torrents,
+                    ) { torrents = it; SyncManager.syncTorrents = it }
+                    SignedInActions(Service.DRIVE)
+                }
             }
             Spacer(Modifier.height(24.dp))
         }

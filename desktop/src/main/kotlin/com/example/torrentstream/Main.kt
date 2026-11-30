@@ -218,6 +218,17 @@ object PlayerHost {
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun StreamApp() {
+    setSingletonImageLoaderFactory { ctx: PlatformContext ->
+        ImageLoader.Builder(ctx)
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(okio.Path.Companion.run { java.io.File(Platform.cacheDir, "images").toOkioPath() })
+                    .maxSizeBytes(300L * 1024 * 1024)
+                    .build()
+            }
+            .crossfade(true)
+            .build()
+    }
     var showAdd by remember { mutableStateOf(false) }
     val requests by com.example.torrentstream.ui.AddRequests.flow.collectAsState()
     LaunchedEffect(requests) { if (requests > 0) showAdd = true }

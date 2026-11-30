@@ -61,6 +61,11 @@ object SyncManager {
         refreshStatus()
     }
 
+    /** Google Drive: also keep the library's torrents the same on every device. */
+    var syncTorrents: Boolean
+        get() = SyncStore.get("drive.syncTorrents") != "0"
+        set(v) { SyncStore.put("drive.syncTorrents", if (v) "1" else "0"); if (v) requestSync(500) }
+
     fun isSignedIn(s: Service) = SyncStore.get("${s.key}.signedIn") == "1"
     val anySignedIn get() = Service.entries.any { isSignedIn(it) }
 
@@ -173,7 +178,9 @@ object SyncManager {
                 Service.TRAKT -> Trakt.RemoteImpl()
                 Service.DRIVE -> Drive.RemoteImpl(app)
             }
-            val summary = run(s, remote, force)
+            // Library first, so torrents added elsewhere get their watched state in this same run.
+            val libraryNote = if (s == Service.DRIVE && syncTorrents) TorrentSync { Drive.token(app) }.run() else null
+            val summary = run(s, remote, force).let { w -> libraryNote?.let { n -> if (w == "Up to date") n.replaceFirstChar { it.uppercase() } else "$w, $n" } ?: w }
             SyncStore.putLong("${s.key}.lastSync", System.currentTimeMillis())
             SyncStore.put("${s.key}.lastError", null)
             note("${s.title}: $summary")

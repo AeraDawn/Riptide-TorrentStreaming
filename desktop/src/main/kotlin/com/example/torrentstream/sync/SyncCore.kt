@@ -69,7 +69,7 @@ internal object SyncStore {
     /** Forget everything about a service (sign-out). Client ids are kept. */
     fun clearSession(s: Service) {
         val e = prefs.edit()
-        listOf("token", "refresh", "expires", "remote", "local", "universe", "marker", "lastSync", "lastError", "signedIn", "user")
+        listOf("token", "refresh", "expires", "remote", "local", "universe", "marker", "lastSync", "lastError", "signedIn", "user", "torrents")
             .forEach { e.remove("${s.key}.$it") }
         e.apply()
     }

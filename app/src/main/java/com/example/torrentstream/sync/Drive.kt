@@ -37,7 +37,7 @@ internal object Drive {
         return ok
     }
 
-    private suspend fun token(context: Context): String {
+    internal suspend fun token(context: Context): String {
         val r = Identity.getAuthorizationClient(context).authorize(request()).await()
         if (r.hasResolution()) throw SignInNeeded("Sign in to Google Drive again")
         return r.accessToken ?: throw SignInNeeded("Sign in to Google Drive again")

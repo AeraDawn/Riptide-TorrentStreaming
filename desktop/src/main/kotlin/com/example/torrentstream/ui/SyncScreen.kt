@@ -131,7 +131,7 @@ fun SyncScreen(onBack: () -> Unit) {
                 if (status[Service.DRIVE]?.signedIn != true) {
                     Hint(
                         "Stores a small file in a hidden folder of your Google Drive that only this app can see. " +
-                            "Also syncs where you stopped, so you can resume on another device. Works with the Android app's Drive sync too."
+                            "Also syncs where you stopped and the torrents in your library, so everything carries over to your other devices, including the Android app."
                     )
                     SetupSteps(
                         "One-time setup in Google Cloud (free):",
@@ -163,7 +163,15 @@ fun SyncScreen(onBack: () -> Unit) {
                             }
                         }
                     }
-                } else SignedInActions(Service.DRIVE)
+                } else {
+                    var torrents by remember { mutableStateOf(SyncManager.syncTorrents) }
+                    Toggle(
+                        "Sync library torrents",
+                        "Torrents you add or remove here are added or removed on your other devices too (stored privately in your Drive, passkeys included).",
+                        torrents,
+                    ) { torrents = it; SyncManager.syncTorrents = it }
+                    SignedInActions(Service.DRIVE)
+                }
             }
             Spacer(Modifier.height(24.dp))
         }
