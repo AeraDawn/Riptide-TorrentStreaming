@@ -1,5 +1,9 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.material.icons.rounded.Public
+
+import androidx.compose.material.icons.rounded.Settings
+
 import androidx.compose.material.icons.rounded.Search
 
 import androidx.compose.material.icons.rounded.Add
@@ -843,6 +847,22 @@ private fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
         onChange(s.copy(searchSites = com.example.torrentstream.search.SiteSearch.encode(list)))
     sites.forEach { site ->
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // Cog on the left opens the site's settings (the built-in Internet Archive has none).
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .then(if (site.type != "ARCHIVE") Modifier.background(Palette.Text.copy(alpha = 0.07f)).bouncyClickable { editing = site } else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (site.type == "ARCHIVE") Icons.Rounded.Public else Icons.Rounded.Settings,
+                    if (site.type == "ARCHIVE") null else "Edit ${site.name}",
+                    tint = if (site.type == "ARCHIVE") Palette.TextFaint else Palette.TextDim,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
             Box(Modifier.weight(1f)) {
                 Toggle(site.name, when (site.type) {
                     "ARCHIVE" -> "Built in · public-domain films and shows"
@@ -853,7 +873,6 @@ private fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
                     save(sites.map { if (it.id == site.id) it.copy(enabled = on) else it })
                 }
             }
-            if (site.type != "ARCHIVE") LinkText("Edit") { editing = site }
         }
     }
     GhostButton("Add a site", Icons.Rounded.Add, Modifier.fillMaxWidth()) {
