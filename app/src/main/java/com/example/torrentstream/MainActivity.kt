@@ -75,6 +75,12 @@ class MainActivity : ComponentActivity() {
 
     private var crashReport by mutableStateOf<String?>(null)
 
+    override fun onStart() {
+        super.onStart()
+        // Pick up anything watched on other devices.
+        com.example.torrentstream.sync.SyncManager.requestSync(1_500)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Palette.Ink.toArgb()),
@@ -210,7 +216,7 @@ private fun StreamApp() {
                     ) {
                         SettingsHome(
                             onBack = null,
-                            onOpen = { nav.navigate("settings/${it.key}") },
+                            onOpen = { if (it == SettingsSection.SYNC) nav.navigate("sync") else nav.navigate("settings/${it.key}") },
                             bottomInset = TabBarHeight,
                         )
                     }
@@ -223,6 +229,7 @@ private fun StreamApp() {
                         )
                     }
                     composable("storage") { StorageScreen(onBack = { nav.popBackStack() }) }
+                    composable("sync") { com.example.torrentstream.ui.SyncScreen(onBack = { nav.popBackStack() }) }
                     composable("diagnostics") { DiagnosticsScreen(onClose = { nav.popBackStack() }) }
                 }
             }

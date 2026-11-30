@@ -139,6 +139,8 @@ object Library {
      * the two are merged and the surviving id is returned.
      */
     suspend fun applyMatch(mediaId: Long, id: String, kind: String, manual: Boolean): Long = withContext(Dispatchers.IO) {
+        // Newly identified items can now pick up their watched state from the sync services.
+        com.example.torrentstream.sync.SyncManager.requestSync(15_000)
         val d = Metadata.details(id, kind)
         val r = runCatching { Metadata.ratings(id) }.getOrNull()
         val m = dao.mediaNow(mediaId) ?: return@withContext mediaId
@@ -203,6 +205,21 @@ object Library {
         dao.saveProgress(video.infoHash, video.fileIndex, if (watched) 0 else positionMs, durationMs, watched || video.watched, now)
         dao.touchTorrent(video.infoHash, now)
         dao.touchMedia(video.mediaId, now)
+        // Just finished: sync soon. Otherwise only resume points changed (Drive): no rush.
+        com.example.torrentstream.sync.SyncManager.requestSync(if (watched && !video.watched) 3_000 else 60_000)
+    }
+
+    /** Mark one video watched or not (and tell the sync services). */
+    suspend fun setWatched(video: VideoEntity, watched: Boolean) {
+        dao.setWatched(video.infoHash, video.fileIndex, watched)
+        com.example.torrentstream.sync.SyncManager.requestSync()
+    }
+
+    /** Mark every episode of a season watched or not. */
+    suspend fun setSeasonWatched(mediaId: Long, season: Int, watched: Boolean) {
+        dao.videosForNow(mediaId).filter { it.season == season && it.episode != null }
+            .forEach { dao.setWatched(it.infoHash, it.fileIndex, watched) }
+        com.example.torrentstream.sync.SyncManager.requestSync()
     }
 
     /** The video after [current] for the same show (next episode), if any. */

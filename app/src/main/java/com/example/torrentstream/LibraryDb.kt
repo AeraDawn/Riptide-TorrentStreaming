@@ -130,6 +130,9 @@ interface LibraryDao {
     @Query("SELECT * FROM videos ORDER BY season, episode, path")
     fun allVideos(): Flow<List<VideoEntity>>
 
+    @Query("SELECT * FROM videos")
+    suspend fun allVideosNow(): List<VideoEntity>
+
     @Query("SELECT * FROM videos WHERE mediaId = :mediaId ORDER BY season, episode, path")
     fun videosFor(mediaId: Long): Flow<List<VideoEntity>>
 

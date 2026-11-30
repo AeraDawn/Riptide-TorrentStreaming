@@ -45,6 +45,8 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.RemoveDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.MoreVert
@@ -121,6 +123,7 @@ fun DetailsScreen(
     // Season list (default) vs tabs; in list mode, which season's episodes are open.
     val seasonList = com.example.torrentstream.Settings.current.seasonStyle != "TABS"
     var openSeason by rememberSaveable(mediaId) { mutableStateOf<Int?>(null) }
+    var seasonToClear by remember { mutableStateOf<Int?>(null) }
     androidx.activity.compose.BackHandler(enabled = seasonList && openSeason != null) { openSeason = null }
     val upNext = remember(videos) { pickUpNext(m, videos) }
     LaunchedEffect(seasons, upNext) { if (season == null || season !in seasons) season = upNext?.season ?: seasons.firstOrNull() }
@@ -193,6 +196,9 @@ fun DetailsScreen(
                                         media = m,
                                         isUpNext = upNext?.season == sn,
                                         modifier = Modifier.entrance(i),
+                                        onToggleWatched = { all ->
+                                            if (all) scope.launch { Library.setSeasonWatched(m.id, sn, true) } else seasonToClear = sn
+                                        },
                                     ) { openSeason = sn }
                                 }
                             }
@@ -205,12 +211,13 @@ fun DetailsScreen(
                                     Text("Season $open", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                                     Text("${list.count { it.watched }}/${list.size} watched", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
                                 }
+                                SeasonWatchedButton(list) { all -> scope.launch { Library.setSeasonWatched(m.id, open, all) } }
                                 episodes.filter { it.season == open }.sortedBy { it.episode }.forEachIndexed { i, v ->
                                     EpisodeRow(
                                         v, m,
                                         preparing = preparing == "${v.infoHash}:${v.fileIndex}",
                                         modifier = Modifier.entrance(i),
-                                        onToggleWatched = { scope.launch { Library.dao.setWatched(v.infoHash, v.fileIndex, !v.watched) } },
+                                        onToggleWatched = { scope.launch { Library.setWatched(v, !v.watched) } },
                                     ) { Playback.play(context, v) }
                                 }
                             }
@@ -241,12 +248,16 @@ fun DetailsScreen(
                         label = "season",
                     ) { s ->
                         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            val seasonList = episodes.filter { it.season == s }
+                            if (s != null && seasonList.isNotEmpty()) {
+                                SeasonWatchedButton(seasonList) { all -> scope.launch { Library.setSeasonWatched(m.id, s, all) } }
+                            }
                             episodes.filter { it.season == s }.sortedBy { it.episode }.forEachIndexed { i, v ->
                                 EpisodeRow(
                                     v, m,
                                     preparing = preparing == "${v.infoHash}:${v.fileIndex}",
                                     modifier = Modifier.entrance(i),
-                                    onToggleWatched = { scope.launch { Library.dao.setWatched(v.infoHash, v.fileIndex, !v.watched) } },
+                                    onToggleWatched = { scope.launch { Library.setWatched(v, !v.watched) } },
                                 ) { Playback.play(context, v) }
                             }
                         }
@@ -349,6 +360,22 @@ fun DetailsScreen(
                 }) { Text("Remove", color = Palette.Coral) }
             },
             dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
+        )
+    }
+
+    seasonToClear?.let { sn ->
+        AlertDialog(
+            onDismissRequest = { seasonToClear = null },
+            containerColor = Palette.Dusk,
+            title = { Text("Mark season $sn unwatched?") },
+            text = { Text("This clears watched for every episode in the season.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    seasonToClear = null
+                    scope.launch { Library.setSeasonWatched(m.id, sn, false) }
+                }) { Text("Mark unwatched", color = Palette.Coral) }
+            },
+            dismissButton = { TextButton(onClick = { seasonToClear = null }) { Text("Cancel") } },
         )
     }
 }
@@ -577,6 +604,28 @@ private fun SourceRow(t: TorrentEntity) {
 
 
 /** One season in the seasons list: thumbnail, episode count, progress. */
+/** "Mark season watched" / "Mark season unwatched", depending on whether it's all watched. */
+@Composable
+private fun SeasonWatchedButton(episodes: List<VideoEntity>, onSet: (Boolean) -> Unit) {
+    val allWatched = episodes.isNotEmpty() && episodes.all { it.watched }
+    var confirm by remember { mutableStateOf(false) }
+    GhostButton(
+        if (allWatched) "Mark season unwatched" else "Mark season watched",
+        icon = if (allWatched) Icons.Rounded.RemoveDone else Icons.Rounded.DoneAll,
+        modifier = Modifier.fillMaxWidth(),
+    ) { if (allWatched) confirm = true else onSet(true) }
+    if (confirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirm = false },
+            containerColor = Palette.Night,
+            title = { Text("Mark the whole season unwatched?") },
+            text = { Text("This clears watched for all ${episodes.size} episodes.", color = Palette.TextDim) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { onSet(false); confirm = false }) { Text("Mark unwatched", color = Palette.Coral) } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirm = false }) { Text("Cancel", color = Palette.TextDim) } },
+        )
+    }
+}
+
 @Composable
 private fun SeasonCard(
     season: Int,
@@ -584,6 +633,7 @@ private fun SeasonCard(
     media: MediaEntity,
     isUpNext: Boolean,
     modifier: Modifier = Modifier,
+    onToggleWatched: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val watched = episodes.count { it.watched }
@@ -643,6 +693,15 @@ private fun SeasonCard(
                     Box(Modifier.fillMaxWidth(watched.toFloat() / episodes.size).height(4.dp).clip(CircleShape).background(BrandGradientH))
                 }
             }
+        }
+        if (onToggleWatched != null && episodes.isNotEmpty()) {
+            val all = episodes.all { it.watched }
+            Icon(
+                Icons.Rounded.DoneAll,
+                if (all) "Season watched" else "Mark season watched",
+                tint = if (all) Palette.Mint else Palette.Text.copy(alpha = 0.25f),
+                modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable { onToggleWatched(!all) },
+            )
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextFaint, modifier = Modifier.padding(start = 6.dp))
     }

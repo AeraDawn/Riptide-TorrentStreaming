@@ -92,6 +92,8 @@ dependencies {
     // Casting: Google Cast (Chromecast); AirPlay is implemented in-app
     implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
     implementation("androidx.mediarouter:mediarouter:1.7.0")
+    // Google Drive app-folder sync (sign-in / authorization).
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
     // Library database
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")

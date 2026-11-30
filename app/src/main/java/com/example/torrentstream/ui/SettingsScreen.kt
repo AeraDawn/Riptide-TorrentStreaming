@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.PlayCircleFilled
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -87,6 +88,7 @@ enum class SettingsSection(val key: String, val title: String) {
     NETWORK("network", "Network & privacy"),
     SEEDING("seeding", "Seeding"),
     LIBRARY("library", "Library & artwork"),
+    SYNC("sync", "Watch sync"),
     STORAGE("storage", "Storage"),
     ADVANCED("advanced", "Advanced");
 
@@ -99,6 +101,7 @@ enum class SettingsSection(val key: String, val title: String) {
             NETWORK -> Icons.Rounded.Security
             SEEDING -> Icons.Rounded.CloudUpload
             LIBRARY -> Icons.Rounded.Image
+            SYNC -> Icons.Rounded.Sync
             STORAGE -> Icons.Rounded.Storage
             ADVANCED -> Icons.Rounded.BugReport
         }
@@ -115,6 +118,9 @@ enum class SettingsSection(val key: String, val title: String) {
         ).joinToString(" · ")
         SEEDING -> if (!s.keepSeeding) "Off" else "Until ${if (s.seedRatio > 0) "ratio ${s.seedRatio}" else "stopped"}${if (s.seedHours > 0) " or ${s.seedHours}h" else ""}"
         LIBRARY -> listOfNotNull(if (s.autoMatch) "Auto-identify" else "Manual", if (s.omdbKey.isNotBlank()) "Rotten Tomatoes on" else null).joinToString(" · ")
+        SYNC -> com.example.torrentstream.sync.Service.entries
+            .filter { com.example.torrentstream.sync.SyncManager.isSignedIn(it) }
+            .joinToString(" · ") { it.title }.ifEmpty { "Off · Simkl, Trakt or Google Drive" }
         STORAGE -> if (s.storageLimitGb == 0) "No limit" else "${s.storageLimitGb} GB limit"
         ADVANCED -> if (s.showDiagnostics) "Diagnostics shown" else "Diagnostics hidden"
     }
@@ -404,6 +410,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                     }
                 }
 
+                SettingsSection.SYNC -> {} // has its own screen
                 SettingsSection.ADVANCED -> {
                     Group("Troubleshooting") {
                         Toggle("Show diagnostics", "Adds a diagnostics button to the library.", s.showDiagnostics) { s = s.copy(showDiagnostics = it) }
@@ -457,7 +464,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
 // ---------------- Building blocks ----------------
 
 @Composable
-private fun Group(title: String, content: @Composable () -> Unit) {
+internal fun Group(title: String, content: @Composable () -> Unit) {
     Panel(Modifier.entrance(0)) {
         SectionCaption(title)
         content()
@@ -465,17 +472,17 @@ private fun Group(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Hint(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+internal fun Hint(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
 
 @Composable
-private fun Label(text: String) = Text(text, style = MaterialTheme.typography.bodyLarge)
+internal fun Label(text: String) = Text(text, style = MaterialTheme.typography.bodyLarge)
 
 @Composable
-private fun LinkText(text: String, onClick: () -> Unit) =
+internal fun LinkText(text: String, onClick: () -> Unit) =
     Text(text, style = MaterialTheme.typography.labelMedium, color = Palette.Sky, modifier = Modifier.bouncyClickable(onClick = onClick))
 
 @Composable
-private fun Toggle(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+internal fun Toggle(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) Palette.Text else Palette.TextFaint)
@@ -598,7 +605,7 @@ private fun SubtitlePreview(s: AppSettings) {
 }
 
 @Composable
-private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
+internal fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -617,7 +624,7 @@ private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Field(
+internal fun Field(
     label: String,
     value: String,
     placeholder: String = "",
@@ -639,7 +646,7 @@ private fun Field(
 }
 
 @Composable
-private fun KeyField(label: String, value: String, onChange: (String) -> Unit) {
+internal fun KeyField(label: String, value: String, onChange: (String) -> Unit) {
     var visible by remember { mutableStateOf(false) }
     OutlinedTextField(
         value = value,

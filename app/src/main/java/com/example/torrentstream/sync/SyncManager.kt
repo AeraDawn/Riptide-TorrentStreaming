@@ -1,0 +1,291 @@
+package com.example.torrentstream.sync
+
+import android.content.Context
+import com.example.torrentstream.Kind
+import com.example.torrentstream.Library
+import com.example.torrentstream.TorrentEngine
+import com.example.torrentstream.VideoEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Keeps "watched" (and, for Drive, resume positions) the same across devices.
+ *
+ * Each run compares three things per service: what the library has now, what it had after the
+ * last run, and what the service has. Changes made here are sent; changes made elsewhere are
+ * applied here. If the same item changed in both places, this device's change wins.
+ */
+object SyncManager {
+    data class DeviceCode(
+        val service: Service,
+        val userCode: String,
+        val url: String,
+        val displayUrl: String,
+        val deviceCode: String,
+        var intervalSec: Int,
+        val expiresAt: Long,
+    )
+
+    data class Status(
+        val signedIn: Boolean,
+        val syncing: Boolean = false,
+        val lastSync: Long = 0,
+        val message: String? = null,
+        val error: Boolean = false,
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
+    private lateinit var app: Context
+    internal var appVersion = "1.0"
+
+    private val _status = MutableStateFlow<Map<Service, Status>>(emptyMap())
+    val status = _status.asStateFlow()
+
+    /** A sign-in code waiting to be entered on the service's website. */
+    private val _pending = MutableStateFlow<DeviceCode?>(null)
+    val pending = _pending.asStateFlow()
+
+    fun init(context: Context) {
+        app = context.applicationContext
+        SyncStore.init(app)
+        appVersion = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "1.0"
+        refreshStatus()
+    }
+
+    fun isSignedIn(s: Service) = SyncStore.get("${s.key}.signedIn") == "1"
+    val anySignedIn get() = Service.entries.any { isSignedIn(it) }
+
+    fun clientId(s: Service) = SyncStore.get("${s.key}.clientId")
+    fun setClientId(s: Service, v: String) = SyncStore.put("${s.key}.clientId", v.trim())
+    fun traktSecret() = SyncStore.get("trakt.clientSecret")
+    fun setTraktSecret(v: String) = SyncStore.put("trakt.clientSecret", v.trim())
+
+    private fun refreshStatus(override: Pair<Service, Status>? = null) {
+        _status.value = Service.entries.associateWith { s ->
+            if (override?.first == s) override.second
+            else Status(
+                signedIn = isSignedIn(s),
+                lastSync = SyncStore.getLong("${s.key}.lastSync"),
+                message = SyncStore.get("${s.key}.lastError").ifBlank { null },
+                error = SyncStore.get("${s.key}.lastError").isNotBlank(),
+            )
+        }
+    }
+
+    private fun setStatus(s: Service, st: Status) {
+        _status.value = _status.value + (s to st)
+    }
+
+    // ---------- Sign-in ----------
+
+    private var signInJob: Job? = null
+
+    /** Simkl/Trakt: get a code to type in on their website, then wait for approval. */
+    fun startSignIn(s: Service) {
+        signInJob?.cancel()
+        signInJob = scope.launch {
+            try {
+                setStatus(s, Status(signedIn = false, message = "Getting a sign-in code…"))
+                val code = when (s) {
+                    Service.SIMKL -> Simkl.startDeviceCode()
+                    Service.TRAKT -> Trakt.startDeviceCode()
+                    Service.DRIVE -> return@launch
+                }
+                _pending.value = code
+                setStatus(s, Status(signedIn = false, message = "Waiting for you to enter the code…"))
+                while (System.currentTimeMillis() < code.expiresAt) {
+                    delay(code.intervalSec * 1000L)
+                    val done = when (s) {
+                        Service.SIMKL -> Simkl.poll(code)
+                        Service.TRAKT -> Trakt.poll(code)
+                        Service.DRIVE -> false
+                    }
+                    if (done) {
+                        _pending.value = null
+                        note("Signed in to ${s.title}")
+                        refreshStatus()
+                        syncNow(s)
+                        return@launch
+                    }
+                }
+                throw IllegalStateException("The code expired. Try signing in again.")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _pending.value = null
+                setStatus(s, Status(signedIn = false, message = friendly(e), error = true))
+            }
+        }
+    }
+
+    fun cancelSignIn() {
+        signInJob?.cancel()
+        _pending.value = null
+        refreshStatus()
+    }
+
+    /** Drive: called after Google's consent screen (or immediately if already granted). */
+    fun driveSignedIn() {
+        SyncStore.put("drive.signedIn", "1")
+        note("Signed in to Google Drive")
+        refreshStatus()
+        scope.launch { syncNow(Service.DRIVE) }
+    }
+
+    fun signOut(s: Service) {
+        SyncStore.clearSession(s)
+        refreshStatus()
+    }
+
+    // ---------- Running ----------
+
+    private var debounce: Job? = null
+
+    /** Schedule a sync soon (batches rapid changes, like marking a whole season). */
+    fun requestSync(delayMs: Long = 4_000) {
+        if (!::app.isInitialized || !anySignedIn) return
+        debounce?.cancel()
+        debounce = scope.launch {
+            delay(delayMs)
+            for (s in Service.entries) if (isSignedIn(s)) syncNow(s)
+        }
+    }
+
+    fun syncAllNow() {
+        scope.launch { for (s in Service.entries) if (isSignedIn(s)) syncNow(s, force = true) }
+    }
+
+    suspend fun syncNow(s: Service, force: Boolean = false) = mutex.withLock {
+        if (!isSignedIn(s)) return@withLock
+        setStatus(s, Status(signedIn = true, syncing = true, lastSync = SyncStore.getLong("${s.key}.lastSync"), message = "Syncing…"))
+        try {
+            val remote = when (s) {
+                Service.SIMKL -> Simkl.RemoteImpl()
+                Service.TRAKT -> Trakt.RemoteImpl()
+                Service.DRIVE -> Drive.RemoteImpl(app)
+            }
+            val summary = run(s, remote, force)
+            SyncStore.putLong("${s.key}.lastSync", System.currentTimeMillis())
+            SyncStore.put("${s.key}.lastError", null)
+            note("${s.title}: $summary")
+            refreshStatus(s to Status(signedIn = true, lastSync = System.currentTimeMillis(), message = summary))
+        } catch (e: SignInNeeded) {
+            SyncStore.put("${s.key}.signedIn", null)
+            SyncStore.put("${s.key}.lastError", e.message)
+            note("${s.title}: ${e.message}")
+            refreshStatus()
+        } catch (e: Exception) {
+            val msg = friendly(e)
+            SyncStore.put("${s.key}.lastError", msg)
+            note("${s.title} sync failed: ${e.message}")
+            refreshStatus()
+        }
+    }
+
+    private class Entry(val key: String, val videos: List<VideoEntity>, val main: List<VideoEntity>) {
+        val watched get() = main.any { it.watched }
+    }
+
+    /** The library as sync keys. Only items identified with an IMDb id can sync. */
+    private suspend fun localEntries(): Map<String, Entry> {
+        val media = Library.dao.allMediaNow().filter { !it.imdbId.isNullOrBlank() }.associateBy { it.id }
+        val videos = Library.dao.allVideosNow().groupBy { it.mediaId }
+        val out = HashMap<String, Entry>()
+        for ((id, m) in media) {
+            val vs = videos[id].orEmpty()
+            if (vs.isEmpty()) continue
+            val imdb = m.imdbId!!
+            if (m.kind == Kind.MOVIE) {
+                val main = listOf(vs.maxBy { it.size })
+                out[SyncKey.movie(imdb)] = Entry(SyncKey.movie(imdb), vs, main)
+            } else {
+                vs.filter { it.season != null && it.episode != null }.groupBy { it.season!! to it.episode!! }.forEach { (se, list) ->
+                    val k = SyncKey.episode(imdb, se.first, se.second)
+                    out[k] = Entry(k, list, list)
+                }
+            }
+        }
+        return out
+    }
+
+    private suspend fun run(s: Service, remote: Remote, force: Boolean): String {
+        val local = localEntries()
+        val universe = local.keys
+        val lastRemote = SyncStore.set("${s.key}.remote")
+        val lastLocal = SyncStore.set("${s.key}.local")
+        val lastUniverse = SyncStore.set("${s.key}.universe")
+        val nowWatched = local.values.filter { it.watched }.map { it.key }.toSet()
+
+        val localAdds = nowWatched - lastLocal
+        val localRemoves = (lastLocal intersect universe) - nowWatched
+        val newKeys = universe - lastUniverse
+
+        val fetched = remote.fetchWatched(universe, allowCached = !force && newKeys.isEmpty())
+        val remoteNow = fetched ?: (lastRemote intersect universe)
+        val remoteAdds = remoteNow - lastRemote
+        val remoteRemoves = (lastRemote intersect universe) - remoteNow
+
+        // Send our changes (only what the service doesn't already reflect).
+        val toAdd = localAdds - remoteNow
+        val toRemove = localRemoves intersect remoteNow
+        remote.push(toAdd, toRemove)
+
+        // Apply theirs, except where we changed the same item.
+        val markHere = (remoteAdds - localRemoves).filter { local[it]?.watched == false }
+        val clearHere = (remoteRemoves - localAdds).filter { local[it]?.watched == true }
+        for (k in markHere) local[k]?.let { e -> e.main.forEach { Library.dao.setWatched(it.infoHash, it.fileIndex, true) } }
+        for (k in clearHere) local[k]?.let { e -> e.videos.forEach { Library.dao.setWatched(it.infoHash, it.fileIndex, false) } }
+
+        // Resume positions (Drive keeps them; the trackers only track watched).
+        var resumed = 0
+        if (s == Service.DRIVE) {
+            val progress = local.values.mapNotNull { e ->
+                val v = e.main.filter { it.lastPlayedAt > 0 }.maxByOrNull { it.lastPlayedAt } ?: return@mapNotNull null
+                if (e.watched || v.positionMs <= 0) null else e.key to Progress(v.positionMs, v.durationMs, v.lastPlayedAt)
+            }.toMap()
+            val newer = remote.syncProgress(progress)
+            for ((k, p) in newer) {
+                val e = local[k] ?: continue
+                if (e.watched || k in markHere) continue
+                val v = e.main.first()
+                Library.dao.saveProgress(v.infoHash, v.fileIndex, p.positionMs, p.durationMs, false, p.at)
+                resumed++
+            }
+        }
+        remote.finish()
+
+        val finalRemote = ((remoteNow + toAdd) - toRemove) intersect universe
+        SyncStore.putSet("${s.key}.remote", finalRemote)
+        SyncStore.putSet("${s.key}.local", ((nowWatched + markHere) - clearHere.toSet()) intersect universe)
+        SyncStore.putSet("${s.key}.universe", universe)
+        remote.marker?.let { SyncStore.put("${s.key}.marker", it) }
+
+        val parts = listOfNotNull(
+            (toAdd.size + toRemove.size).takeIf { it > 0 }?.let { "sent $it change${if (it == 1) "" else "s"}" },
+            (markHere.size + clearHere.size).takeIf { it > 0 }?.let { "updated $it here" },
+            resumed.takeIf { it > 0 }?.let { "$it resume point${if (it == 1) "" else "s"}" },
+        )
+        return if (parts.isEmpty()) "Up to date" else parts.joinToString(", ").replaceFirstChar { it.uppercase() }
+    }
+
+    private fun friendly(e: Exception): String = when {
+        e is java.net.UnknownHostException || e is java.net.SocketTimeoutException || e is java.net.ConnectException -> "No connection. Will retry later."
+        e is Http.HttpError && e.code in 500..599 -> "The service is having trouble (${e.code}). Will retry later."
+        e is com.google.android.gms.common.api.ApiException -> when (e.statusCode) {
+            10 -> "Google rejected this app (developer error). Check the package name and SHA-1 in your Google Cloud OAuth client."
+            else -> "Google sign-in failed (code ${e.statusCode})."
+        }
+        else -> e.message ?: e.javaClass.simpleName
+    }
+
+    private fun note(msg: String) = runCatching { TorrentEngine.note("SYNC", msg) }
+}
