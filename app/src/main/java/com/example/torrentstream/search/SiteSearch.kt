@@ -214,4 +214,117 @@ object SiteSearch {
             }
         }.awaitAll().filterNotNull()
     }
+
+    // ---------------- Automatic setup ----------------
+
+    data class Detection(val site: Site?, val log: List<String>, val results: Int)
+
+    private fun attr(tag: String, name: String): String? =
+        Regex("""\b$name\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)?.let(::unescape)
+
+    /** Put {query} into a URL in place of a search parameter's value (or the test word). */
+    private fun templated(url: String, testWord: String): String? {
+        val enc = URLEncoder.encode(testWord, "UTF-8")
+        if (url.contains(enc)) return url.replace(enc, "{query}")
+        for (p in listOf("q", "query", "search", "s", "searchTerm", "term", "keyword", "keywords", "k", "f", "name", "title")) {
+            val r = Regex("([?&;]$p=)[^&;]*", RegexOption.IGNORE_CASE)
+            if (r.containsMatchIn(url)) return r.replace(url) { it.groupValues[1] + "{query}" }
+        }
+        return null
+    }
+
+    /**
+     * Works out how to search a site from its address: OpenSearch descriptions, RSS feeds,
+     * then the site's search form, tested with [testWord]. Runs the real search to confirm.
+     */
+    suspend fun detect(address: String, testWord: String, cookie: String = ""): Detection = withContext(Dispatchers.IO) {
+        val log = mutableListOf<String>()
+        val home = address.trim().let { if (it.startsWith("http")) it else "https://$it" }
+        val name = runCatching { URL(home).host.removePrefix("www.").substringBefore('.').replaceFirstChar { it.uppercase() } }.getOrDefault("Site")
+        val html = try { page(home, cookie) } catch (e: Exception) {
+            return@withContext Detection(null, listOf("Couldn't open $home: ${e.message}"), 0)
+        }
+        val heads = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html).map { it.value }.toList()
+        val candidates = mutableListOf<Site>()
+        val id = java.util.UUID.randomUUID().toString().take(8)
+
+        // 1. OpenSearch description: the site's own search template.
+        heads.filter { attr(it, "type")?.contains("opensearchdescription") == true }.mapNotNull { attr(it, "href") }.forEach { href ->
+            runCatching {
+                val xml = page(URL(URL(home), href).toString(), cookie)
+                Regex("<Url\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(xml).forEach { u ->
+                    val tpl = attr(u.value, "template")?.replace("{searchTerms}", "{query}") ?: return@forEach
+                    val type = attr(u.value, "type").orEmpty()
+                    if ("{query}" in tpl) {
+                        candidates += Site(id, name, if ("rss" in type || "atom" in type || "x-bittorrent" in type) "RSS" else "PAGE", URL(URL(home), tpl.replace(Regex("\\{[a-zA-Z:]+\\?\\}"), "")).toString())
+                        log += "Found the site's search description (${if ("rss" in type) "feed" else "page"})."
+                    }
+                }
+            }
+        }
+        // 2. RSS/Atom feeds linked from the page.
+        heads.filter { attr(it, "type")?.let { t -> "rss" in t || "atom" in t } == true }.mapNotNull { attr(it, "href") }.forEach { href ->
+            val abs = URL(URL(home), href).toString()
+            val tpl = templated(abs, testWord)
+            if (tpl != null) { candidates += Site(id, name, "RSS", tpl); log += "Found a searchable RSS feed." }
+            else log += "Found an RSS feed without search ($abs)."
+        }
+        // 3. The site's search form.
+        Regex("<form\\b[^>]*>(.*?)</form>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).findAll(html).forEach { f ->
+            val tag = f.value.substringBefore('>')
+            if (attr(tag, "method")?.equals("post", true) == true) return@forEach
+            val inputs = Regex("<input\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(f.groupValues[1]).map { it.value }.toList()
+            val field = inputs.firstOrNull { (attr(it, "type") ?: "text").lowercase() in setOf("search", "text") && attr(it, "name") != null } ?: return@forEach
+            val action = URL(URL(home), attr(tag, "action")?.ifBlank { null } ?: home).toString()
+            val hidden = inputs.filter { attr(it, "type")?.lowercase() == "hidden" && attr(it, "name") != null }
+                .joinToString("") { "&" + attr(it, "name") + "=" + URLEncoder.encode(attr(it, "value").orEmpty(), "UTF-8") }
+            candidates += Site(id, name, "PAGE", action + (if ('?' in action) "&" else "?") + attr(field, "name") + "={query}" + hidden)
+            log += "Found a search box."
+        }
+        if (candidates.isEmpty()) {
+            // 4. Last try: common search addresses.
+            listOf("/search?q={query}", "/search/{query}", "/?s={query}", "/search.php?q={query}", "/rss?q={query}").forEach {
+                candidates += Site(id, name, "PAGE", URL(URL(home), it).toString())
+            }
+            log += "No search found on the page; trying common search addresses."
+        }
+
+        // Test each candidate with a real search; pick the first that returns results.
+        for (c in candidates.distinctBy { it.url }) {
+            val site = c.copy(cookie = cookie)
+            val tries = if (site.type == "RSS") listOf(site) else listOf(site, site.copy(type = "DETAILS"))
+            for (t0 in tries) {
+                val t = if (t0.type == "DETAILS") t0.copy(detailPattern = guessDetailPattern(t0, testWord) ?: continue) else t0
+                val n = runCatching { withTimeoutOrNull(40_000) { search(t, testWord).size } ?: 0 }.getOrElse { log += "${t.url}: ${it.message}"; 0 }
+                if (n > 0) {
+                    log += "Test search for “$testWord” found $n result${if (n == 1) "" else "s"}" + when (t.type) {
+                        "RSS" -> " in the feed."; "DETAILS" -> " (via result pages)."; else -> " on the results page."
+                    }
+                    return@withContext Detection(t, log, n)
+                }
+            }
+        }
+        log += "None of the search options returned results for “$testWord”. Try another test word, or set the site up by hand."
+        Detection(candidates.firstOrNull()?.copy(cookie = cookie), log, 0)
+    }
+
+    /** Finds the most common link shape on a results page that looks like a per-torrent page. */
+    private fun guessDetailPattern(site: Site, testWord: String): String? = runCatching {
+        val searchUrl = url(site, testWord)
+        val html = page(searchUrl, site.cookie)
+        val host = URL(searchUrl).host
+        val paths = Regex("href\\s*=\\s*[\"']([^\"'#]+)[\"']", RegexOption.IGNORE_CASE).findAll(html)
+            .map { unescape(it.groupValues[1]) }
+            .mapNotNull { runCatching { URL(URL(searchUrl), it) }.getOrNull() }
+            .filter { it.host == host && it.path.length > 3 && Regex("\\d").containsMatchIn(it.path) }
+            .map { it.path }.distinct().toList()
+        val shapes = paths.groupingBy { p ->
+            // /torrent/12345/Some-Name/ -> /torrent/\d+/
+            val segs = p.trim('/').split('/')
+            val first = segs.indexOfFirst { Regex("\\d").containsMatchIn(it) }
+            "/" + segs.take(first).joinToString("/") { Regex.escape(it).replace("\\Q", "").replace("\\E", "") } +
+                (if (first > 0) "/" else "") + segs[first].replace(Regex("[A-Za-z][A-Za-z_-]*"), "[^/]*").replace(Regex("\\d+"), "\\\\d+")
+        }.eachCount()
+        shapes.filter { it.value >= 4 }.maxByOrNull { it.value }?.key
+    }.getOrNull()
 }

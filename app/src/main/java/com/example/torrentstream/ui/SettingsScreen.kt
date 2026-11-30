@@ -1,5 +1,7 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.material.icons.rounded.Search
+
 import androidx.compose.material.icons.rounded.Add
 
 import androidx.compose.runtime.LaunchedEffect
@@ -879,12 +881,46 @@ private fun SiteEditor(
     var pattern by remember { mutableStateOf(site.detailPattern) }
     var cookie by remember { mutableStateOf(site.cookie) }
     val fieldColors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze, cursorColor = Palette.Coral)
+    var address by remember { mutableStateOf("") }
+    var testWord by remember { mutableStateOf("1080p") }
+    var detecting by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf<List<String>>(emptyList()) }
+    var found by remember { mutableStateOf<Int?>(null) }
+    var manual by remember { mutableStateOf(!isNew) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Palette.Sheet,
         title = { Text(if (isNew) "Add a site" else "Edit ${site.name}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Automatic setup: paste the site's address, the app finds its feed or search.
+                Label("Set up automatically")
+                KeyField("Cookie (optional, for logged-in sites)", cookie) { cookie = it }
+                androidx.compose.material3.OutlinedTextField(address, { address = it.trim() }, label = { Text("Site address") },
+                    placeholder = { Text("example.org") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                androidx.compose.material3.OutlinedTextField(testWord, { testWord = it }, label = { Text("Test search word") },
+                    singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                GradientButton(if (detecting) "Looking…" else "Find search & test it", Modifier.fillMaxWidth(), icon = Icons.Rounded.Search,
+                    enabled = address.isNotBlank() && testWord.isNotBlank() && !detecting, loading = detecting) {
+                    detecting = true; report = emptyList(); found = null
+                    scope.launch {
+                        val d = com.example.torrentstream.search.SiteSearch.detect(address, testWord.trim(), cookie)
+                        report = d.log
+                        found = d.results
+                        d.site?.let { site ->
+                            name = site.name; type = site.type; url = site.url; pattern = site.detailPattern
+                        }
+                        manual = true
+                        detecting = false
+                    }
+                }
+                report.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = if (found != null && found!! > 0 && it == report.last()) Palette.Mint else Palette.TextDim) }
+                if (!manual) {
+                    LinkText("Or set it up by hand") { manual = true }
+                    return@Column
+                }
+                Label(if (found != null && found!! > 0) "Found: check and save" else "Site details")
                 androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
                 Choice(listOf("RSS" to "RSS feed", "PAGE" to "Search page", "DETAILS" to "Page + details"), type) { type = it }
                 Hint(
@@ -900,7 +936,6 @@ private fun SiteEditor(
                     androidx.compose.material3.OutlinedTextField(pattern, { pattern = it }, label = { Text("Result link pattern (regex)") },
                         singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
                 }
-                KeyField("Cookie (optional, for logged-in sites)", cookie) { cookie = it }
                 if (!isNew) LinkText("Delete this site") { onDelete() }
             }
         },

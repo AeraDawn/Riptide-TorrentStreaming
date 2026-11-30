@@ -209,7 +209,8 @@ object TorrentEngine {
                 "Couldn't get torrent metadata from peers (timed out). " +
                     "For private trackers, download the .torrent file instead."
             )
-        LoadedTorrent.from(bytes, LoadedTorrent.magnetTrackers(magnet))
+        val trackers = LoadedTorrent.magnetTrackers(magnet)
+        LoadedTorrent.from(Bencode.withTrackers(bytes, trackers), trackers)
     }
 
     fun parseTorrentFile(bytes: ByteArray): LoadedTorrent = LoadedTorrent.from(bytes)

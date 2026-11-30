@@ -25,6 +25,19 @@ class LoadedTorrent(val info: TorrentInfo, val bytes: ByteArray, val trackers: L
 
 /** Just enough of a bencode reader to pull `announce` / `announce-list` out of a .torrent. */
 object Bencode {
+    /**
+     * A .torrent made from a magnet link has no trackers inside it. Add the magnet's trackers
+     * so the saved (and Drive-synced) file still finds peers on other devices. The info
+     * dictionary, and so the info-hash, is untouched.
+     */
+    fun withTrackers(data: ByteArray, trackers: List<String>): ByteArray {
+        if (trackers.isEmpty() || data.isEmpty() || data[0] != 'd'.code.toByte() || announceUrls(data).isNotEmpty()) return data
+        fun str(s: String) = s.toByteArray().let { "${it.size}:".toByteArray() + it }
+        val list = "l".toByteArray() + trackers.fold(ByteArray(0)) { acc, t -> acc + "l".toByteArray() + str(t) + "e".toByteArray() } + "e".toByteArray()
+        val insert = str("announce") + str(trackers.first()) + str("announce-list") + list
+        return byteArrayOf(data[0]) + insert + data.copyOfRange(1, data.size)
+    }
+
     fun announceUrls(data: ByteArray): List<String> = runCatching {
         val root = Parser(data).parse() as? Map<*, *> ?: return@runCatching emptyList()
         val out = linkedSetOf<String>()
