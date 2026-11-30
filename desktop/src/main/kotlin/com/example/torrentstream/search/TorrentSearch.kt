@@ -72,16 +72,17 @@ object TorrentSearch {
         val problems = java.util.Collections.synchronizedList(mutableListOf<String>())
         val all = kotlinx.coroutines.coroutineScope {
             val direct = SiteSearch.sites().filter { it.enabled }.map { site ->
-                async {
+                async<List<Result>> {
                     kotlinx.coroutines.withTimeoutOrNull(45_000) {
                         runCatching { SiteSearch.search(site, query) }.onFailure { problems += "${site.name}: ${it.message}" }.getOrDefault(emptyList())
                     } ?: emptyList<Result>().also { problems += "${site.name}: took too long" }
                 }
             }
-            val bridge = if (bridgeConfigured) async {
+            val bridge: kotlinx.coroutines.Deferred<List<Result>>? = if (bridgeConfigured) async {
                 runCatching { searchBridge(query) }.onFailure { problems += "${if (prowlarr) "Prowlarr" else "Jackett"}: ${it.message}" }.getOrDefault(emptyList())
             } else null
-            (direct + listOfNotNull(bridge)).awaitAll().flatten()
+            val jobs: List<kotlinx.coroutines.Deferred<List<Result>>> = direct + listOfNotNull(bridge)
+            jobs.awaitAll().flatten()
         }
         lastProblems = problems.toList()
         all.filter { it.seeders >= s.searchMinSeeders || it.seeders == 0 && s.searchMinSeeders <= 1 }
