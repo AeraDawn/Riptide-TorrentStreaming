@@ -161,7 +161,7 @@ fun ModalCard(onDismiss: () -> Unit, width: androidx.compose.ui.unit.Dp = 520.dp
     Box(
         Modifier
             .fillMaxSize()
-            .background(Palette.Scrim.copy(alpha = 0.55f))
+            .background(Palette.Scrim.copy(alpha = 0.6f))
             .pointerInput(Unit) { detectTapGestures { onDismiss() } },
         contentAlignment = Alignment.Center,
     ) {
@@ -171,8 +171,7 @@ fun ModalCard(onDismiss: () -> Unit, width: androidx.compose.ui.unit.Dp = 520.dp
                 .fillMaxWidth()
                 .padding(24.dp)
                 .clip(RoundedCornerShape(r(28)))
-                .background(if (ThemeState.isAero) Palette.Dusk else Palette.Night)
-                .aeroGloss(0.4f)
+                .background(Palette.Sheet)
                 .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(28)))
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(top = 8.dp)

@@ -4,11 +4,11 @@ import com.example.torrentstream.AddController
 import com.example.torrentstream.Settings
 import com.example.torrentstream.sync.Http
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * Torrent search through the user's own Jackett or Prowlarr. Those tools manage the sites
@@ -29,10 +29,18 @@ object TorrentSearch {
         /** .torrent download (through Jackett/Prowlarr), preferred: keeps private-tracker passkeys. */
         val downloadUrl: String?,
         val magnet: String?,
+        /** Cookie for downloading from a logged-in site. */
+        val cookie: String = "",
     )
 
     private val s get() = Settings.current
-    val configured: Boolean get() = s.searchUrl.isNotBlank() && s.searchApiKey.isNotBlank()
+    /** Jackett/Prowlarr is optional: only used when an address and key are filled in. */
+    val bridgeConfigured: Boolean get() = s.searchUrl.isNotBlank() && s.searchApiKey.isNotBlank()
+    val configured: Boolean get() = bridgeConfigured || SiteSearch.sites().any { it.enabled }
+
+    /** Per-site problems from the last search ("Site: reason"), shown under the results. */
+    @Volatile var lastProblems: List<String> = emptyList()
+        private set
     private val base get() = s.searchUrl.trim().trimEnd('/')
     private val prowlarr get() = s.searchBackend == "PROWLARR"
     private fun disabled() = s.searchDisabled.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
@@ -59,7 +67,29 @@ object TorrentSearch {
         }.sortedBy { it.name.lowercase() }
     }
 
+    /** Searches every enabled site at once (and Jackett/Prowlarr, if set up). */
     suspend fun search(query: String): List<Result> = withContext(Dispatchers.IO) {
+        val problems = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val all = kotlinx.coroutines.coroutineScope {
+            val direct = SiteSearch.sites().filter { it.enabled }.map { site ->
+                async {
+                    kotlinx.coroutines.withTimeoutOrNull(45_000) {
+                        runCatching { SiteSearch.search(site, query) }.onFailure { problems += "${site.name}: ${it.message}" }.getOrDefault(emptyList())
+                    } ?: emptyList<Result>().also { problems += "${site.name}: took too long" }
+                }
+            }
+            val bridge = if (bridgeConfigured) async {
+                runCatching { searchBridge(query) }.onFailure { problems += "${if (prowlarr) "Prowlarr" else "Jackett"}: ${it.message}" }.getOrDefault(emptyList())
+            } else null
+            (direct + listOfNotNull(bridge)).awaitAll().flatten()
+        }
+        lastProblems = problems.toList()
+        all.filter { it.seeders >= s.searchMinSeeders || it.seeders == 0 && s.searchMinSeeders <= 1 }
+            .distinctBy { (it.magnet?.let { m -> Regex("btih:([^&]+)", RegexOption.IGNORE_CASE).find(m)?.groupValues?.get(1)?.lowercase() }) ?: (it.indexer + it.title) }
+            .sortedByDescending { it.seeders }
+    }
+
+    private suspend fun searchBridge(query: String): List<Result> = withContext(Dispatchers.IO) {
         val off = disabled()
         val enabled = indexers().filter { it.id !in off }
         if (enabled.isEmpty()) return@withContext emptyList()
@@ -103,32 +133,19 @@ object TorrentSearch {
         results.filter { it.seeders >= s.searchMinSeeders }.sortedByDescending { it.seeders }
     }
 
-    /** Add a result to the library: the .torrent if available (some indexers redirect to a magnet). */
+    /** Add a result to the library: the .torrent if available (keeps private passkeys), else the magnet. */
     suspend fun add(r: Result) = withContext(Dispatchers.IO) {
-        val url = r.downloadUrl
-        if (url != null) {
-            var target = url
-            repeat(5) {
-                val c = URL(target).openConnection() as HttpURLConnection
-                c.instanceFollowRedirects = false
-                c.connectTimeout = 15_000
-                c.readTimeout = 60_000
-                if (prowlarr) c.setRequestProperty("X-Api-Key", s.searchApiKey.trim())
-                try {
-                    val code = c.responseCode
-                    if (code in 300..399) {
-                        val loc = c.getHeaderField("Location").orEmpty()
-                        if (loc.startsWith("magnet:")) { AddController.addMagnet(loc); return@withContext }
-                        target = URL(URL(target), loc).toString()
-                    } else if (code in 200..299) {
-                        val bytes = c.inputStream.use { it.readBytes() }
-                        if (bytes.isNotEmpty() && bytes[0] == 'd'.code.toByte()) { AddController.addBytes(bytes, r.title); return@withContext }
-                        val text = bytes.decodeToString().trim()
-                        if (text.startsWith("magnet:")) { AddController.addMagnet(text); return@withContext }
-                        return@repeat
-                    } else return@repeat
-                } finally {
-                    c.disconnect()
+        r.downloadUrl?.let { url ->
+            runCatching {
+                val headersCookie = r.cookie
+                val (code, bytes) = if (r.indexer.isNotBlank() && bridgeConfigured && url.startsWith(base) && prowlarr) {
+                    val c = Http.request("GET", url, mapOf("X-Api-Key" to s.searchApiKey.trim())); c.code to c.raw
+                } else SiteSearch.fetch(url, headersCookie)
+                when {
+                    code == 299 -> { AddController.addMagnet(bytes.decodeToString()); return@withContext }
+                    code in 200..299 && bytes.isNotEmpty() && bytes[0] == 'd'.code.toByte() -> { AddController.addBytes(bytes, r.title); return@withContext }
+                    code in 200..299 && bytes.decodeToString().trim().startsWith("magnet:") -> { AddController.addMagnet(bytes.decodeToString().trim()); return@withContext }
+                    else -> Unit
                 }
             }
         }

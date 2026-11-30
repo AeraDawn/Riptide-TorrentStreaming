@@ -38,7 +38,9 @@ data class AppSettings(
     /** Indexer ids switched off, comma-separated. */
     val searchDisabled: String = "",
     val searchVideoOnly: Boolean = true,
-    val searchMinSeeders: Int = 1,
+    val searchMinSeeders: Int = 0,
+    /** Sites searched directly by the app (JSON list); empty = the built-in defaults. */
+    val searchSites: String = "",
     /** SMALL, MEDIUM, LARGE posters in the library. */
     val gridSize: String = "MEDIUM",
     val showContinueWatching: Boolean = true,
@@ -178,6 +180,7 @@ data class AppSettings(
         put("fontStyle", fontStyle); put("textScale", textScale.toDouble()); put("cornerScale", cornerScale.toDouble()); put("headingStyle", headingStyle)
         put("searchBackend", searchBackend); put("searchUrl", searchUrl); put("searchApiKey", searchApiKey)
         put("searchDisabled", searchDisabled); put("searchVideoOnly", searchVideoOnly); put("searchMinSeeders", searchMinSeeders)
+        put("searchSites", searchSites)
         put("gridSize", gridSize); put("showContinueWatching", showContinueWatching)
         put("showRatings", showRatings); put("seasonStyle", seasonStyle)
         put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("resumeMode", resumeMode)
@@ -221,6 +224,7 @@ data class AppSettings(
                 searchDisabled = j.optString("searchDisabled", d.searchDisabled),
                 searchVideoOnly = j.optBoolean("searchVideoOnly", d.searchVideoOnly),
                 searchMinSeeders = j.optInt("searchMinSeeders", d.searchMinSeeders),
+                searchSites = j.optString("searchSites", d.searchSites),
                 gridSize = j.optString("gridSize", d.gridSize),
                 showContinueWatching = j.optBoolean("showContinueWatching", d.showContinueWatching),
                 showRatings = j.optBoolean("showRatings", d.showRatings),

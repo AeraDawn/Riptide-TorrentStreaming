@@ -163,6 +163,9 @@ object Palette {
     val Amber get() = p.amber?.let { Color(it) } ?: if (l) Color(0xFFA86400) else Color(0xFFFFC857)
     val Sky get() = p.sky?.let { Color(it) } ?: if (l) Color(0xFF1279A8) else Color(0xFF4CC9F0)
 
+    /** Fully opaque surface for pop-ups and sheets (cards can be see-through in some themes). */
+    val Sheet get() = androidx.compose.ui.graphics.lerp(Ink, Color(p.night).copy(alpha = 1f), Color(p.night).alpha)
+
     /** For scrims and badges drawn over artwork: the same in every theme. */
     val Scrim = Color(0xFF09090F)
 }

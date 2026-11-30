@@ -64,7 +64,8 @@ fun AddSheet(onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = { AddController.reset(); onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Night,
+        containerColor = Palette.Sheet,
+        scrimColor = Palette.Scrim.copy(alpha = 0.6f),
         dragHandle = {
             Box(Modifier.padding(top = 10.dp).size(width = 40.dp, height = 4.dp).clip(RoundedCornerShape(r(2))).background(Palette.Haze))
         },

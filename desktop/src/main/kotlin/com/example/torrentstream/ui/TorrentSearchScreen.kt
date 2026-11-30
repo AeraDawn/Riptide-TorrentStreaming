@@ -95,11 +95,10 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
             if (!TorrentSearch.configured) {
                 Column(Modifier.padding(20.dp).widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Rounded.TravelExplore, null, tint = Palette.Coral, modifier = Modifier.size(40.dp))
-                    Text("Connect a search tool", style = MaterialTheme.typography.titleLarge)
+                    Text("No sites switched on", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "TorrentStream searches through Jackett or Prowlarr, free tools that connect to the sites you choose " +
-                            "(including private trackers like IPTorrents with your own login) and search them all at once. " +
-                            "Install one on your PC or server, add your sites there, then enter its address and API key in Settings → Torrent search.",
+                        "Turn on or add the sites to search in Settings → Torrent search. The app searches them itself: " +
+                            "any site with an RSS feed (private trackers like IPTorrents included) or a search page with magnet links.",
                         color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
                     )
                     GradientButton("Open search settings", icon = Icons.Rounded.Settings, onClick = onOpenSettings)
@@ -139,7 +138,10 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                     }
                     err != null -> Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(20.dp))
                     res == null -> Text("Search your sites, then tap a result to add it to your library.", color = Palette.TextDim, modifier = Modifier.padding(20.dp))
-                    res.isEmpty() -> Text("No results. Try fewer words, or check which sites are switched on in settings.", color = Palette.TextDim, modifier = Modifier.padding(20.dp))
+                    res.isEmpty() -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("No results. Try fewer words, or check which sites are switched on in settings.", color = Palette.TextDim)
+                        TorrentSearch.lastProblems.forEach { Text(it, color = Palette.Amber, style = MaterialTheme.typography.bodySmall) }
+                    }
                     else -> {
                         val shown = res.filter { indexerFilter == null || it.indexer == indexerFilter }.let { l ->
                             when (sort) {
@@ -150,7 +152,12 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                             }
                         }
                         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            item { Text("${shown.size} result${if (shown.size == 1) "" else "s"}", style = MaterialTheme.typography.labelMedium, color = Palette.TextFaint) }
+                            item {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("${shown.size} result${if (shown.size == 1) "" else "s"}", style = MaterialTheme.typography.labelMedium, color = Palette.TextFaint)
+                                    TorrentSearch.lastProblems.forEach { Text(it, color = Palette.Amber, style = MaterialTheme.typography.bodySmall) }
+                                }
+                            }
                             itemsIndexed(shown, key = { i, r -> "$i:${r.indexer}:${r.title}" }) { i, r ->
                                 ResultRow(r, adding == r.title, Modifier.entrance(i)) {
                                     adding = r.title
@@ -185,8 +192,8 @@ private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, modifier: Modifier
             Text(r.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(r.indexer, style = MaterialTheme.typography.labelMedium, color = Palette.Coral, maxLines = 1)
-                Text(formatBytes(r.size), style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (r.size > 0) Text(formatBytes(r.size), style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
+                if (r.seeders > 0) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.ArrowUpward, null, tint = Palette.Mint, modifier = Modifier.size(14.dp))
                     Text("${r.seeders}", style = MaterialTheme.typography.labelMedium, color = Palette.Mint)
                 }

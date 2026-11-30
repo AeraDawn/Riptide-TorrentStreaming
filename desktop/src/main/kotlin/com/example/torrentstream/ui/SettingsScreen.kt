@@ -1,5 +1,7 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.material.icons.rounded.Add
+
 import androidx.compose.runtime.LaunchedEffect
 
 import kotlinx.coroutines.launch
@@ -123,9 +125,8 @@ enum class SettingsSection(val key: String, val title: String) {
         ).joinToString(" · ")
         SEEDING -> if (!s.keepSeeding) "Off" else "Until ${if (s.seedRatio > 0) "ratio ${s.seedRatio}" else "stopped"}${if (s.seedHours > 0) " or ${s.seedHours}h" else ""}"
         LIBRARY -> listOfNotNull(if (s.autoMatch) "Auto-identify" else "Manual", if (s.omdbKey.isNotBlank()) "Rotten Tomatoes on" else null).joinToString(" · ")
-        SEARCH -> if (s.searchUrl.isBlank() || s.searchApiKey.isBlank()) "Off · search sites through Jackett or Prowlarr"
-            else (if (s.searchBackend == "PROWLARR") "Prowlarr" else "Jackett") +
-                s.searchDisabled.split(',').count { it.isNotBlank() }.let { n -> if (n > 0) " · $n site${if (n == 1) "" else "s"} off" else " · all sites" }
+        SEARCH -> com.example.torrentstream.search.SiteSearch.sites(s.searchSites).count { it.enabled }.let { n -> "$n site${if (n == 1) "" else "s"} on" } +
+            if (s.searchUrl.isNotBlank()) " · + ${if (s.searchBackend == "PROWLARR") "Prowlarr" else "Jackett"}" else ""
         SYNC -> com.example.torrentstream.sync.Service.entries
             .filter { com.example.torrentstream.sync.SyncManager.isSignedIn(it) }
             .joinToString(" · ") { it.title }.ifEmpty { "Off · Simkl, Trakt or Google Drive" }
@@ -442,30 +443,30 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
 
                 SettingsSection.SYNC -> {} // has its own screen
                 SettingsSection.SEARCH -> {
-                    Group("Search tool") {
+                    Group("Sites") {
                         Hint(
-                            "Search goes through Jackett or Prowlarr, free tools you run on a PC, NAS or server. Add the sites you use there " +
-                                "(public sites, or private trackers like IPTorrents with your own login); TorrentStream then searches them all at once."
+                            "The app searches these sites itself, all at once. Add any site with an RSS feed (most trackers have one, " +
+                                "private ones included) or a search page with magnet links."
                         )
+                        SiteList(s) { s = it }
+                    }
+                    Group("Jackett / Prowlarr (optional)") {
+                        Hint("Not needed. If you already run one of these, its sites are searched too.")
                         Choice(listOf("JACKETT" to "Jackett", "PROWLARR" to "Prowlarr"), s.searchBackend) { s = s.copy(searchBackend = it) }
                         androidx.compose.material3.OutlinedTextField(
                             value = s.searchUrl,
                             onValueChange = { s = s.copy(searchUrl = it.trim()) },
-                            label = { Text("Address") },
+                            label = { Text("Address (leave empty to skip)") },
                             placeholder = { Text(if (s.searchBackend == "PROWLARR") "http://192.168.1.10:9696" else "http://192.168.1.10:9117") },
                             singleLine = true,
                             shape = RoundedCornerShape(r(14)),
                             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze, cursorColor = Palette.Coral),
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        KeyField("API key", s.searchApiKey) { s = s.copy(searchApiKey = it) }
-                        Hint(if (s.searchBackend == "PROWLARR") "Prowlarr: Settings → General → API Key." else "Jackett: the API key is at the top right of its dashboard.")
-                        LinkText(if (s.searchBackend == "PROWLARR") "Get Prowlarr" else "Get Jackett") {
-                            openUrl(if (s.searchBackend == "PROWLARR") "https://prowlarr.com" else "https://github.com/Jackett/Jackett")
+                        if (s.searchUrl.isNotBlank()) {
+                            KeyField("API key", s.searchApiKey) { s = s.copy(searchApiKey = it) }
+                            SearchSites(s) { s = it }
                         }
-                    }
-                    Group("Sites") {
-                        SearchSites(s) { s = it }
                     }
                     Group("Results") {
                         Toggle("Movies and TV only", "Skip music, games, software and so on.", s.searchVideoOnly) { s = s.copy(searchVideoOnly = it) }
@@ -827,4 +828,93 @@ private fun SearchSites(s: AppSettings, onChange: (AppSettings) -> Unit) {
             }
         }
     }
+}
+
+
+/** The sites searched directly: on/off switches, edit, delete, add. */
+@Composable
+private fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
+    val sites = com.example.torrentstream.search.SiteSearch.sites(s.searchSites)
+    var editing by remember { mutableStateOf<com.example.torrentstream.search.SiteSearch.Site?>(null) }
+    fun save(list: List<com.example.torrentstream.search.SiteSearch.Site>) =
+        onChange(s.copy(searchSites = com.example.torrentstream.search.SiteSearch.encode(list)))
+    sites.forEach { site ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                Toggle(site.name, when (site.type) {
+                    "ARCHIVE" -> "Built in · public-domain films and shows"
+                    "RSS" -> "RSS feed"
+                    "DETAILS" -> "Search page + detail pages"
+                    else -> "Search page with magnet links"
+                } + if (site.cookie.isNotBlank()) " · logged in" else "", site.enabled) { on ->
+                    save(sites.map { if (it.id == site.id) it.copy(enabled = on) else it })
+                }
+            }
+            if (site.type != "ARCHIVE") LinkText("Edit") { editing = site }
+        }
+    }
+    GhostButton("Add a site", Icons.Rounded.Add, Modifier.fillMaxWidth()) {
+        editing = com.example.torrentstream.search.SiteSearch.Site(java.util.UUID.randomUUID().toString().take(8), "", "RSS", "")
+    }
+    editing?.let { site ->
+        SiteEditor(
+            site,
+            isNew = sites.none { it.id == site.id },
+            onSave = { edited ->
+                save(if (sites.any { it.id == edited.id }) sites.map { if (it.id == edited.id) edited else it } else sites + edited)
+                editing = null
+            },
+            onDelete = { save(sites.filter { it.id != site.id }); editing = null },
+            onDismiss = { editing = null },
+        )
+    }
+}
+
+@Composable
+private fun SiteEditor(
+    site: com.example.torrentstream.search.SiteSearch.Site,
+    isNew: Boolean,
+    onSave: (com.example.torrentstream.search.SiteSearch.Site) -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf(site.name) }
+    var type by remember { mutableStateOf(site.type) }
+    var url by remember { mutableStateOf(site.url) }
+    var pattern by remember { mutableStateOf(site.detailPattern) }
+    var cookie by remember { mutableStateOf(site.cookie) }
+    val fieldColors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze, cursorColor = Palette.Coral)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.Sheet,
+        title = { Text(if (isNew) "Add a site" else "Edit ${site.name}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                Choice(listOf("RSS" to "RSS feed", "PAGE" to "Search page", "DETAILS" to "Page + details"), type) { type = it }
+                Hint(
+                    when (type) {
+                        "RSS" -> "The site's RSS search feed. Put {query} where the search words go. Private trackers usually include your key in the feed address (copy it from the site's RSS page)."
+                        "DETAILS" -> "The search results page, with {query} for the words, plus a pattern that links to each result's page (for example /torrent/\\d+/). The app opens those pages to find the magnet or .torrent."
+                        else -> "The search results page, with {query} where the words go. Results need magnet links on that page."
+                    }
+                )
+                androidx.compose.material3.OutlinedTextField(url, { url = it.trim() }, label = { Text("Search address") },
+                    placeholder = { Text("https://example.org/search?q={query}") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                if (type == "DETAILS") {
+                    androidx.compose.material3.OutlinedTextField(pattern, { pattern = it }, label = { Text("Result link pattern (regex)") },
+                        singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                }
+                KeyField("Cookie (optional, for logged-in sites)", cookie) { cookie = it }
+                if (!isNew) LinkText("Delete this site") { onDelete() }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                enabled = name.isNotBlank() && url.startsWith("http") && "{query}" in url,
+                onClick = { onSave(site.copy(name = name.trim(), type = type, url = url, detailPattern = pattern.trim(), cookie = cookie.trim())) },
+            ) { Text("Save", color = Palette.Coral) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel", color = Palette.TextDim) } },
+    )
 }
