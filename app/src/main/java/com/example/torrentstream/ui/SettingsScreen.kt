@@ -1,5 +1,9 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.material.icons.rounded.Close
+
+import androidx.compose.material.icons.rounded.Login
+
 import androidx.compose.material.icons.rounded.Public
 
 import androidx.compose.material.icons.rounded.Settings
@@ -918,6 +922,17 @@ private fun SiteEditor(
                 // Automatic setup: paste the site's address, the app finds its feed or search.
                 Label("Set up automatically")
                 KeyField("Cookie (optional, for logged-in sites)", cookie) { cookie = it }
+                var loginAt by remember { mutableStateOf<String?>(null) }
+                val loginBase = (address.ifBlank { url }).let { a ->
+                    runCatching { java.net.URL(if (a.startsWith("http")) a else "https://$a").let { "${it.protocol}://${it.host}/" } }.getOrNull()
+                }
+                GhostButton("Log in here to get the cookie", Icons.Rounded.Login, Modifier.fillMaxWidth()) {
+                    loginAt = loginBase
+                }
+                if (loginBase == null) Hint("Enter the site address above first.")
+                loginAt?.let { start ->
+                    LoginBrowser(start, onDone = { c -> if (c.isNotBlank()) cookie = c; loginAt = null }, onCancel = { loginAt = null })
+                }
                 CookieHelp()
                 androidx.compose.material3.OutlinedTextField(address, { address = it.trim() }, label = { Text("Site address") },
                     placeholder = { Text("example.org") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
@@ -993,15 +1008,67 @@ private fun CookieHelp() {
             "Under Request Headers, find the line called \"cookie\". Right-click its value → Copy value.",
             "Paste it into the Cookie box here. It looks like uid=12345; pass=abc123…",
         ).forEachIndexed { i, t -> Text("${i + 1}. $t", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
-        Text("On a phone:", style = MaterialTheme.typography.labelLarge, color = Palette.Text)
+        Text("On this phone (easiest):", style = MaterialTheme.typography.labelLarge, color = Palette.Text)
         Text(
-            "Mobile browsers hide cookies. The easiest way is to copy it on a computer as above and send it to yourself " +
-                "(for example in a note or email to yourself), then paste it here.",
+            "Tap \"Log in here to get the cookie\", log in to the site in the page that opens, then tap \"Use this login\". " +
+                "The app copies the cookie for you.",
             style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
         )
         Text(
             "Keep it private: anyone with this cookie can use your account. It stops working when you log out of the site or it expires; just copy a fresh one.",
             style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint,
         )
+    }
+}
+
+
+/**
+ * A small in-app browser: log in to a site, then hand its cookies back. Phones' own browsers
+ * don't show cookies, so this is the easy way to get one on Android.
+ */
+@Composable
+private fun LoginBrowser(start: String, onDone: (String) -> Unit, onCancel: () -> Unit) {
+    var current by remember { mutableStateOf(start) }
+    var loading by remember { mutableStateOf(true) }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onCancel,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(Modifier.fillMaxSize().background(Palette.Sheet)) {
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircleIconButton(Icons.Rounded.Close, "Cancel", onClick = onCancel)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Log in, then tap Use this login", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Text(current, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 1)
+                }
+                GradientButton("Use this login", loading = false) {
+                    val cm = android.webkit.CookieManager.getInstance()
+                    cm.flush()
+                    onDone(cm.getCookie(current) ?: cm.getCookie(start) ?: "")
+                }
+            }
+            if (loading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth(), color = Palette.Coral, trackColor = Palette.Haze)
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    android.webkit.WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        webViewClient = object : android.webkit.WebViewClient() {
+                            override fun onPageStarted(view: android.webkit.WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                loading = true; url?.let { current = it }
+                            }
+                            override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                loading = false; url?.let { current = it }
+                            }
+                        }
+                        loadUrl(start)
+                    }
+                },
+                modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding(),
+            )
+        }
     }
 }
