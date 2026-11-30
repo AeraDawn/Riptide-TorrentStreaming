@@ -1,0 +1,517 @@
+package com.example.torrentstream.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Theaters
+import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.torrentstream.Kind
+import com.example.torrentstream.Library
+import com.example.torrentstream.MatchState
+import com.example.torrentstream.MediaEntity
+import com.example.torrentstream.Metadata
+import com.example.torrentstream.Playback
+import com.example.torrentstream.TorrentEntity
+import com.example.torrentstream.VideoEntity
+import com.example.torrentstream.formatBytes
+import com.example.torrentstream.formatDuration
+import kotlinx.coroutines.launch
+
+@Composable
+fun DetailsScreen(
+    mediaId: Long,
+    onBack: () -> Unit,
+    onFixMatch: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var media by remember { mutableStateOf<MediaEntity?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    LaunchedEffect(mediaId) {
+        Library.dao.media(mediaId).collect { media = it; loaded = true }
+    }
+    LaunchedEffect(loaded, media) { if (loaded && media == null) onBack() }
+
+    val videos by remember(mediaId) { Library.dao.videosFor(mediaId) }.collectAsState(initial = emptyList())
+    val torrents by remember { Library.dao.allTorrents() }.collectAsState(initial = emptyList())
+    val matching by Library.matching.collectAsState()
+    val preparing by Playback.preparing.collectAsState()
+    val m = media ?: run { Box(Modifier.fillMaxSize().background(Palette.Ink)); return }
+
+    val episodes = videos.filter { it.episode != null }
+    val seasons = episodes.mapNotNull { it.season }.distinct().sorted()
+    var season by rememberSaveable(mediaId) { mutableStateOf<Int?>(null) }
+    val upNext = remember(videos) { pickUpNext(m, videos) }
+    LaunchedEffect(seasons, upNext) { if (season == null || season !in seasons) season = upNext?.season ?: seasons.firstOrNull() }
+
+    val listState = rememberLazyListState()
+    val heroScroll by remember { derivedStateOf { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 2000 } }
+    var confirmRemove by remember { mutableStateOf(false) }
+
+    Box(Modifier.fillMaxSize().background(Palette.Ink)) {
+        LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 60.dp)) {
+            item { Hero(m, heroScroll) }
+
+            item {
+                Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    RatingBadges(m)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val v = upNext
+                        val label = when {
+                            v == null -> "No video"
+                            v.positionMs > 0 -> "Resume ${if (m.kind == Kind.SHOW) v.label + " · " else ""}${formatDuration(v.positionMs)}"
+                            m.kind == Kind.SHOW -> "Play ${v.label}"
+                            else -> "Play"
+                        }
+                        GradientButton(
+                            label,
+                            modifier = Modifier.weight(1f),
+                            icon = Icons.Rounded.PlayArrow,
+                            enabled = v != null,
+                            loading = v != null && preparing == "${v.infoHash}:${v.fileIndex}",
+                        ) { v?.let { Playback.play(context, it) } }
+                        m.trailerKey?.let { key ->
+                            GhostButton("Trailer", Icons.Rounded.Theaters) {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$key")))
+                            }
+                        }
+                    }
+                    MatchNotice(m, m.id in matching, onFixMatch, onOpenSettings)
+                    m.tagline?.let {
+                        Text("“$it”", style = MaterialTheme.typography.titleMedium, fontStyle = FontStyle.Italic, color = Palette.TextDim)
+                    }
+                    m.overview?.let { ExpandableText(it) }
+                }
+            }
+
+            if (m.kind == Kind.SHOW && seasons.isNotEmpty()) {
+                item {
+                    Column(Modifier.padding(top = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SectionCaption("Episodes", Modifier.padding(horizontal = 20.dp))
+                        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(seasons) { s ->
+                                val list = episodes.filter { it.season == s }
+                                val watched = list.count { it.watched }
+                                Chip("Season $s · $watched/${list.size}", selected = s == season) { season = s }
+                            }
+                        }
+                    }
+                }
+                item {
+                    AnimatedContent(
+                        targetState = season,
+                        transitionSpec = {
+                            val dir = if ((targetState ?: 0) > (initialState ?: 0)) 1 else -1
+                            (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 300f)) { it / 3 * dir } + fadeIn()) togetherWith
+                                (slideOutHorizontally(tween(200)) { -it / 3 * dir } + fadeOut(tween(150)))
+                        },
+                        label = "season",
+                    ) { s ->
+                        Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            episodes.filter { it.season == s }.sortedBy { it.episode }.forEachIndexed { i, v ->
+                                EpisodeRow(
+                                    v, m,
+                                    preparing = preparing == "${v.infoHash}:${v.fileIndex}",
+                                    modifier = Modifier.entrance(i),
+                                    onToggleWatched = { scope.launch { Library.dao.setWatched(v.infoHash, v.fileIndex, !v.watched) } },
+                                ) { Playback.play(context, v) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val extras = if (m.kind == Kind.SHOW) videos.filter { it.episode == null } else videos.drop(0).sortedByDescending { it.size }.drop(1)
+            if (extras.isNotEmpty()) {
+                item {
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SectionCaption(if (m.kind == Kind.SHOW) "Other videos" else "Extras")
+                        extras.forEach { v ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Palette.Night)
+                                    .bouncyClickable(pressedScale = 0.97f) { Playback.play(context, v) }
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, tint = Palette.Coral)
+                                Spacer(Modifier.width(10.dp))
+                                Text(v.fileName, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                Text(formatBytes(v.size), color = Palette.TextFaint, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                val sources = torrents.filter { t -> videos.any { it.infoHash == t.infoHash } }
+                if (sources.isNotEmpty()) {
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SectionCaption("Source")
+                        sources.forEach { SourceRow(it) }
+                    }
+                }
+            }
+        }
+
+        // Floating top bar: title fades in once the hero scrolls away.
+        val barAlpha = ((heroScroll - 600) / 200f).coerceIn(0f, 1f)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .background(Palette.Ink.copy(alpha = 0.92f * barAlpha))
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            BackButton(Modifier.align(Alignment.CenterStart), onBack)
+            Text(
+                m.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 60.dp).graphicsLayer { alpha = barAlpha },
+            )
+            Box(Modifier.align(Alignment.CenterEnd)) {
+                var menu by remember { mutableStateOf(false) }
+                CircleIconButton(Icons.Rounded.MoreVert, "More") { menu = true }
+                DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = Palette.Dusk) {
+                    DropdownMenuItem(
+                        text = { Text("Fix match") },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                        onClick = { menu = false; onFixMatch() },
+                    )
+                    if (m.tmdbId != null) {
+                        DropdownMenuItem(
+                            text = { Text("Refresh details") },
+                            leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
+                            onClick = {
+                                menu = false
+                                scope.launch { runCatching { Library.applyMatch(m.id, m.tmdbId, m.kind, m.matchState == MatchState.MANUAL) } }
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Remove from library", color = Palette.Coral) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = Palette.Coral) },
+                        onClick = { menu = false; confirmRemove = true },
+                    )
+                }
+            }
+        }
+    }
+
+    if (confirmRemove) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            containerColor = Palette.Dusk,
+            title = { Text("Remove ${m.title}?") },
+            text = { Text("This deletes its torrents and any downloaded video from this phone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRemove = false
+                    scope.launch { Library.remove(m.id) }
+                }) { Text("Remove", color = Palette.Coral) }
+            },
+            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** The video the big Play button plays: in-progress first, then the next unwatched episode. */
+private fun pickUpNext(m: MediaEntity, videos: List<VideoEntity>): VideoEntity? {
+    if (videos.isEmpty()) return null
+    if (m.kind == Kind.MOVIE) return videos.maxByOrNull { it.size }
+    val eps = videos.filter { it.episode != null }.sortedWith(compareBy({ it.season ?: 0 }, { it.episode }))
+    if (eps.isEmpty()) return videos.first()
+    eps.filter { it.positionMs > 0 && !it.watched }.maxByOrNull { it.lastPlayedAt }?.let { return it }
+    val lastWatched = eps.indexOfLast { it.watched }
+    return eps.drop(lastWatched + 1).firstOrNull { !it.watched } ?: eps.first()
+}
+
+@Composable
+private fun Hero(m: MediaEntity, scroll: Int) {
+    val t = rememberInfiniteTransition(label = "kenburns")
+    val zoom by t.animateFloat(1.04f, 1.18f, infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Reverse), label = "z")
+    val pan by t.animateFloat(-1f, 1f, infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Reverse), label = "p")
+    Box(Modifier.fillMaxWidth().height(470.dp)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = scroll * 0.45f
+                    scaleX = zoom; scaleY = zoom
+                    translationX = pan * 18.dp.toPx()
+                    alpha = (1f - scroll / 900f).coerceIn(0f, 1f)
+                }
+        ) {
+            if (m.backdropUrl != null) NetImage(m.backdropUrl, Modifier.fillMaxSize())
+            else Aurora(Modifier.fillMaxSize(), intensity = 1.3f)
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(0f to Palette.Ink.copy(alpha = 0.35f), 0.45f to Color.Transparent, 0.82f to Palette.Ink.copy(alpha = 0.92f), 1f to Palette.Ink))
+        )
+        Row(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Box(
+                Modifier
+                    .width(118.dp)
+                    .aspectRatio(2f / 3f)
+                    .sharedBounds("poster-${m.id}")
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+            ) { PosterImage(m, Modifier.fillMaxSize(), textSize = 14) }
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f).padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(m.title, style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                val meta = listOfNotNull(
+                    m.year?.toString(),
+                    if (m.kind == Kind.SHOW) "Series" else "Film",
+                    m.runtimeMin?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
+                ).joinToString("  ·  ")
+                Text(meta, style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)
+                if (m.genreList.isNotEmpty()) {
+                    Text(m.genreList.take(3).joinToString(" / "), style = MaterialTheme.typography.labelMedium, color = Palette.Coral)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MatchNotice(m: MediaEntity, matching: Boolean, onFixMatch: () -> Unit, onOpenSettings: () -> Unit) {
+    when {
+        matching -> Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Palette.Night)
+                .shimmer()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Palette.Violet)
+            Spacer(Modifier.width(12.dp))
+            Text("Looking up artwork, ratings and episodes…", color = Palette.TextDim)
+        }
+        !Metadata.hasTmdb() && m.tmdbId == null -> NoticeCard(
+            icon = { Icon(Icons.Rounded.VpnKey, null, tint = Palette.Amber) },
+            title = "Add artwork, summaries & ratings",
+            body = "Enter a free TMDB key (and optionally OMDb for IMDb and Rotten Tomatoes scores) in Settings.",
+            action = "Open settings",
+            onAction = onOpenSettings,
+        )
+        m.matchState == MatchState.UNMATCHED -> NoticeCard(
+            icon = { Icon(Icons.Rounded.Edit, null, tint = Palette.Amber) },
+            title = "Couldn't identify this automatically",
+            body = "Search for the right title to get artwork and details.",
+            action = "Find match",
+            onAction = onFixMatch,
+        )
+    }
+}
+
+@Composable
+private fun NoticeCard(icon: @Composable () -> Unit, title: String, body: String, action: String, onAction: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(listOf(Palette.Dusk, Palette.Night)))
+            .border(1.dp, Palette.Amber.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+            .padding(16.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        icon()
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+            Text(
+                action,
+                color = Palette.Amber,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(top = 6.dp).bouncyClickable(onClick = onAction),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandableText(text: String) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(
+        Modifier
+            .animateContentSize(spring(dampingRatio = 0.8f, stiffness = 300f))
+            .bouncyClickable(pressedScale = 0.99f) { expanded = !expanded }
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyLarge,
+            color = Palette.Text.copy(alpha = 0.88f),
+            maxLines = if (expanded) Int.MAX_VALUE else 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+        AnimatedVisibility(!expanded && text.length > 220) {
+            Text("More", color = Palette.Coral, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRow(
+    v: VideoEntity,
+    m: MediaEntity,
+    preparing: Boolean,
+    modifier: Modifier = Modifier,
+    onToggleWatched: () -> Unit,
+    onPlay: () -> Unit,
+) {
+    Row(modifier.fillMaxWidth().bouncyClickable(pressedScale = 0.97f, onClick = onPlay), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .width(148.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(12.dp))
+        ) {
+            PosterImage(m, Modifier.fillMaxSize(), textSize = 11)
+            NetImage(v.stillUrl ?: m.backdropUrl, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Palette.Ink.copy(alpha = if (v.watched) 0.55f else 0.15f)))
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Palette.Ink.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (preparing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                else Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+            if (v.positionMs > 0 && !v.watched) ProgressLine(v.progress, Modifier.align(Alignment.BottomCenter).padding(6.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("EPISODE ${v.episode}", style = CaptionStyle, color = Palette.Coral)
+            Text(v.episodeTitle ?: v.fileName, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            v.episodeOverview?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Icon(
+            Icons.Rounded.CheckCircle,
+            if (v.watched) "Watched" else "Mark watched",
+            tint = if (v.watched) Palette.Mint else Color.White.copy(alpha = 0.18f),
+            modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable(onClick = onToggleWatched),
+        )
+    }
+}
+
+@Composable
+private fun SourceRow(t: TorrentEntity) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Palette.Night)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(t.name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(formatBytes(t.totalSize), style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+        }
+        if (t.isPrivate) {
+            Spacer(Modifier.width(8.dp))
+            Row(
+                Modifier.clip(CircleShape).background(Palette.Violet.copy(alpha = 0.18f)).padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Security, null, tint = Palette.Violet, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Private", style = MaterialTheme.typography.labelSmall, color = Palette.Violet)
+            }
+        }
+    }
+}

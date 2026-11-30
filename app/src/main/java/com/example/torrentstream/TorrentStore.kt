@@ -6,9 +6,8 @@ import org.libtorrent4j.TorrentInfo
 import java.io.File
 
 /**
- * Remembers which torrents (and which files in them) you've streamed, so they can be
- * re-added and keep seeding after the app restarts. Also tracks upload totals across
- * restarts for the ratio target.
+ * Keeps the original .torrent files (the library is built on them) plus per-torrent seeding
+ * state: which files were streamed, whether the seeding target was reached, upload totals.
  */
 object TorrentStore {
     private lateinit var dir: File
@@ -23,10 +22,22 @@ object TorrentStore {
 
     fun hashOf(ti: TorrentInfo): String = ti.infoHash().toHex()
 
+    /** Save the .torrent so it can be re-opened later (library, seeding after restart). */
+    fun saveTorrent(t: LoadedTorrent) {
+        val f = File(dir, "${hashOf(t.info)}.torrent")
+        if (!f.exists()) f.writeBytes(t.bytes)
+    }
+
+    fun load(hash: String): LoadedTorrent? =
+        File(dir, "$hash.torrent").takeIf { it.exists() }?.let { runCatching { LoadedTorrent.from(it.readBytes()) }.getOrNull() }
+
+    fun deleteTorrentFile(hash: String) {
+        File(dir, "$hash.torrent").delete()
+    }
+
     fun remember(t: LoadedTorrent, fileIndex: Int) {
         val hash = hashOf(t.info)
-        val f = File(dir, "$hash.torrent")
-        if (!f.exists()) f.writeBytes(t.bytes)
+        saveTorrent(t)
         prefs.edit()
             .putStringSet("files_$hash", files(hash) + fileIndex.toString())
             .putBoolean("done_$hash", false)
@@ -35,15 +46,13 @@ object TorrentStore {
 
     fun files(hash: String): Set<String> = prefs.getStringSet("files_$hash", emptySet())!!.toSet()
 
+    /** Torrents with seeding state (i.e. something was streamed from them). */
     fun all(): List<Entry> = dir.listFiles { f -> f.name.endsWith(".torrent") }.orEmpty().mapNotNull { f ->
         val hash = f.name.removeSuffix(".torrent")
+        val files = files(hash).mapNotNull { it.toIntOrNull() }.toSet()
+        if (files.isEmpty()) return@mapNotNull null
         runCatching {
-            Entry(
-                hash = hash,
-                torrent = LoadedTorrent.from(f.readBytes()),
-                files = files(hash).mapNotNull { it.toIntOrNull() }.toSet(),
-                done = prefs.getBoolean("done_$hash", false),
-            )
+            Entry(hash, LoadedTorrent.from(f.readBytes()), files, prefs.getBoolean("done_$hash", false))
         }.getOrNull()
     }
 
@@ -58,8 +67,11 @@ object TorrentStore {
     fun seedStart(hash: String): Long? = prefs.getLong("seed_$hash", 0L).takeIf { it > 0 }
     fun setSeedStart(hash: String, time: Long) = prefs.edit().putLong("seed_$hash", time).apply()
 
-    fun clear() {
-        dir.listFiles()?.forEach { it.delete() }
-        prefs.edit().clear().apply()
+    /** Forget seeding state for one torrent (its data was deleted); the .torrent is kept. */
+    fun forgetSeeding(hash: String) {
+        prefs.edit().remove("files_$hash").remove("done_$hash").remove("up_$hash").remove("seed_$hash").apply()
     }
+
+    /** Forget all seeding state; .torrent files (the library) are kept. */
+    fun clearSeedingState() = prefs.edit().clear().apply()
 }

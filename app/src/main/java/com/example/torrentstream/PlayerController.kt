@@ -1,0 +1,274 @@
+package com.example.torrentstream
+
+import android.content.Context
+import android.media.AudioManager
+import android.net.Uri
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+/** Player state and actions shared by the player UI. */
+@UnstableApi
+class PlayerController(private val activity: ComponentActivity, val player: ExoPlayer) {
+
+    data class TrackOption(val group: Tracks.Group, val index: Int, val label: String, val selected: Boolean)
+
+    var video by mutableStateOf<VideoEntity?>(null)
+        private set
+    var media by mutableStateOf<MediaEntity?>(null)
+        private set
+    var title by mutableStateOf("")
+        private set
+    var subtitle by mutableStateOf<String?>(null)
+        private set
+    var isPlaying by mutableStateOf(false)
+        private set
+    var playbackState by mutableIntStateOf(Player.STATE_IDLE)
+        private set
+    var error by mutableStateOf<String?>(null)
+    var resizeMode by mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT)
+        private set
+    var speed by mutableFloatStateOf(1f)
+        private set
+    var locked by mutableStateOf(false)
+    var next by mutableStateOf<VideoEntity?>(null)
+        private set
+    var resumedFrom by mutableStateOf<Long?>(null)
+    var tracksVersion by mutableIntStateOf(0)
+        private set
+    var stats by mutableStateOf<TorrentStream.Stats?>(null)
+        private set
+    var pieces by mutableStateOf(BooleanArray(0))
+        private set
+
+    private var stream: TorrentStream? = null
+    private val scope = activity.lifecycleScope
+    /** Survives the activity so the last progress save isn't cancelled on exit. */
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val audio = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var volumeLevel = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() /
+        audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+
+    init {
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                playbackState = state
+                if (state == Player.STATE_ENDED) saveProgress()
+            }
+
+            override fun onPlayerError(e: PlaybackException) {
+                val causes = generateSequence(e as Throwable) { it.cause }.mapNotNull { it.message }.distinct().take(2)
+                error = "Can't play this video (${e.errorCodeName}).\n${causes.joinToString("\n")}"
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                tracksVersion++
+            }
+        })
+        scope.launch {
+            while (isActive) {
+                stream?.let { s ->
+                    stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
+                    pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
+                }
+                delay(1000)
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                delay(5000)
+                if (isPlaying) saveProgress()
+            }
+        }
+    }
+
+    fun open(s: TorrentStream, hash: String, index: Int) {
+        stream = s
+        error = null
+        stats = null
+        pieces = BooleanArray(0)
+        title = s.fileName
+        subtitle = null
+        val item = MediaItem.fromUri(Uri.parse("torrent://stream/" + Uri.encode(s.fileName)))
+        player.setMediaSource(ProgressiveMediaSource.Factory(TorrentDataSource.Factory(s)).createMediaSource(item))
+        player.prepare()
+        player.playWhenReady = true
+        scope.launch {
+            val v = Library.dao.video(hash, index)
+            val m = v?.let { Library.dao.mediaNow(it.mediaId) }
+            video = v
+            media = m
+            title = m?.title ?: s.fileName
+            subtitle = v?.takeIf { it.episode != null }?.let { listOfNotNull(it.label, it.episodeTitle).joinToString("  ·  ") }
+            next = v?.let { Library.nextAfter(it) }
+            if (v != null && v.positionMs > 10_000 && !v.watched) {
+                player.seekTo(v.positionMs)
+                resumedFrom = v.positionMs
+            }
+        }
+    }
+
+    fun saveProgress() {
+        val v = video ?: return
+        val pos = player.currentPosition
+        val dur = player.duration
+        if (dur <= 0 || dur == C.TIME_UNSET) return
+        ioScope.launch { runCatching { Library.saveProgress(v, pos, dur) } }
+    }
+
+    fun togglePlay() {
+        when {
+            playbackState == Player.STATE_ENDED -> { player.seekTo(0); player.play() }
+            player.isPlaying -> player.pause()
+            else -> player.play()
+        }
+    }
+
+    fun seekBy(ms: Long) {
+        val dur = player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+        player.seekTo((player.currentPosition + ms).coerceIn(0, dur))
+    }
+
+    fun seekTo(ms: Long) = player.seekTo(ms)
+
+    fun setSpeed(value: Float) {
+        player.setPlaybackSpeed(value)
+        speed = value
+    }
+
+    /** Fit → Zoom → Stretch. Returns the new mode's name. */
+    fun cycleResize(): String {
+        resizeMode = when (resizeMode) {
+            AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+        return resizeLabel
+    }
+
+    val resizeLabel: String
+        get() = when (resizeMode) {
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
+            AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Stretch"
+            else -> "Fit"
+        }
+
+    fun playNext() {
+        val n = next ?: return
+        saveProgress()
+        resumedFrom = null
+        scope.launch {
+            try {
+                val t = withContext(Dispatchers.IO) { TorrentStore.load(n.infoHash) } ?: return@launch
+                val s = TorrentEngine.openStream(t, n.fileIndex)
+                open(s, n.infoHash, n.fileIndex)
+            } catch (e: Exception) {
+                error = e.message
+            }
+        }
+    }
+
+    // ---- Tracks ----
+
+    fun tracks(type: Int): List<TrackOption> {
+        val out = mutableListOf<TrackOption>()
+        var n = 1
+        for (g in player.currentTracks.groups) {
+            if (g.type != type) continue
+            for (i in 0 until g.length) {
+                if (!g.isTrackSupported(i)) continue
+                out += TrackOption(g, i, describe(g.getTrackFormat(i), n++), g.isTrackSelected(i))
+            }
+        }
+        return out
+    }
+
+    fun select(option: TrackOption) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(option.group.type, false)
+            .setOverrideForType(TrackSelectionOverride(option.group.mediaTrackGroup, option.index))
+            .build()
+    }
+
+    fun subtitlesOff() {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .build()
+    }
+
+    val subtitlesDisabled: Boolean
+        get() = C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes
+
+    private fun describe(f: Format, n: Int): String {
+        val lang = f.language?.takeIf { it != "und" }?.let { Locale.forLanguageTag(it).displayLanguage.takeIf { d -> d.isNotBlank() } ?: it }
+        val name = f.label ?: lang ?: "Track $n"
+        val extra = buildList {
+            if (lang != null && f.label != null && !f.label!!.contains(lang, true)) add(lang)
+            when (f.channelCount) {
+                1 -> add("Mono"); 2 -> add("Stereo"); 6 -> add("5.1"); 8 -> add("7.1")
+            }
+            f.sampleMimeType?.substringAfter('/')?.uppercase()?.let { mime ->
+                add(
+                    when {
+                        "EAC3" in mime -> "Dolby Digital+"
+                        "AC3" in mime -> "Dolby Digital"
+                        "DTS" in mime -> "DTS"
+                        "TRUEHD" in mime -> "TrueHD"
+                        "SUBRIP" in mime || "X-SUBRIP" in mime -> "SRT"
+                        "X-SSA" in mime || "SSA" in mime -> "ASS"
+                        "PGS" in mime -> "PGS"
+                        else -> mime.removePrefix("X-").take(10)
+                    }
+                )
+            }
+            if (f.selectionFlags and C.SELECTION_FLAG_FORCED != 0) add("Forced")
+        }
+        return if (extra.isEmpty()) name else "$name · ${extra.joinToString(" · ")}"
+    }
+
+    // ---- Gestures ----
+
+    /** Change volume by [delta] (fraction of full range); returns the new level 0..1. */
+    fun adjustVolume(delta: Float): Float {
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        volumeLevel = (volumeLevel + delta).coerceIn(0f, 1f)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, (volumeLevel * max).toInt(), 0)
+        return volumeLevel
+    }
+
+    /** Change screen brightness for this window; returns the new level 0..1. */
+    fun adjustBrightness(delta: Float): Float {
+        val attrs = activity.window.attributes
+        val current = attrs.screenBrightness.takeIf { it >= 0 } ?: 0.5f
+        attrs.screenBrightness = (current + delta).coerceIn(0.02f, 1f)
+        activity.window.attributes = attrs
+        return attrs.screenBrightness
+    }
+}

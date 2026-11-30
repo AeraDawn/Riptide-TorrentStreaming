@@ -1,0 +1,539 @@
+package com.example.torrentstream.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.LocalMovies
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.torrentstream.Kind
+import com.example.torrentstream.Library
+import com.example.torrentstream.MediaEntity
+import com.example.torrentstream.Playback
+import com.example.torrentstream.Settings
+import com.example.torrentstream.VideoEntity
+
+private enum class SortBy(val label: String) { RECENT("Recently added"), WATCHED("Last watched"), TITLE("Title"), RATING("Rating"), YEAR("Year") }
+
+/** Ids already animated in, so scrolling back doesn't replay entrances. */
+private val introduced = mutableSetOf<Long>()
+
+@Composable
+fun LibraryScreen(
+    onOpen: (Long) -> Unit,
+    onAdd: () -> Unit,
+    onSettings: () -> Unit,
+    onDiagnostics: () -> Unit,
+) {
+    val context = LocalContext.current
+    val media by remember { Library.dao.allMedia() }.collectAsState(initial = null)
+    val videos by remember { Library.dao.allVideos() }.collectAsState(initial = emptyList())
+    val matching by Library.matching.collectAsState()
+    val settings by Settings.flow.collectAsState()
+
+    var kind by rememberSaveable { mutableStateOf("ALL") }
+    var genre by rememberSaveable { mutableStateOf<String?>(null) }
+    var sort by rememberSaveable { mutableStateOf(SortBy.RECENT) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var unwatchedOnly by rememberSaveable { mutableStateOf(false) }
+
+    val all = media.orEmpty()
+    val byMedia = remember(videos) { videos.groupBy { it.mediaId } }
+    val mediaById = remember(all) { all.associateBy { it.id } }
+    val genres = remember(all) { all.flatMap { it.genreList }.distinct().sorted() }
+
+    val filtered = remember(all, byMedia, kind, genre, sort, query, unwatchedOnly) {
+        val q = query.trim().lowercase()
+        all.filter { m ->
+            (kind == "ALL" || m.kind == kind) &&
+                (genre == null || genre in m.genreList) &&
+                (q.isEmpty() || m.title.lowercase().contains(q) || m.genres.lowercase().contains(q) ||
+                    m.overview.orEmpty().lowercase().contains(q) || m.year?.toString() == q) &&
+                (!unwatchedOnly || byMedia[m.id].orEmpty().any { !it.watched })
+        }.let { list ->
+            when (sort) {
+                SortBy.RECENT -> list.sortedByDescending { it.addedAt }
+                SortBy.WATCHED -> list.sortedByDescending { it.lastPlayedAt }
+                SortBy.TITLE -> list.sortedBy { it.title.lowercase().removePrefix("the ") }
+                SortBy.RATING -> list.sortedByDescending { it.imdbRating?.toDoubleOrNull() ?: it.tmdbRating ?: 0.0 }
+                SortBy.YEAR -> list.sortedByDescending { it.year ?: 0 }
+            }
+        }
+    }
+    val continueWatching = remember(videos, mediaById) {
+        videos.filter { it.positionMs > 0 && !it.watched }
+            .sortedByDescending { it.lastPlayedAt }
+            .mapNotNull { v -> mediaById[v.mediaId]?.let { v to it } }
+            .distinctBy { it.second.id }
+            .take(12)
+    }
+
+    Box(Modifier.fillMaxSize().background(Palette.Ink)) {
+        Aurora(Modifier.fillMaxWidth().height(380.dp))
+
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(112.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 128.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(
+                    Modifier.statusBarsPadding().padding(top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Wordmark(Modifier.weight(1f))
+                    if (settings.showDiagnostics) {
+                        CircleIconButton(Icons.Rounded.BugReport, "Diagnostics", onClick = onDiagnostics)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    CircleIconButton(Icons.Rounded.Settings, "Settings", onClick = onSettings)
+                }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    Text("Your library", style = MaterialTheme.typography.displaySmall)
+                    val shows = all.count { it.kind == Kind.SHOW }
+                    val movies = all.size - shows
+                    Text(
+                        if (all.isEmpty()) "Nothing here yet" else "$movies movie${if (movies == 1) "" else "s"} · $shows show${if (shows == 1) "" else "s"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Palette.TextDim,
+                    )
+                }
+            }
+            if (all.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) { SearchField(query) { query = it } }
+            }
+            if (continueWatching.isNotEmpty() && query.isBlank()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SectionCaption("Continue watching")
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(end = 16.dp),
+                        ) {
+                            itemsIndexed(continueWatching, key = { _, p -> "${p.first.infoHash}:${p.first.fileIndex}" }) { i, (v, m) ->
+                                ContinueCard(v, m, Modifier.entrance(i)) { Playback.play(context, v) }
+                            }
+                        }
+                    }
+                }
+            }
+            if (all.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            KindSwitch(kind, Modifier.weight(1f)) { kind = it }
+                            Spacer(Modifier.width(8.dp))
+                            CircleIconButton(
+                                if (unwatchedOnly) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                if (unwatchedOnly) "Showing unwatched" else "Showing all",
+                            ) { unwatchedOnly = !unwatchedOnly }
+                            Spacer(Modifier.width(8.dp))
+                            SortButton(sort) { sort = it }
+                        }
+                        if (genres.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                itemsIndexed(listOf<String?>(null) + genres) { _, g ->
+                                    Chip(g ?: "All genres", selected = genre == g) { genre = g }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            when {
+                media == null -> Unit
+                all.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) { EmptyLibrary(onAdd) }
+                filtered.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        "Nothing matches those filters.",
+                        color = Palette.TextDim,
+                        modifier = Modifier.padding(vertical = 40.dp).fillMaxWidth(),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
+                else -> itemsIndexed(filtered, key = { _, m -> m.id }) { i, m ->
+                    val animate = m.id !in introduced
+                    introduced += m.id
+                    PosterTile(
+                        media = m,
+                        videos = byMedia[m.id].orEmpty(),
+                        loading = m.id in matching,
+                        modifier = Modifier.animateItem().entrance(i, animate),
+                    ) { onOpen(m.id) }
+                }
+            }
+        }
+
+        AddButton(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(22.dp),
+            onClick = onAdd,
+        )
+    }
+}
+
+@Composable
+private fun SearchField(value: String, onChange: (String) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Search, null, tint = Palette.TextDim)
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.weight(1f)) {
+            if (value.isEmpty()) Text("Search titles, genres, years…", color = Palette.TextFaint)
+            BasicTextField(
+                value = value,
+                onValueChange = onChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Palette.Text),
+                cursorBrush = SolidColor(Palette.Coral),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        AnimatedVisibility(value.isNotEmpty(), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+            Icon(
+                Icons.Rounded.Close, "Clear", tint = Palette.TextDim,
+                modifier = Modifier.size(20.dp).bouncyClickable { onChange("") },
+            )
+        }
+    }
+}
+
+/** All / Movies / Shows with a sliding gradient indicator. */
+@Composable
+private fun KindSwitch(selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
+    val options = listOf(
+        Triple("ALL", "All", Icons.Rounded.LocalMovies),
+        Triple(Kind.MOVIE, "Movies", Icons.Rounded.Movie),
+        Triple(Kind.SHOW, "Shows", Icons.Rounded.Tv),
+    )
+    BoxWithConstraints(
+        modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .padding(4.dp)
+    ) {
+        val segment = maxWidth / options.size
+        val index = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+        val offset by animateDpAsState(segment * index, spring(dampingRatio = 0.7f, stiffness = 400f), label = "seg")
+        Box(
+            Modifier
+                .offset(x = offset)
+                .width(segment)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(11.dp))
+                .background(BrandGradientH)
+        )
+        Row(Modifier.fillMaxSize()) {
+            options.forEach { (key, label, icon) ->
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .bouncyClickable { onSelect(key) },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SortButton(sort: SortBy, onSelect: (SortBy) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        CircleIconButton(Icons.AutoMirrored.Rounded.Sort, "Sort: ${sort.label}") { open = true }
+        DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.Dusk) {
+            SortBy.entries.forEach { s ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            s.label,
+                            fontWeight = if (s == sort) FontWeight.Bold else FontWeight.Normal,
+                            color = if (s == sort) Palette.Coral else Palette.Text,
+                        )
+                    },
+                    onClick = { onSelect(s); open = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun Chip(label: String, selected: Boolean, icon: ImageVector? = null, onClick: () -> Unit) {
+    val bg = if (selected) BrandGradientH else Brush.linearGradient(listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.06f)))
+    Row(
+        Modifier
+            .height(34.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .bouncyClickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) Color.White else Palette.TextDim)
+    }
+}
+
+@Composable
+private fun PosterTile(
+    media: MediaEntity,
+    videos: List<VideoEntity>,
+    loading: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val inProgress = videos.filter { it.positionMs > 0 && !it.watched }.maxByOrNull { it.lastPlayedAt }
+    val unwatchedEpisodes = if (media.kind == Kind.SHOW) videos.count { !it.watched && it.episode != null } else 0
+    val allWatched = videos.isNotEmpty() && videos.all { it.watched }
+    Column(modifier.bouncyClickable(onClick = onClick)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .sharedBounds("poster-${media.id}")
+                .clip(RoundedCornerShape(16.dp))
+                .then(if (loading) Modifier.shimmer() else Modifier)
+        ) {
+            PosterImage(media, Modifier.fillMaxSize())
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Palette.Ink.copy(alpha = 0.75f))))
+            )
+            if (media.kind == Kind.SHOW) {
+                TileBadge(
+                    if (unwatchedEpisodes > 0) "$unwatchedEpisodes new" else "TV",
+                    Modifier.align(Alignment.TopStart).padding(7.dp),
+                    highlight = unwatchedEpisodes > 0,
+                )
+            }
+            if (allWatched) TileBadge("✓ Watched", Modifier.align(Alignment.TopEnd).padding(7.dp))
+            inProgress?.let {
+                ProgressLine(it.progress, Modifier.align(Alignment.BottomCenter).padding(8.dp))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(media.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            listOfNotNull(media.year?.toString(), media.genreList.firstOrNull()).joinToString(" · ").ifEmpty { if (media.kind == Kind.SHOW) "Show" else "Movie" },
+            style = MaterialTheme.typography.labelSmall,
+            color = Palette.TextFaint,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun TileBadge(text: String, modifier: Modifier = Modifier, highlight: Boolean = false) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (highlight) BrandGradientH else Brush.linearGradient(listOf(Palette.Ink.copy(alpha = 0.7f), Palette.Ink.copy(alpha = 0.7f))))
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+    ) {
+        Text(text, style = MaterialTheme.typography.labelSmall, color = Color.White)
+    }
+}
+
+@Composable
+private fun ContinueCard(video: VideoEntity, media: MediaEntity, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val preparing by Playback.preparing.collectAsState()
+    val isPreparing = preparing == "${video.infoHash}:${video.fileIndex}"
+    Column(modifier.width(250.dp).bouncyClickable(onClick = onClick)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(18.dp))
+        ) {
+            PosterImage(media, Modifier.fillMaxSize(), textSize = 14)
+            NetImage(video.stillUrl ?: media.backdropUrl, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink.copy(alpha = 0.85f)))))
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.18f))
+                    .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isPreparing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                else Icon(Icons.Rounded.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(28.dp))
+            }
+            Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
+                Text(media.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (media.kind == Kind.SHOW) {
+                    Text(
+                        listOfNotNull(video.label, video.episodeTitle).joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Palette.TextDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                ProgressLine(video.progress)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyLibrary(onAdd: () -> Unit) {
+    val t = rememberInfiniteTransition(label = "float")
+    val y by t.animateFloat(-8f, 8f, infiniteRepeatable(tween(2200), RepeatMode.Reverse), label = "y")
+    val density = LocalDensity.current
+    Column(
+        Modifier.fillMaxWidth().padding(top = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            Modifier
+                .graphicsLayer { translationY = with(density) { y.dp.toPx() } }
+                .size(96.dp)
+                .clip(RoundedCornerShape(30.dp))
+                .background(BrandGradient),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.LocalMovies, null, tint = Color.White, modifier = Modifier.size(48.dp))
+        }
+        Text("Start your library", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "Add a .torrent file or a magnet link. Movies and shows are detected automatically and start playing in seconds.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Palette.TextDim,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 24.dp),
+        )
+        GradientButton("Add your first torrent", icon = Icons.Rounded.Add, onClick = onAdd)
+    }
+}
+
+@Composable
+private fun AddButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val t = rememberInfiniteTransition(label = "glow")
+    val glow by t.animateFloat(0.25f, 0.6f, infiniteRepeatable(tween(1800), RepeatMode.Reverse), label = "g")
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(width = 128.dp, height = 60.dp)
+                .graphicsLayer { alpha = glow; scaleX = 1.08f; scaleY = 1.25f }
+                .clip(CircleShape)
+                .background(Brush.radialGradient(listOf(Palette.Coral.copy(alpha = 0.6f), Color.Transparent)))
+        )
+        Row(
+            Modifier
+                .height(56.dp)
+                .clip(CircleShape)
+                .background(BrandGradientH)
+                .bouncyClickable(pressedScale = 0.9f, onClick = onClick)
+                .padding(horizontal = 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Add, null, tint = Color.White)
+            Spacer(Modifier.width(8.dp))
+            Text("Add", style = MaterialTheme.typography.titleSmall, color = Color.White)
+        }
+    }
+}

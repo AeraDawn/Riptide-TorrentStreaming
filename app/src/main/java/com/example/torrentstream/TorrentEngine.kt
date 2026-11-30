@@ -216,7 +216,7 @@ object TorrentEngine {
         val hash = TorrentStore.hashOf(ti)
         var handle = session.find(ti.infoHash())
         if (handle == null || !handle.isValid) {
-            session.download(ti, saveDir)
+            session.download(ti, torrentDir(hash).apply { mkdirs() })
             val deadline = System.currentTimeMillis() + 15_000
             while (System.currentTimeMillis() < deadline) {
                 handle = session.find(ti.infoHash())
@@ -251,14 +251,26 @@ object TorrentEngine {
         withContext(Dispatchers.IO) {
             currentStream?.release()
             val ti = t.info
-            TorrentStore.remember(t, fileIndex)
             val hash = TorrentStore.hashOf(ti)
+
+            val limit = Settings.current.storageLimitBytes
+            val fileSize = ti.files().fileSize(fileIndex)
+            if (limit > 0 && fileSize > limit) {
+                throw IOException(
+                    "This video is ${formatBytes(fileSize)}, bigger than your ${formatBytes(limit)} " +
+                        "storage limit. Raise the limit in Settings → Storage."
+                )
+            }
+            // Make room for this file by clearing the least recently watched downloads.
+            enforceStorageLimit(keepHash = hash, reserveBytes = fileSize)
+
+            TorrentStore.remember(t, fileIndex)
             val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }
                 .associateWith { Priority.DEFAULT } + (fileIndex to Priority.TOP_PRIORITY)
 
             val th = addOrFind(t, wanted)
             th.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
-            TorrentStream(th, ti, fileIndex, hash, saveDir).also { currentStream = it }
+            TorrentStream(th, ti, fileIndex, hash, torrentDir(hash)).also { currentStream = it }
         }
 
     /** Re-add torrents from previous runs that haven't reached their seeding target. */
@@ -301,12 +313,54 @@ object TorrentEngine {
         currentStream = null
     }
 
-    /** Remove all torrents and delete everything downloaded so far. */
+    /** Remove all torrents and delete everything downloaded so far (the library is kept). */
     fun clearDownloads() {
         clearCurrentStream()
         val all = managed.values.toList().also { managed.clear(); trackersByHash.clear() }
         all.filter { it.isValid }.forEach { session.remove(it, SessionHandle.DELETE_FILES) }
-        TorrentStore.clear()
+        TorrentStore.clearSeedingState()
         saveDir.listFiles()?.forEach { it.deleteRecursively() }
+    }
+
+    // --- Storage ---
+
+    /** Each torrent downloads into its own folder, named by info-hash. */
+    fun torrentDir(hash: String) = File(saveDir, hash)
+
+    /** Bytes on disk per download folder (info-hash, or an older folder name). */
+    fun diskUsage(): Map<String, Long> =
+        saveDir.listFiles()?.associate { f ->
+            f.name to (if (f.isDirectory) f.walkBottomUp().filter { it.isFile }.sumOf { it.length() } else f.length())
+        }.orEmpty()
+
+    /** Stop a torrent and delete its downloaded data. Its .torrent stays in the library. */
+    fun deleteData(hash: String) {
+        if (currentStream?.infoHash == hash) clearCurrentStream()
+        managed.remove(hash)?.takeIf { it.isValid }?.let { session.remove(it, SessionHandle.DELETE_FILES) }
+        trackersByHash.remove(hash)
+        TorrentStore.forgetSeeding(hash)
+        File(saveDir, hash).deleteRecursively()
+        log("APP", "Deleted downloaded data for ${hash.take(8)}")
+    }
+
+    /**
+     * Keep downloads under the storage limit by deleting the least recently watched ones.
+     * [keepHash] (and whatever is playing) is never deleted.
+     */
+    suspend fun enforceStorageLimit(keepHash: String? = null, reserveBytes: Long = 0) {
+        val limit = Settings.current.storageLimitBytes
+        if (limit <= 0) return
+        val usage = diskUsage().toMutableMap()
+        var total = usage.values.sum() + reserveBytes - (keepHash?.let { usage[it] } ?: 0)
+        if (total <= limit) return
+        val lastPlayed = runCatching { Library.dao.allTorrentsNow().associate { it.infoHash to it.lastPlayedAt } }
+            .getOrDefault(emptyMap())
+        val protected = setOfNotNull(keepHash, currentStream?.infoHash)
+        val victims = usage.keys.filter { it !in protected }.sortedBy { lastPlayed[it] ?: 0L }
+        for (hash in victims) {
+            if (total <= limit) break
+            total -= usage[hash] ?: 0
+            deleteData(hash)
+        }
     }
 }

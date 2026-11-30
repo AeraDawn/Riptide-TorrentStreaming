@@ -93,6 +93,8 @@ class SeedService : Service() {
                 down += st.downloadRate()
             }
 
+            runCatching { TorrentEngine.enforceStorageLimit(keepHash = streamingHash) }
+
             if (active == 0 && streamingHash == null) {
                 stopSelf()
                 return

@@ -8,6 +8,7 @@ class App : Application() {
         CrashLog.init(this)
         Settings.init(this)
         TorrentStore.init(this)
+        Library.init(this)
         TorrentEngine.init(this)
     }
 }

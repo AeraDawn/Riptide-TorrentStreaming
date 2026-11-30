@@ -36,7 +36,19 @@ data class AppSettings(
     val seedRatio: Float = 1.0f,
     /** Stop seeding after this many hours of seeding. 0 = no time target. */
     val seedHours: Int = 0,
+    /** TMDB API key (v3 key or v4 read access token): posters, summaries, episodes, trailers. */
+    val tmdbKey: String = "",
+    /** OMDb API key: IMDb, Rotten Tomatoes and Metacritic ratings. */
+    val omdbKey: String = "",
+    /** Look up artwork and details automatically when a torrent is added. */
+    val autoMatch: Boolean = true,
+    /** Cap on downloaded data, in GB. 0 = unlimited. Oldest-watched downloads are cleared first. */
+    val storageLimitGb: Int = 0,
+    val autoPlayNext: Boolean = true,
+    val showDiagnostics: Boolean = false,
 ) {
+    val storageLimitBytes: Long get() = storageLimitGb.toLong() * 1024 * 1024 * 1024
+
     val dhtOn get() = enableDht && !privateOnlyMode
     val lsdOn get() = enableLsd && !privateOnlyMode
 
@@ -114,6 +126,12 @@ object Settings {
             keepSeeding = prefs.getBoolean("keep_seeding", d.keepSeeding),
             seedRatio = prefs.getFloat("seed_ratio", d.seedRatio),
             seedHours = prefs.getInt("seed_hours", d.seedHours),
+            tmdbKey = prefs.getString("tmdb_key", d.tmdbKey)!!,
+            omdbKey = prefs.getString("omdb_key", d.omdbKey)!!,
+            autoMatch = prefs.getBoolean("auto_match", d.autoMatch),
+            storageLimitGb = prefs.getInt("storage_limit_gb", d.storageLimitGb),
+            autoPlayNext = prefs.getBoolean("auto_play_next", d.autoPlayNext),
+            showDiagnostics = prefs.getBoolean("show_diagnostics", d.showDiagnostics),
         )
     }
 
@@ -131,6 +149,12 @@ object Settings {
             .putBoolean("keep_seeding", s.keepSeeding)
             .putFloat("seed_ratio", s.seedRatio)
             .putInt("seed_hours", s.seedHours)
+            .putString("tmdb_key", s.tmdbKey.trim())
+            .putString("omdb_key", s.omdbKey.trim())
+            .putBoolean("auto_match", s.autoMatch)
+            .putInt("storage_limit_gb", s.storageLimitGb)
+            .putBoolean("auto_play_next", s.autoPlayNext)
+            .putBoolean("show_diagnostics", s.showDiagnostics)
             .apply()
         _flow.value = s
         TorrentEngine.applySettings(s)

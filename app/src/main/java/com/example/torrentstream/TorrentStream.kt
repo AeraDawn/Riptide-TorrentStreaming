@@ -107,6 +107,15 @@ class TorrentStream(
         )
     }
 
+    /** Which parts of the file are downloaded, sampled into [segments] slots (for the seek bar). */
+    fun pieceMap(segments: Int = 120): BooleanArray {
+        if (released || !handle.isValid || length <= 0) return BooleanArray(segments)
+        return BooleanArray(segments) { i ->
+            val pos = ((i + 0.5) / segments * length).toLong().coerceIn(0, length - 1)
+            runCatching { handle.havePiece(pieceAt(pos)) }.getOrDefault(false)
+        }
+    }
+
     fun release() {
         released = true
         if (handle.isValid) handle.clearPieceDeadlines()
