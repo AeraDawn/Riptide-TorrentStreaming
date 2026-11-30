@@ -1,0 +1,92 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.util.zip.ZipFile
+
+plugins {
+    kotlin("jvm") version "2.1.0"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.1.0"
+    id("org.jetbrains.compose") version "1.7.3"
+}
+
+group = "com.example.torrentstream"
+// MSI versions must be MAJOR.MINOR.BUILD with BUILD <= 65535.
+val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt().coerceIn(1, 65535)
+version = "1.0.$buildNumber"
+
+kotlin { jvmToolchain(17) }
+
+val libtorrent4j = "2.1.0-39"
+
+dependencies {
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material3)
+    implementation(compose.materialIconsExtended)
+    implementation(compose.animation)
+
+    // BitTorrent engine (libtorrent via JNI) + Windows native library
+    implementation("org.libtorrent4j:libtorrent4j:$libtorrent4j")
+    implementation("org.libtorrent4j:libtorrent4j-windows:$libtorrent4j")
+
+    // Video: libVLC (bundled with the app) via vlcj
+    implementation("uk.co.caprica:vlcj:4.7.3")
+
+    // Artwork loading
+    implementation("io.coil-kt.coil3:coil-compose:3.0.4")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
+
+    // Finding Chromecasts / AirPlay devices on the network
+    implementation("org.jmdns:jmdns:3.5.12")
+
+    implementation("org.json:json:20240303")
+    implementation("net.java.dev.jna:jna:5.14.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
+}
+
+// Pull libtorrent's Windows DLL out of its jar so the app can load it from its install folder.
+val extractNatives by tasks.registering {
+    val out = layout.projectDirectory.dir("resources/windows")
+    outputs.dir(out)
+    doLast {
+        val jar = configurations.runtimeClasspath.get().files.firstOrNull { it.name.startsWith("libtorrent4j-windows") }
+            ?: error("libtorrent4j-windows jar not found")
+        out.asFile.mkdirs()
+        ZipFile(jar).use { zip ->
+            val dlls = zip.entries().asSequence().filter { it.name.endsWith(".dll") }.toList()
+            println("DLLs in ${jar.name}: ${dlls.map { it.name }}")
+            dlls.forEach { e ->
+                zip.getInputStream(e).use { input -> out.file("libtorrent4j.dll").asFile.outputStream().use { input.copyTo(it) } }
+            }
+        }
+    }
+}
+tasks.named("prepareAppResources") { dependsOn(extractNatives) }
+
+compose.desktop {
+    application {
+        mainClass = "com.example.torrentstream.MainKt"
+        jvmArgs += listOf(
+            "-Xmx1g",
+            "-Djava.library.path=\$APPDIR/resources",
+            "-Dsun.java2d.d3d=false",
+            "-Dfile.encoding=UTF-8",
+        )
+        nativeDistributions {
+            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            packageName = "TorrentStream"
+            packageVersion = version.toString()
+            description = "Stream torrents, with a library, casting and sync"
+            vendor = "TorrentStream"
+            includeAllModules = true
+            appResourcesRootDir.set(layout.projectDirectory.dir("resources"))
+            windows {
+                iconFile.set(layout.projectDirectory.file("icons/icon.ico"))
+                menu = true
+                menuGroup = "TorrentStream"
+                shortcut = true
+                perUserInstall = true
+                dirChooser = true
+                upgradeUuid = "6f1e8c84-5d1b-4a0e-9b9f-2a7c3d1e5b42"
+            }
+        }
+        buildTypes.release.proguard { isEnabled.set(false) }
+    }
+}

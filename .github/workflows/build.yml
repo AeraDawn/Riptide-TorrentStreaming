@@ -66,3 +66,58 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: TorrentStream build ${{ github.run_number }}
           files: TorrentStream.apk
+
+  # Windows app: installer (.msi) and a portable zip, with VLC bundled for playback.
+  windows:
+    runs-on: windows-latest
+    needs: build
+    if: ${{ !cancelled() }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Bundle VLC
+        shell: pwsh
+        run: |
+          $v = "3.0.21"
+          Invoke-WebRequest "https://download.videolan.org/pub/videolan/vlc/$v/win64/vlc-$v-win64.zip" -OutFile vlc.zip -UserAgent "Mozilla/5.0"
+          Expand-Archive vlc.zip -DestinationPath vlctmp
+          $src = (Get-ChildItem vlctmp -Directory | Select-Object -First 1).FullName
+          $dst = "desktop/resources/windows/vlc"
+          New-Item -ItemType Directory -Force $dst | Out-Null
+          Copy-Item "$src/libvlc.dll", "$src/libvlccore.dll" $dst
+          Copy-Item "$src/plugins" $dst -Recurse
+          # Not needed for playback/streaming: VLC's own interfaces, scripting, visualisations.
+          foreach ($d in "gui", "lua", "visualization", "control", "services_discovery", "video_splitter") {
+            Remove-Item -Recurse -Force "$dst/plugins/$d" -ErrorAction SilentlyContinue
+          }
+          "{0:N0} MB" -f ((Get-ChildItem $dst -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+
+      - name: Build Windows app
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew -p desktop packageMsi createDistributable --stacktrace
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1
+          Copy-Item $msi.FullName TorrentStream-Setup.msi
+          Compress-Archive -Path desktop/build/compose/binaries/main/app/TorrentStream -DestinationPath TorrentStream-Windows-portable.zip
+          Get-ChildItem TorrentStream-Setup.msi, TorrentStream-Windows-portable.zip | Format-Table Name, Length
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: TorrentStream build ${{ github.run_number }}
+          files: |
+            TorrentStream-Setup.msi
+            TorrentStream-Windows-portable.zip
