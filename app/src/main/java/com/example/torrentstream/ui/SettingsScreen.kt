@@ -911,6 +911,8 @@ private fun SiteEditor(
     var detecting by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<List<String>>(emptyList()) }
     var found by remember { mutableStateOf<Int?>(null) }
+    var requests by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showRequests by remember { mutableStateOf(false) }
     var manual by remember { mutableStateOf(!isNew) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.material3.AlertDialog(
@@ -944,6 +946,7 @@ private fun SiteEditor(
                     scope.launch {
                         val d = com.example.torrentstream.search.SiteSearch.detect(address, testWord.trim(), cookie)
                         report = d.log
+                        requests = d.requests
                         found = d.results
                         d.site?.let { site ->
                             name = site.name; type = site.type; url = site.url; pattern = site.detailPattern
@@ -953,6 +956,22 @@ private fun SiteEditor(
                     }
                 }
                 report.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = if (found != null && found!! > 0 && it == report.last()) Palette.Mint else Palette.TextDim) }
+                if (requests.isNotEmpty()) {
+                    LinkText(if (showRequests) "Hide diagnostics" else "Show diagnostics (${requests.size} requests)") { showRequests = !showRequests }
+                    if (showRequests) {
+                        val all = (report + "" + requests).joinToString("\n")
+                        val copy = copyTextFn()
+                        LinkText("Copy diagnostics") { copy(all) }
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(r(10))).background(Palette.Text.copy(alpha = 0.05f)).padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            requests.take(120).forEach {
+                                Text(it, style = MaterialTheme.typography.labelSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), color = Palette.TextDim)
+                            }
+                        }
+                    }
+                }
                 if (!manual) {
                     LinkText("Or set it up by hand") { manual = true }
                     return@Column
@@ -1071,4 +1090,11 @@ private fun LoginBrowser(start: String, onDone: (String) -> Unit, onCancel: () -
             )
         }
     }
+}
+
+@Composable
+private fun copyTextFn(): (String) -> Unit {
+    val cb = androidx.compose.ui.platform.LocalClipboardManager.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    return { t -> cb.setText(androidx.compose.ui.text.AnnotatedString(t)); android.widget.Toast.makeText(ctx, "Copied", android.widget.Toast.LENGTH_SHORT).show() }
 }

@@ -62,6 +62,31 @@ object SiteSearch {
 
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
+    /** When set, every request is written here (for the setup diagnostics). */
+    private val trace = ThreadLocal<MutableList<String>?>()
+    @Volatile private var traceAll: MutableList<String>? = null
+
+    private fun note(line: String) {
+        (trace.get() ?: traceAll)?.let { synchronized(it) { if (it.size < 400) it += line } }
+    }
+
+    /** Short description of what came back: bot checks, JavaScript-only pages, and so on. */
+    private fun describe(body: ByteArray, type: String?): String {
+        val t = body.decodeToString(0, minOf(body.size, 200_000))
+        val hints = mutableListOf<String>()
+        if (Regex("(?i)just a moment|cf-chl|challenge-platform|cf_clearance|attention required").containsMatchIn(t)) hints += "Cloudflare bot check"
+        if (Regex("(?i)captcha|are you a robot|ddos-guard|checking your browser").containsMatchIn(t)) hints += "bot check / captcha"
+        val magnets = Regex("magnet:\\?xt=", RegexOption.IGNORE_CASE).findAll(t).count()
+        if (magnets > 0) hints += "$magnets magnet link${if (magnets == 1) "" else "s"}"
+        val scripts = Regex("<script", RegexOption.IGNORE_CASE).findAll(t).count()
+        val text = t.replace(Regex("(?s)<script.*?</script>|<style.*?</style>|<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
+        if (type?.contains("html") == true && scripts > 0 && text.length < 400) hints += "page is built by JavaScript ($scripts scripts, almost no text)"
+        if (t.trimStart().startsWith("{") || t.trimStart().startsWith("[")) hints += "JSON"
+        if (t.contains("<rss") || t.contains("<feed")) hints += "RSS/Atom feed"
+        return listOfNotNull(type?.substringBefore(';'), "${body.size / 1024} KB").joinToString(", ") +
+            if (hints.isEmpty()) "" else " · " + hints.joinToString(", ")
+    }
+
     fun fetch(url: String, cookie: String = ""): Pair<Int, ByteArray> {
         var target = url
         repeat(5) {
@@ -73,14 +98,19 @@ object SiteSearch {
             c.setRequestProperty("Accept", "*/*")
             if (cookie.isNotBlank()) c.setRequestProperty("Cookie", cookie)
             try {
-                val code = c.responseCode
+                val code = try { c.responseCode } catch (e: Exception) {
+                    note("GET $target → failed: ${e.javaClass.simpleName}: ${e.message}")
+                    throw e
+                }
                 if (code in 300..399) {
                     val loc = c.getHeaderField("Location").orEmpty()
+                    note("GET $target → $code redirect to ${loc.take(120)}")
                     if (loc.startsWith("magnet:")) return 299 to loc.toByteArray()
                     target = URL(URL(target), loc).toString()
                     return@repeat
                 }
                 val body = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
+                note("GET $target → $code · ${describe(body, c.contentType)}")
                 return code to body
             } finally {
                 c.disconnect()
@@ -261,7 +291,7 @@ object SiteSearch {
 
     // ---------------- Automatic setup ----------------
 
-    data class Detection(val site: Site?, val log: List<String>, val results: Int)
+    data class Detection(val site: Site?, val log: List<String>, val results: Int, val requests: List<String> = emptyList())
 
     private fun attr(tag: String, name: String): String? =
         Regex("""\b$name\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)?.let(::unescape)
@@ -281,7 +311,20 @@ object SiteSearch {
      * Works out how to search a site from its address: OpenSearch descriptions, RSS feeds,
      * then the site's search form, tested with [testWord]. Runs the real search to confirm.
      */
-    suspend fun detect(address: String, testWord: String, cookie: String = ""): Detection = withContext(Dispatchers.IO) {
+    suspend fun detect(address: String, testWord: String, cookie: String = ""): Detection {
+        val requests = mutableListOf<String>()
+        traceAll = requests
+        val d = try { detectInner(address, testWord, cookie) } finally { traceAll = null }
+        val r = synchronized(requests) { requests.toList() }
+        // Also into the Diagnostics log, so it can be shared from there.
+        runCatching {
+            com.example.torrentstream.TorrentEngine.note("SEARCH", "Setup for $address (test “$testWord”): ${d.log.lastOrNull().orEmpty()}")
+            r.forEach { com.example.torrentstream.TorrentEngine.note("SEARCH", it) }
+        }
+        return d.copy(requests = r)
+    }
+
+    private suspend fun detectInner(address: String, testWord: String, cookie: String = ""): Detection = withContext(Dispatchers.IO) {
         val log = mutableListOf<String>()
         val home = address.trim().let { if (it.startsWith("http")) it else "https://$it" }
         val name = runCatching { URL(home).host.removePrefix("www.").substringBefore('.').replaceFirstChar { it.uppercase() } }.getOrDefault("Site")
