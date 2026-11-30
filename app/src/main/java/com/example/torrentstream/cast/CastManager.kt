@@ -319,6 +319,7 @@ object CastManager {
         appContext = context.applicationContext
         lastDevice = device
         lastMedia = media
+        step(media.subtitles?.let { "Subtitles on the phone: ${it.label ?: it.language ?: "track ${it.ordinal + 1}"}" } ?: "Subtitles are off on the phone")
         if (media.stream != null && needsConversion(device.type, media.fileName, media.subtitles != null)) {
             air?.let { a -> main.launch(Dispatchers.IO) { a.stop() } }
             air = null
@@ -544,10 +545,14 @@ object CastManager {
             // Only what's already been converted can be seeked on the TV: back within it is
             // instant; anything else restarts the conversion from the new position.
             val media = lastMedia
-            if (ms in offsetMs..positionMs.value) {
+            // Anywhere already converted (behind, or ahead up to what's ready) is an instant seek
+            // on the TV; only beyond that does the conversion restart from the new position.
+            val ready = offsetMs + ((transcoder?.producedMs ?: 0L) - 4_000L).coerceAtLeast(0L)
+            if (ms in offsetMs..maxOf(ready, positionMs.value)) {
                 seekRemote(s.device.type, ms - offsetMs)
                 positionMs.value = ms
             } else if (media != null) {
+                step("Skipping to ${ms / 1000}s: converting from there…")
                 startConverted(s.device, media, ms)
             }
             return
