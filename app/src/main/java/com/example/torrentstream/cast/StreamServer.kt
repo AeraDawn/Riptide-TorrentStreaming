@@ -1,0 +1,164 @@
+package com.example.torrentstream.cast
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import com.example.torrentstream.TorrentStream
+import java.io.BufferedInputStream
+import java.io.InputStream
+import java.io.RandomAccessFile
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.Executors
+import kotlin.math.min
+
+/**
+ * Tiny HTTP server that lets a TV (Chromecast / AirPlay) fetch the video from this phone
+ * while it is still downloading. Supports byte ranges so the TV can seek.
+ */
+object StreamServer {
+    @Volatile private var server: ServerSocket? = null
+    @Volatile var stream: TorrentStream? = null
+    private val pool = Executors.newCachedThreadPool()
+
+    fun start(): Int {
+        server?.takeIf { !it.isClosed }?.let { return it.localPort }
+        val s = ServerSocket(0)
+        server = s
+        Thread({
+            while (!s.isClosed) {
+                val client = runCatching { s.accept() }.getOrNull() ?: break
+                pool.execute { runCatching { handle(client) }; runCatching { client.close() } }
+            }
+        }, "stream-server").apply { isDaemon = true }.start()
+        return s.localPort
+    }
+
+    fun stop() {
+        runCatching { server?.close() }
+        server = null
+    }
+
+    /** URL the TV should load, or null when the phone isn't on Wi-Fi/Ethernet. */
+    fun urlFor(context: Context, s: TorrentStream): String? {
+        stream = s
+        val ip = lanAddress(context) ?: return null
+        val port = start()
+        return "http://$ip:$port/v/${s.infoHash}/${s.fileIndex}/${Uri.encode(s.fileName)}"
+    }
+
+    fun mimeFor(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
+        "mp4", "m4v" -> "video/mp4"
+        "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"
+        "mov" -> "video/quicktime"
+        "avi" -> "video/x-msvideo"
+        "ts", "m2ts" -> "video/mp2t"
+        "mp3" -> "audio/mpeg"
+        "m4a", "aac" -> "audio/mp4"
+        "flac" -> "audio/flac"
+        else -> "application/octet-stream"
+    }
+
+    private fun lanAddress(context: Context): String? {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val net = cm.activeNetwork
+        val caps = cm.getNetworkCapabilities(net)
+        val local = caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+        if (!local) return null
+        cm.getLinkProperties(net)?.linkAddresses?.map { it.address }
+            ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+            ?.let { return it.hostAddress }
+        return NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }
+            .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
+    }
+
+    private fun readLine(input: InputStream): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val c = input.read()
+            if (c == -1) return if (sb.isEmpty()) null else sb.toString()
+            if (c == '\n'.code) return sb.toString().trimEnd('\r')
+            sb.append(c.toChar())
+        }
+    }
+
+    private fun handle(socket: Socket) {
+        socket.soTimeout = 60_000
+        val input = BufferedInputStream(socket.getInputStream())
+        val out = socket.getOutputStream()
+        val requestLine = readLine(input) ?: return
+        val (method, path) = requestLine.split(' ').let { (it.getOrNull(0) ?: "") to (it.getOrNull(1) ?: "") }
+        var range: String? = null
+        while (true) {
+            val line = readLine(input) ?: break
+            if (line.isEmpty()) break
+            if (line.startsWith("range:", ignoreCase = true)) range = line.substringAfter(':').trim()
+        }
+
+        val s = stream
+        val parts = path.removePrefix("/").split('/')
+        if (s == null || parts.size < 3 || parts[0] != "v" || parts[1] != s.infoHash || parts[2] != s.fileIndex.toString()) {
+            out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+            return
+        }
+
+        val total = s.length
+        var start = 0L
+        var end = total - 1
+        val ranged = range?.startsWith("bytes=") == true
+        if (ranged) {
+            val spec = range!!.removePrefix("bytes=").substringBefore(',')
+            val a = spec.substringBefore('-')
+            val b = spec.substringAfter('-', "")
+            if (a.isEmpty()) {
+                start = (total - (b.toLongOrNull() ?: 0)).coerceAtLeast(0)
+            } else {
+                start = a.toLongOrNull() ?: 0
+                b.toLongOrNull()?.let { end = min(it, total - 1) }
+            }
+            if (start >= total) {
+                out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\nConnection: close\r\n\r\n".toByteArray())
+                return
+            }
+        }
+        val length = end - start + 1
+        val header = buildString {
+            append(if (ranged) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
+            append("Content-Type: ${mimeFor(s.fileName)}\r\n")
+            append("Accept-Ranges: bytes\r\n")
+            append("Content-Length: $length\r\n")
+            if (ranged) append("Content-Range: bytes $start-$end/$total\r\n")
+            append("Access-Control-Allow-Origin: *\r\n")
+            append("transferMode.dlna.org: Streaming\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        out.write(header.toByteArray())
+        if (method.equals("HEAD", ignoreCase = true)) return
+
+        s.seekTo(start)
+        val buf = ByteArray(64 * 1024)
+        var pos = start
+        var raf: RandomAccessFile? = null
+        try {
+            while (pos <= end) {
+                val want = min(buf.size.toLong(), end - pos + 1).toInt()
+                val available = s.awaitData(pos, want) { socket.isClosed || stream !== s }
+                val f = raf ?: RandomAccessFile(s.file, "r").also { raf = it }
+                f.seek(pos)
+                val n = f.read(buf, 0, available)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                pos += n
+            }
+            out.flush()
+        } finally {
+            runCatching { raf?.close() }
+        }
+    }
+}

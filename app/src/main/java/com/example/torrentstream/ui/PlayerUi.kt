@@ -50,7 +50,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Airplay
 import androidx.compose.material.icons.rounded.BrightnessMedium
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -68,7 +71,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -100,6 +105,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import com.example.torrentstream.PlayerController
+import com.example.torrentstream.cast.CastManager
+import androidx.compose.ui.platform.LocalContext
 import com.example.torrentstream.Settings
 import com.example.torrentstream.TorrentStream
 import com.example.torrentstream.formatBytes
@@ -109,7 +116,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
 
-private enum class SidePanel { TRACKS, SPEED }
+private enum class SidePanel { TRACKS, SPEED, CAST }
 
 private data class SeekFx(val forward: Boolean, val seconds: Int, val stamp: Long)
 
@@ -147,6 +154,10 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
     LaunchedEffect(seekFx) { if (seekFx != null) { delay(750); seekFx = null } }
     LaunchedEffect(level) { if (level != null) { delay(900); level = null } }
     LaunchedEffect(toast) { if (toast != null) { delay(1100); toast = null } }
+
+    val castState by CastManager.state.collectAsState()
+    val casting = castState is CastManager.State.Casting || castState is CastManager.State.Connecting
+    LaunchedEffect(castState) { if (castState is CastManager.State.Casting) c.player.pause() }
 
     val buffering = c.playbackState == Player.STATE_BUFFERING || c.playbackState == Player.STATE_IDLE
     val showUi = controls && !c.locked
@@ -220,7 +231,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
             enter = fadeIn() + slideInVertically { -it / 2 },
             exit = fadeOut() + slideOutVertically { -it / 2 },
         ) {
-            TopBar(c, onBack) { c.locked = true; poke() }
+            TopBar(c, onBack, onCast = { panel = SidePanel.CAST; poke() }) { c.locked = true; poke() }
         }
 
         AnimatedVisibility(
@@ -356,6 +367,30 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
             }
         }
 
+        if (casting) {
+            CastingOverlay(c, castState, onBack) { local ->
+                c.seekTo(local)
+                c.player.play()
+            }
+        }
+
+        (castState as? CastManager.State.Failed)?.let { failed ->
+            Column(
+                Modifier
+                    .align(Alignment.Center)
+                    .widthIn(max = 460.dp)
+                    .padding(24.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Palette.Night.copy(alpha = 0.97f))
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Casting didn't work", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Text(failed.message, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
+                GradientButton("OK") { CastManager.dismissError() }
+            }
+        }
+
         AnimatedVisibility(
             panel != null,
             modifier = Modifier.align(Alignment.CenterEnd),
@@ -369,7 +404,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun TopBar(c: PlayerController, onBack: () -> Unit, onLock: () -> Unit) {
+private fun TopBar(c: PlayerController, onBack: () -> Unit, onCast: () -> Unit, onLock: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -385,6 +420,8 @@ private fun TopBar(c: PlayerController, onBack: () -> Unit, onLock: () -> Unit) 
                 Text(it, style = MaterialTheme.typography.labelMedium, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        CircleIconButton(Icons.Rounded.Cast, "Cast to TV", onClick = onCast)
+        Spacer(Modifier.width(10.dp))
         CircleIconButton(Icons.Rounded.Lock, "Lock controls", onClick = onLock)
     }
 }
@@ -770,7 +807,11 @@ private fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () -> 
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                if (panel == SidePanel.SPEED) "Playback speed" else "Audio & subtitles",
+                when (panel) {
+                    SidePanel.SPEED -> "Playback speed"
+                    SidePanel.TRACKS -> "Audio & subtitles"
+                    SidePanel.CAST -> "Cast to a TV"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 color = Color.White,
                 modifier = Modifier.weight(1f),
@@ -782,6 +823,7 @@ private fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () -> 
             SidePanel.SPEED -> listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { s ->
                 OptionRow(if (s == 1f) "Normal" else "$s×", selected = c.speed == s) { c.changeSpeed(s) }
             }
+            SidePanel.CAST -> CastPicker(c, onClose)
             SidePanel.TRACKS -> {
                 @Suppress("UNUSED_VARIABLE") val version = c.tracksVersion // recompose when tracks change
                 SectionCaption("Audio", Modifier.padding(vertical = 6.dp))
@@ -813,6 +855,166 @@ private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
         Text(label, color = if (selected) Color.White else Palette.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         AnimatedVisibility(selected, enter = scaleIn(spring(dampingRatio = 0.5f)) + fadeIn(), exit = scaleOut() + fadeOut()) {
             Icon(Icons.Rounded.Check, null, tint = Palette.Coral)
+        }
+    }
+}
+
+
+/** Device list: Chromecasts and AirPlay receivers found on the Wi-Fi. */
+@OptIn(UnstableApi::class)
+@Composable
+private fun CastPicker(c: PlayerController, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val devices by CastManager.devices.collectAsState()
+    var problem by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        CastManager.startDiscovery(context)
+        onDispose { CastManager.stopDiscovery() }
+    }
+    val ext = c.fileName?.substringAfterLast('.', "")?.lowercase().orEmpty()
+    if (ext !in setOf("mp4", "m4v", "mov", "webm")) {
+        Text(
+            "This is a ${ext.uppercase().ifEmpty { "video" }} file. Apple TVs and most Chromecasts can only play MP4 " +
+                "(Chromecast with Google TV handles more). It may not play on the TV.",
+            color = Palette.Amber,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+    }
+    if (devices.isEmpty()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 12.dp)) {
+            LoadingRing(Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Text("Looking for TVs on your Wi-Fi…", color = Palette.TextDim)
+        }
+    }
+    devices.forEach { d ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .bouncyClickable(pressedScale = 0.97f) {
+                    val media = c.castMedia(context)
+                    if (media == null) {
+                        problem = "Connect your phone to the same Wi-Fi as the TV to cast."
+                    } else {
+                        CastManager.cast(d, media)
+                        onClose()
+                    }
+                }
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(CircleShape).background(BrandGradient),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (d.type == CastManager.Type.AIRPLAY) Icons.Rounded.Airplay else Icons.Rounded.Cast,
+                    null, tint = Color.White, modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(d.name, color = Color.White, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (d.type == CastManager.Type.AIRPLAY) "AirPlay · ${d.detail.orEmpty()}" else "Chromecast",
+                    color = Palette.TextFaint,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+    }
+    problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    Spacer(Modifier.height(10.dp))
+    Text(
+        "Your phone and TV need to be on the same Wi-Fi. Keep this screen open while casting: the video streams from your phone.",
+        color = Palette.TextFaint,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+/** Remote control shown while a TV is playing. */
+@OptIn(UnstableApi::class)
+@Composable
+private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack: () -> Unit, onStopped: (Long) -> Unit) {
+    val position by CastManager.positionMs.collectAsState()
+    val duration by CastManager.durationMs.collectAsState()
+    val playing by CastManager.playing.collectAsState()
+    val device = when (state) {
+        is CastManager.State.Casting -> state.device
+        is CastManager.State.Connecting -> state.device
+        else -> null
+    }
+    val connecting = state is CastManager.State.Connecting
+    val t = rememberInfiniteTransition(label = "cast")
+    val pulse by t.animateFloat(0.85f, 1.1f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "p")
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.Scrim)
+            .pointerInput(Unit) { detectTapGestures { } }
+    ) {
+        NetImage(c.media?.backdropUrl ?: c.media?.posterUrl, Modifier.fillMaxSize().graphicsLayer { alpha = 0.35f })
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Palette.Scrim.copy(alpha = 0.55f), Palette.Scrim.copy(alpha = 0.95f)))))
+        CircleIconButton(
+            Icons.AutoMirrored.Rounded.ArrowBack, "Back",
+            Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(16.dp),
+            onClick = onBack,
+        )
+        Column(
+            Modifier
+                .align(Alignment.Center)
+                .widthIn(max = 640.dp)
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Icon(
+                if (device?.type == CastManager.Type.AIRPLAY) Icons.Rounded.Airplay else Icons.Rounded.CastConnected,
+                null,
+                tint = Palette.Coral,
+                modifier = Modifier.size(40.dp).graphicsLayer { scaleX = pulse; scaleY = pulse },
+            )
+            Text(
+                if (connecting) "Connecting to ${device?.name.orEmpty()}…" else "Playing on ${device?.name.orEmpty()}",
+                color = Color.White,
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Text(
+                listOfNotNull(c.title, c.subtitle).joinToString("  ·  "),
+                color = Palette.TextDim,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+                SpinButton(Icons.Rounded.Replay10, "Back 10 seconds", -1f) { CastManager.seekBy(-10_000) }
+                PlayPauseButton(playing, buffering = connecting, ended = false) { CastManager.togglePlay() }
+                SpinButton(Icons.Rounded.Forward10, "Forward 10 seconds", 1f) { CastManager.seekBy(10_000) }
+            }
+            Column(Modifier.fillMaxWidth()) {
+                Row {
+                    Text(formatDuration(position), color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.weight(1f))
+                    Text(if (duration > 0) formatDuration(duration) else "--:--", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
+                }
+                TorrentSeekBar(position, duration, 0L, c.pieces, onScrub = { }, onSeek = { CastManager.seekTo(it) })
+            }
+            StatsPill(c.stats)
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .bouncyClickable { onStopped(CastManager.stop()) }
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Close, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Stop casting", color = Color.White, style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }

@@ -88,6 +88,11 @@ class PlayerActivity : ComponentActivity() {
         player?.release()
         player = null
         if (isFinishing) {
+            // Casting is served from this screen's stream, so it ends with it.
+            if (com.example.torrentstream.cast.CastManager.state.value !is com.example.torrentstream.cast.CastManager.State.Idle) {
+                com.example.torrentstream.cast.CastManager.stop()
+            }
+            com.example.torrentstream.cast.StreamServer.stream = null
             val stream = TorrentEngine.currentStream
             TorrentEngine.clearCurrentStream()
             if (stream != null && !Settings.current.keepSeeding) TorrentEngine.stopSharing(stream.infoHash)

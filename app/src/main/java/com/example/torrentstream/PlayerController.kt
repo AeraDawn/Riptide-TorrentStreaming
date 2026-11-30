@@ -135,6 +135,23 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         }
     }
 
+    /** What a TV needs to play the current video from this phone; null when not on Wi-Fi. */
+    fun castMedia(context: Context): com.example.torrentstream.cast.CastManager.Media? {
+        val s = stream ?: return null
+        val url = com.example.torrentstream.cast.StreamServer.urlFor(context, s) ?: return null
+        return com.example.torrentstream.cast.CastManager.Media(
+            url = url,
+            mime = com.example.torrentstream.cast.StreamServer.mimeFor(s.fileName),
+            title = title,
+            subtitle = subtitle,
+            imageUrl = media?.backdropUrl ?: media?.posterUrl,
+            startMs = player.currentPosition,
+            durationMs = player.duration.coerceAtLeast(0),
+        )
+    }
+
+    val fileName: String? get() = stream?.fileName
+
     fun saveProgress() {
         val v = video ?: return
         val pos = player.currentPosition

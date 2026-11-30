@@ -89,6 +89,9 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.8.5")
     // Poster / backdrop images
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // Casting: Google Cast (Chromecast); AirPlay is implemented in-app
+    implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
     // Library database
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
