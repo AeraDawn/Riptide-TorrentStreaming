@@ -64,7 +64,20 @@ class PlayerActivity : ComponentActivity() {
                 else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             )
             .setEnableDecoderFallback(true)
-        val exo = ExoPlayer.Builder(this, renderers).setLoadControl(loadControl).build().also { player = it }
+        val exo = ExoPlayer.Builder(this, renderers)
+            .setLoadControl(loadControl)
+            // Audio focus: pauses music/podcast apps when a video starts, and pauses the video
+            // for calls. Also pause if headphones are unplugged or Bluetooth disconnects.
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                prefs.pauseOtherAudio,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .also { player = it }
         val c = PlayerController(this, exo).also { controller = it }
         c.open(stream, hash, index)
 
