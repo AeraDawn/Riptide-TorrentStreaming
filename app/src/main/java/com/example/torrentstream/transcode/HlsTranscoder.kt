@@ -57,6 +57,8 @@ import kotlin.math.roundToInt
  *
  * It runs in real time (driven by the player's clock) starting at [startMs].
  */
+private const val CONVERT_SPEED = 2f
+
 @UnstableApi
 class HlsTranscoder(
     private val context: Context,
@@ -99,7 +101,7 @@ class HlsTranscoder(
     init {
         muxer.onPlaylistUpdated = { count ->
             if (count <= 6) status("Converting: $count segment${if (count == 1) "" else "s"} ready (frames $framesDrawn, audio packets $audioPackets)")
-            if (count >= 2 && !ready.isCompleted) ready.complete(Unit)
+            if (count >= 3 && !ready.isCompleted) ready.complete(Unit)
         }
     }
 
@@ -107,9 +109,29 @@ class HlsTranscoder(
         main.post { startPlayer() }
     }
 
+    /** Paused by the viewer (TV paused) or by pacing (far enough ahead). */
+    @Volatile private var userPaused = false
+    @Volatile private var throttled = false
+
     fun setPaused(paused: Boolean) {
-        main.post { player?.playWhenReady = !paused }
+        userPaused = paused
+        applyRunState()
     }
+
+    /** Pause/resume converting to stay a comfortable distance ahead of the TV. */
+    fun setThrottled(value: Boolean) {
+        if (throttled == value) return
+        throttled = value
+        status(if (value) "Far enough ahead; pausing conversion" else "Resuming conversion")
+        applyRunState()
+    }
+
+    private fun applyRunState() {
+        main.post { if (videoEncoder != null) player?.playWhenReady = !(userPaused || throttled) }
+    }
+
+    /** Converted video ready so far, in ms from where the conversion started. */
+    val producedMs: Long get() = muxer.producedUs / 1000
 
     fun stop() {
         if (stopped) return
@@ -162,6 +184,9 @@ class HlsTranscoder(
             .build()
         player = p
         p.volume = 0f // the phone stays silent; audio goes to the TV
+        // Convert faster than real time so the TV gets a growing head start. Timestamps come
+        // from the file (video) and sample counts (audio), so speed doesn't affect the output.
+        p.setPlaybackSpeed(CONVERT_SPEED)
         p.setVideoFrameMetadataListener(VideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, _, _ ->
             frameTimes[releaseTimeNs] = presentationTimeUs
             if (frameTimes.size > 240) frameTimes.keys.sorted().take(120).forEach { frameTimes.remove(it) }

@@ -90,6 +90,8 @@ object TorrentEngine {
                 }
                 // Per-block and per-peer chatter would push everything useful out of the log.
                 if (type.name.startsWith("BLOCK_") || type.name.startsWith("PEER_LOG") ||
+                    type == AlertType.INCOMING_CONNECTION || type == AlertType.PEER_CONNECT ||
+                    type == AlertType.PEER_DISCONNECTED ||
                     type == AlertType.STATE_UPDATE || type == AlertType.SESSION_STATS
                 ) return
                 log(type.name, runCatching { alert.message() }.getOrDefault(""))

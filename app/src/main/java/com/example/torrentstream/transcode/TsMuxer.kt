@@ -29,6 +29,10 @@ class TsMuxer(private val dir: File, private val targetSegmentUs: Long = 2_000_0
 
     val playlist = File(dir, "index.m3u8")
 
+    /** How much video (from the stream start) is in finished segments. */
+    @Volatile var producedUs = 0L
+        private set
+
     @Synchronized
     fun writeVideo(annexB: ByteArray, ptsUs: Long, keyframe: Boolean) {
         if (keyframe && (out == null || ptsUs - segmentStartUs >= targetSegmentUs)) startSegment(ptsUs)
@@ -54,6 +58,7 @@ class TsMuxer(private val dir: File, private val targetSegmentUs: Long = 2_000_0
         out?.let { o ->
             o.close()
             segments += "seg$segmentIndex.ts" to (ptsUs - segmentStartUs) / 1_000_000.0
+            producedUs = ptsUs
             writePlaylist()
         }
         segmentIndex++

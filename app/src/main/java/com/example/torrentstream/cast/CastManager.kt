@@ -476,6 +476,11 @@ object CastManager {
                     }
                     else -> Unit
                 }
+                // Keep the converter 1–3 minutes ahead of what the TV is showing.
+                transcoder?.let { t ->
+                    val ahead = t.producedMs - (positionMs.value - offsetMs)
+                    if (ahead > 180_000) t.setThrottled(true) else if (ahead < 60_000) t.setThrottled(false)
+                }
                 delay(1000)
             }
         }
