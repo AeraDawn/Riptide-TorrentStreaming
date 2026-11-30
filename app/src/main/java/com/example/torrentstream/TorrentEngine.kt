@@ -79,6 +79,9 @@ object TorrentEngine {
         // mmap on Android's shared/external storage (FUSE) can crash the app with SIGBUS.
         saveDir = File(context.filesDir, "downloads")
             .apply { mkdirs() }
+        LifetimeStats.start(File(saveDir.absoluteFile.parentFile ?: saveDir, "lifetime-stats.json")) {
+            runCatching { session.totalDownload() to session.totalUpload() }.getOrDefault(0L to 0L)
+        }
 
         session.addListener(object : AlertListener {
             override fun types(): IntArray? = null // all alerts

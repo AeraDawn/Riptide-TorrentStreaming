@@ -66,6 +66,9 @@ object TorrentEngine {
 
     fun init() {
         saveDir = Platform.downloadsRoot
+        LifetimeStats.start(File(saveDir.absoluteFile.parentFile ?: saveDir, "lifetime-stats.json")) {
+            runCatching { session.totalDownload() to session.totalUpload() }.getOrDefault(0L to 0L)
+        }
 
         session.addListener(object : AlertListener {
             override fun types(): IntArray? = null // all alerts

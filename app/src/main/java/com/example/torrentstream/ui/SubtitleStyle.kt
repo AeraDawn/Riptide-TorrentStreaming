@@ -4,6 +4,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import com.example.torrentstream.AppSettings
+import com.example.torrentstream.SubtitleColors
 
 /**
  * The subtitle look from Settings → Subtitles & audio. Used by the phone's player and by the
@@ -13,13 +14,20 @@ import com.example.torrentstream.AppSettings
 fun SubtitleView.applySubtitleSettings(prefs: AppSettings) {
     setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * prefs.subtitleScale)
     setApplyEmbeddedStyles(true)
+    val edge = when (prefs.subtitleEdge) {
+        "NONE" -> CaptionStyleCompat.EDGE_TYPE_NONE
+        "SHADOW" -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+        "RAISED" -> CaptionStyleCompat.EDGE_TYPE_RAISED
+        "DEPRESSED" -> CaptionStyleCompat.EDGE_TYPE_DEPRESSED
+        else -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+    }
     setStyle(
         CaptionStyleCompat(
-            if (prefs.subtitleColor == "YELLOW") android.graphics.Color.rgb(255, 230, 80) else android.graphics.Color.WHITE,
-            if (prefs.subtitleBackground) android.graphics.Color.argb(160, 0, 0, 0) else android.graphics.Color.TRANSPARENT,
+            SubtitleColors.argb(prefs.subtitleColor),
+            if (prefs.subtitleBackground) SubtitleColors.argb(prefs.subtitleBackgroundColor, prefs.subtitleBackgroundOpacity, 0x000000) else android.graphics.Color.TRANSPARENT,
             android.graphics.Color.TRANSPARENT,
-            if (prefs.subtitleBackground) CaptionStyleCompat.EDGE_TYPE_NONE else CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-            android.graphics.Color.BLACK,
+            edge,
+            SubtitleColors.argb(prefs.subtitleEdgeColor, 1f, 0x000000),
             null,
         )
     )

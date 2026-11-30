@@ -1,5 +1,6 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.layout.layout
 import androidx.compose.material.icons.rounded.Public
@@ -383,10 +384,27 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                         Label("Subtitle language")
                         LanguagePicker(s.subtitleLanguage) { s = s.copy(subtitleLanguage = it) }
                         Steps("Text size", listOf(0.75f, 0.9f, 1f, 1.2f, 1.4f, 1.7f), s.subtitleScale, { "${(it * 100).toInt()}%" }) { s = s.copy(subtitleScale = it) }
-                        Label("Text colour")
-                        Choice(listOf("WHITE" to "White", "YELLOW" to "Yellow"), s.subtitleColor) { s = s.copy(subtitleColor = it) }
-                        Toggle("Dark box behind text", "Easier to read over bright scenes.", s.subtitleBackground) { s = s.copy(subtitleBackground = it) }
                         SubtitlePreview(s)
+                    }
+                    Group("Subtitle colours") {
+                        Label("Text colour")
+                        ColorPicker(s.subtitleColor) { s = s.copy(subtitleColor = it) }
+                        Label("Edge")
+                        Choice(listOf("OUTLINE" to "Outline", "SHADOW" to "Drop shadow", "RAISED" to "Raised", "DEPRESSED" to "Depressed", "NONE" to "None"), s.subtitleEdge) { s = s.copy(subtitleEdge = it) }
+                        if (s.subtitleEdge != "NONE") {
+                            Label("Edge colour")
+                            ColorPicker(s.subtitleEdgeColor) { s = s.copy(subtitleEdgeColor = it) }
+                        }
+                        Toggle("Box behind text", "Easier to read over bright scenes.", s.subtitleBackground) { s = s.copy(subtitleBackground = it) }
+                        if (s.subtitleBackground) {
+                            Label("Box colour")
+                            ColorPicker(s.subtitleBackgroundColor) { s = s.copy(subtitleBackgroundColor = it) }
+                            Steps("Box opacity", listOf(0.25f, 0.4f, 0.5f, 0.63f, 0.75f, 0.9f, 1f), s.subtitleBackgroundOpacity, { "${(it * 100).toInt()}%" }) { s = s.copy(subtitleBackgroundOpacity = it) }
+                        }
+                        SubtitlePreview(s)
+                        LinkText("Reset to white") {
+                            s = s.copy(subtitleColor = "#FFFFFF", subtitleEdge = "OUTLINE", subtitleEdgeColor = "#000000", subtitleBackground = false, subtitleBackgroundColor = "#000000", subtitleBackgroundOpacity = 0.63f)
+                        }
                     }
                     Group("Audio") {
                         Label("Preferred audio language")
@@ -715,11 +733,18 @@ private fun SubtitlePreview(s: AppSettings) {
     ) {
         Text(
             "This is how subtitles will look.",
-            color = if (s.subtitleColor == "YELLOW") Color(0xFFFFE650) else Color.White,
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize * s.subtitleScale),
+            color = Color(0xFF000000 or com.example.torrentstream.SubtitleColors.rgb(s.subtitleColor).toLong()),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = MaterialTheme.typography.bodyLarge.fontSize * s.subtitleScale,
+                shadow = if (s.subtitleEdge == "NONE") null else androidx.compose.ui.graphics.Shadow(
+                    Color(0xFF000000 or com.example.torrentstream.SubtitleColors.rgb(s.subtitleEdgeColor, 0).toLong()),
+                    if (s.subtitleEdge == "OUTLINE") Offset.Zero else if (s.subtitleEdge == "DEPRESSED") Offset(-2f, -2f) else Offset(3f, 3f),
+                    if (s.subtitleEdge == "OUTLINE") 6f else 3f,
+                ),
+            ),
             modifier = Modifier
                 .padding(10.dp)
-                .then(if (s.subtitleBackground) Modifier.background(Color.Black.copy(alpha = 0.63f)) else Modifier)
+                .then(if (s.subtitleBackground) Modifier.background(Color(0xFF000000 or com.example.torrentstream.SubtitleColors.rgb(s.subtitleBackgroundColor, 0).toLong()).copy(alpha = s.subtitleBackgroundOpacity)) else Modifier)
                 .padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
@@ -827,6 +852,47 @@ private fun ThemePicker(selected: String, onSelect: (String) -> Unit) {
             }
         }
     }
+}
+
+/** Pick any colour: common ones as swatches, or any hue, or a typed #RRGGBB. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ColorPicker(value: String, onChange: (String) -> Unit) {
+    val current = com.example.torrentstream.SubtitleColors.rgb(value)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        com.example.torrentstream.SubtitleColors.presets.forEach { hex ->
+            val rgb = com.example.torrentstream.SubtitleColors.rgb(hex)
+            val on = rgb == current
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .bouncyClickable { onChange(hex) }
+                    .clip(CircleShape)
+                    .background(Color(0xFF000000 or rgb.toLong()))
+                    .border(if (on) 3.dp else 1.dp, if (on) Palette.Coral else Palette.Haze, CircleShape),
+            )
+        }
+    }
+    var hue by remember { mutableStateOf(run { val hsv = FloatArray(3); hsvOf(current, hsv); hsv[0].toInt() }) }
+    HueSlider(hue) { h ->
+        hue = h
+        val c = Color.hsv(h.toFloat(), 0.75f, 1f)
+        onChange(com.example.torrentstream.SubtitleColors.hex(((c.red * 255).toInt() shl 16) or ((c.green * 255).toInt() shl 8) or (c.blue * 255).toInt()))
+    }
+    var text by remember(value) { mutableStateOf(com.example.torrentstream.SubtitleColors.hex(current)) }
+    Field("Colour code", text, "#FFFFFF") { t ->
+        text = t
+        val clean = t.trim().removePrefix("#")
+        if (clean.length == 6 && clean.toIntOrNull(16) != null) onChange("#" + clean.uppercase())
+    }
+}
+
+private fun hsvOf(rgb: Int, out: FloatArray) {
+    val r = (rgb shr 16 and 255) / 255f; val g = (rgb shr 8 and 255) / 255f; val b = (rgb and 255) / 255f
+    val max = maxOf(r, g, b); val min = minOf(r, g, b); val d = max - min
+    out[0] = when { d == 0f -> 0f; max == r -> 60 * (((g - b) / d) % 6); max == g -> 60 * ((b - r) / d + 2); else -> 60 * ((r - g) / d + 4) }.let { if (it < 0) it + 360 else it }
+    out[1] = if (max == 0f) 0f else d / max
+    out[2] = max
 }
 
 /** A rainbow bar to pick the custom accent's hue. */

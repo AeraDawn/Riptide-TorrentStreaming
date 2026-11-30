@@ -2,6 +2,7 @@ package com.example.torrentstream.player
 
 import com.example.torrentstream.Platform
 import com.example.torrentstream.Settings
+import com.example.torrentstream.SubtitleColors
 import com.example.torrentstream.TorrentEngine
 import uk.co.caprica.vlcj.factory.MediaPlayerFactory
 import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
@@ -38,7 +39,7 @@ object Vlc {
         val s = Settings.current
         // freetype-rel-fontsize: smaller number = bigger text (normal is 16).
         val rel = (16f / s.subtitleScale.coerceIn(0.5f, 2.5f)).toInt().coerceIn(6, 30)
-        val color = if (s.subtitleColor == "YELLOW") 0xFFE650 else 0xFFFFFF
+        val color = SubtitleColors.rgb(s.subtitleColor)
         val list = mutableListOf(
             "--no-video-title-show",
             "--no-snapshot-preview",
@@ -50,9 +51,16 @@ object Vlc {
             "--freetype-bold",
         )
         if (s.subtitleBackground) {
-            list += listOf("--freetype-background-opacity=160", "--freetype-background-color=0", "--freetype-outline-thickness=0")
-        } else {
-            list += listOf("--freetype-outline-thickness=4", "--freetype-outline-color=0", "--freetype-outline-opacity=255")
+            list += listOf(
+                "--freetype-background-opacity=${(s.subtitleBackgroundOpacity.coerceIn(0f, 1f) * 255).toInt()}",
+                "--freetype-background-color=${SubtitleColors.rgb(s.subtitleBackgroundColor, 0)}",
+            )
+        }
+        val edgeColor = SubtitleColors.rgb(s.subtitleEdgeColor, 0)
+        list += when (s.subtitleEdge) {
+            "NONE" -> listOf("--freetype-outline-thickness=0", "--freetype-shadow-opacity=0")
+            "SHADOW", "RAISED", "DEPRESSED" -> listOf("--freetype-outline-thickness=0", "--freetype-shadow-opacity=200", "--freetype-shadow-color=$edgeColor", "--freetype-shadow-distance=0.06")
+            else -> listOf("--freetype-outline-thickness=4", "--freetype-outline-color=$edgeColor", "--freetype-outline-opacity=255", "--freetype-shadow-opacity=0")
         }
         if (forConverter) list += listOf("--sout-keep", "--no-sout-display")
         return list.toTypedArray()

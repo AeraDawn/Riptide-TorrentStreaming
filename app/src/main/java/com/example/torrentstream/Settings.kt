@@ -94,7 +94,13 @@ data class AppSettings(
     val subtitleScale: Float = 1f,
     val subtitleBackground: Boolean = false,
     /** WHITE or YELLOW. */
-    val subtitleColor: String = "WHITE",
+    val subtitleColor: String = "#FFFFFF",
+    /** Box behind the text (when [subtitleBackground] is on). */
+    val subtitleBackgroundColor: String = "#000000",
+    val subtitleBackgroundOpacity: Float = 0.63f,
+    /** NONE, OUTLINE, SHADOW, RAISED or DEPRESSED. */
+    val subtitleEdge: String = "OUTLINE",
+    val subtitleEdgeColor: String = "#000000",
 
     // ---- Streaming engine ----
     val readaheadMb: Int = 16,
@@ -205,6 +211,8 @@ data class AppSettings(
         put("autoSubtitles", autoSubtitles); put("openSubtitlesKey", openSubtitlesKey)
         put("openSubtitlesUser", openSubtitlesUser); put("openSubtitlesPassword", openSubtitlesPassword)
         put("subtitleScale", subtitleScale.toDouble()); put("subtitleBackground", subtitleBackground); put("subtitleColor", subtitleColor)
+        put("subtitleBackgroundColor", subtitleBackgroundColor); put("subtitleBackgroundOpacity", subtitleBackgroundOpacity.toDouble())
+        put("subtitleEdge", subtitleEdge); put("subtitleEdgeColor", subtitleEdgeColor)
         put("readaheadMb", readaheadMb); put("sequential", sequential); put("prioritizeEdges", prioritizeEdges)
         put("maxConnections", maxConnections); put("maxConnectionsPerTorrent", maxConnectionsPerTorrent)
         put("uploadLimitKBps", uploadLimitKBps); put("downloadLimitKBps", downloadLimitKBps); put("wifiOnly", wifiOnly)
@@ -274,7 +282,11 @@ data class AppSettings(
                 openSubtitlesPassword = j.optString("openSubtitlesPassword", d.openSubtitlesPassword),
                 subtitleScale = j.optDouble("subtitleScale", d.subtitleScale.toDouble()).toFloat(),
                 subtitleBackground = j.optBoolean("subtitleBackground", d.subtitleBackground),
-                subtitleColor = j.optString("subtitleColor", d.subtitleColor),
+                subtitleColor = SubtitleColors.hex(SubtitleColors.rgb(j.optString("subtitleColor", d.subtitleColor))),
+                subtitleBackgroundColor = j.optString("subtitleBackgroundColor", d.subtitleBackgroundColor),
+                subtitleBackgroundOpacity = j.optDouble("subtitleBackgroundOpacity", d.subtitleBackgroundOpacity.toDouble()).toFloat(),
+                subtitleEdge = j.optString("subtitleEdge", d.subtitleEdge),
+                subtitleEdgeColor = j.optString("subtitleEdgeColor", d.subtitleEdgeColor),
                 readaheadMb = j.optInt("readaheadMb", d.readaheadMb),
                 sequential = j.optBoolean("sequential", d.sequential),
                 prioritizeEdges = j.optBoolean("prioritizeEdges", d.prioritizeEdges),

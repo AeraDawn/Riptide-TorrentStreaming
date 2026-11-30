@@ -1,5 +1,7 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import com.example.torrentstream.LifetimeStats
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -55,10 +57,12 @@ fun StorageScreen(onBack: () -> Unit) {
     val torrents by remember { Library.dao.allTorrents() }.collectAsState(initial = emptyList())
     var usage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var refresh by remember { mutableIntStateOf(0) }
+    var lifetime by remember { mutableStateOf(Triple(LifetimeStats.downloaded, LifetimeStats.uploaded, LifetimeStats.ratio)) }
     var confirm by remember { mutableStateOf<Pair<String, String>?>(null) } // hash/"ALL" to label
     LaunchedEffect(refresh) {
         while (true) {
             usage = withContext(Dispatchers.IO) { TorrentEngine.diskUsage() }
+            lifetime = Triple(LifetimeStats.downloaded, LifetimeStats.uploaded, LifetimeStats.ratio)
             delay(3000)
         }
     }
@@ -103,7 +107,26 @@ fun StorageScreen(onBack: () -> Unit) {
                 }
             }
             if (usage.isEmpty()) {
-                item { Text("Nothing downloaded yet.", color = Palette.TextDim, modifier = Modifier.padding(8.dp)) }
+                item {
+                // All-time totals, kept across restarts.
+                Panel {
+                    SectionCaption("Lifetime")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        LifetimeFigure("Downloaded", formatBytes(lifetime.first), Palette.Sky)
+                        LifetimeFigure("Uploaded", formatBytes(lifetime.second), Palette.Mint)
+                        LifetimeFigure("Ratio", if (lifetime.first > 0) "%.2f".format(java.util.Locale.US, lifetime.third) else "–", Palette.Coral)
+                    }
+                    if (lifetime.first > 0) {
+                        // Uploaded vs downloaded, at a glance.
+                        val share = (lifetime.second.toFloat() / (lifetime.first + lifetime.second)).coerceIn(0f, 1f)
+                        Row(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)) {
+                            Box(Modifier.weight((1f - share).coerceAtLeast(0.001f)).fillMaxHeight().background(Palette.Sky))
+                            Box(Modifier.weight(share.coerceAtLeast(0.001f)).fillMaxHeight().background(Palette.Mint))
+                        }
+                    }
+                }
+            }
+            item { Text("Nothing downloaded yet.", color = Palette.TextDim, modifier = Modifier.padding(8.dp)) }
             }
             itemsIndexed(usage.entries.sortedByDescending { it.value }.toList(), key = { _, e -> e.key }) { i, (hash, bytes) ->
                 val name = names[hash] ?: "Older download (${hash.take(12)})"
@@ -146,5 +169,14 @@ fun StorageScreen(onBack: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
         )
+    }
+}
+
+
+@Composable
+private fun LifetimeFigure(label: String, value: String, color: androidx.compose.ui.graphics.Color) {
+    Column {
+        Text(value, style = MaterialTheme.typography.titleLarge, color = color)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
     }
 }
