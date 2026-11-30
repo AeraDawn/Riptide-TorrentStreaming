@@ -29,6 +29,14 @@ data class AppSettings(
     val textScale: Float = 1f,
     val cornerScale: Float = 1f,
     val headingStyle: String = "BOLD",
+    /** Torrent search through the user's own Jackett or Prowlarr. */
+    val searchBackend: String = "JACKETT",
+    val searchUrl: String = "",
+    val searchApiKey: String = "",
+    /** Indexer ids switched off, comma-separated. */
+    val searchDisabled: String = "",
+    val searchVideoOnly: Boolean = true,
+    val searchMinSeeders: Int = 1,
     /** SMALL, MEDIUM, LARGE posters in the library. */
     val gridSize: String = "MEDIUM",
     val showContinueWatching: Boolean = true,
@@ -166,6 +174,8 @@ data class AppSettings(
         put("themeMode", themeMode); put("accent", accent); put("reduceMotion", reduceMotion)
         put("auroraGlow", auroraGlow); put("customHue", customHue); put("glowLevel", glowLevel.toDouble())
         put("fontStyle", fontStyle); put("textScale", textScale.toDouble()); put("cornerScale", cornerScale.toDouble()); put("headingStyle", headingStyle)
+        put("searchBackend", searchBackend); put("searchUrl", searchUrl); put("searchApiKey", searchApiKey)
+        put("searchDisabled", searchDisabled); put("searchVideoOnly", searchVideoOnly); put("searchMinSeeders", searchMinSeeders)
         put("gridSize", gridSize); put("showContinueWatching", showContinueWatching)
         put("showRatings", showRatings); put("seasonStyle", seasonStyle)
         put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("resumeMode", resumeMode)
@@ -203,6 +213,12 @@ data class AppSettings(
                 textScale = j.optDouble("textScale", d.textScale.toDouble()).toFloat(),
                 cornerScale = j.optDouble("cornerScale", d.cornerScale.toDouble()).toFloat(),
                 headingStyle = j.optString("headingStyle", d.headingStyle),
+                searchBackend = j.optString("searchBackend", d.searchBackend),
+                searchUrl = j.optString("searchUrl", d.searchUrl),
+                searchApiKey = j.optString("searchApiKey", d.searchApiKey),
+                searchDisabled = j.optString("searchDisabled", d.searchDisabled),
+                searchVideoOnly = j.optBoolean("searchVideoOnly", d.searchVideoOnly),
+                searchMinSeeders = j.optInt("searchMinSeeders", d.searchMinSeeders),
                 gridSize = j.optString("gridSize", d.gridSize),
                 showContinueWatching = j.optBoolean("showContinueWatching", d.showContinueWatching),
                 showRatings = j.optBoolean("showRatings", d.showRatings),
@@ -308,6 +324,9 @@ object Settings {
     }
 
     fun reset() = update(AppSettings(omdbKey = current.omdbKey))
+
+    /** Use these settings for a moment without saving (e.g. to test a search connection). */
+    fun preview(s: AppSettings) { _flow.value = s }
 
     /** Push appearance options into the live theme (also used for previews while editing). */
     fun applyTheme(s: AppSettings) {

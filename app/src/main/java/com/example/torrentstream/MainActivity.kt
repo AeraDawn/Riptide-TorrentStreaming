@@ -182,6 +182,7 @@ private fun StreamApp() {
                                     onDiagnostics = { nav.navigate("diagnostics") },
                                     mode = mode,
                                     bottomInset = TabBarHeight,
+                                    onFind = { q -> nav.navigate("find?q=" + android.net.Uri.encode(q)) },
                                 )
                             }
                         }
@@ -199,6 +200,7 @@ private fun StreamApp() {
                                 onBack = { nav.popBackStack() },
                                 onFixMatch = { nav.navigate("match/$id") },
                                 onOpenSettings = { nav.navigate("settings") },
+                                onFind = { q -> nav.navigate("find?q=" + android.net.Uri.encode(q)) },
                             )
                         }
                     }
@@ -235,6 +237,13 @@ private fun StreamApp() {
                     composable("storage") { StorageScreen(onBack = { nav.popBackStack() }) }
                     composable("sync") { com.example.torrentstream.ui.SyncScreen(onBack = { nav.popBackStack() }) }
                     composable("diagnostics") { DiagnosticsScreen(onClose = { nav.popBackStack() }) }
+                    composable("find?q={q}", arguments = listOf(navArgument("q") { type = NavType.StringType; defaultValue = "" })) { entry ->
+                        com.example.torrentstream.ui.TorrentSearchScreen(
+                            initialQuery = entry.arguments?.getString("q").orEmpty(),
+                            onBack = { nav.popBackStack() },
+                            onOpenSettings = { nav.navigate("settings/search") },
+                        )
+                    }
                 }
             }
         }

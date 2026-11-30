@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -75,6 +76,7 @@ private val items = listOf(
     NavItem("Search", Icons.Rounded.Search, Screen.Tab(LibraryMode.SEARCH)),
     NavItem("Shows", Icons.Rounded.Tv, Screen.Tab(LibraryMode.SHOWS)),
     NavItem("Movies", Icons.Rounded.Movie, Screen.Tab(LibraryMode.MOVIES)),
+    NavItem("Find torrents", Icons.Rounded.TravelExplore, Screen.Find("")),
 )
 
 /** Left navigation: the phone's bottom tabs, as a desktop sidebar. Collapses to icons on narrow windows. */

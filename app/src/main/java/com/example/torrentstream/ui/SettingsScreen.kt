@@ -1,5 +1,9 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.runtime.LaunchedEffect
+
+import kotlinx.coroutines.launch
+
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -46,6 +50,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -91,6 +96,7 @@ enum class SettingsSection(val key: String, val title: String) {
     SEEDING("seeding", "Seeding"),
     LIBRARY("library", "Library & artwork"),
     SYNC("sync", "Watch sync"),
+    SEARCH("search", "Torrent search"),
     STORAGE("storage", "Storage"),
     ADVANCED("advanced", "Advanced");
 
@@ -104,6 +110,7 @@ enum class SettingsSection(val key: String, val title: String) {
             SEEDING -> Icons.Rounded.CloudUpload
             LIBRARY -> Icons.Rounded.Image
             SYNC -> Icons.Rounded.Sync
+            SEARCH -> Icons.Rounded.TravelExplore
             STORAGE -> Icons.Rounded.Storage
             ADVANCED -> Icons.Rounded.BugReport
         }
@@ -120,6 +127,9 @@ enum class SettingsSection(val key: String, val title: String) {
         ).joinToString(" · ")
         SEEDING -> if (!s.keepSeeding) "Off" else "Until ${if (s.seedRatio > 0) "ratio ${s.seedRatio}" else "stopped"}${if (s.seedHours > 0) " or ${s.seedHours}h" else ""}"
         LIBRARY -> listOfNotNull(if (s.autoMatch) "Auto-identify" else "Manual", if (s.omdbKey.isNotBlank()) "Rotten Tomatoes on" else null).joinToString(" · ")
+        SEARCH -> if (s.searchUrl.isBlank() || s.searchApiKey.isBlank()) "Off · search sites through Jackett or Prowlarr"
+            else (if (s.searchBackend == "PROWLARR") "Prowlarr" else "Jackett") +
+                s.searchDisabled.split(',').count { it.isNotBlank() }.let { n -> if (n > 0) " · $n site${if (n == 1) "" else "s"} off" else " · all sites" }
         SYNC -> com.example.torrentstream.sync.Service.entries
             .filter { com.example.torrentstream.sync.SyncManager.isSignedIn(it) }
             .joinToString(" · ") { it.title }.ifEmpty { "Off · Simkl, Trakt or Google Drive" }
@@ -433,6 +443,37 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                 }
 
                 SettingsSection.SYNC -> {} // has its own screen
+                SettingsSection.SEARCH -> {
+                    Group("Search tool") {
+                        Hint(
+                            "Search goes through Jackett or Prowlarr, free tools you run on a PC, NAS or server. Add the sites you use there " +
+                                "(public sites, or private trackers like IPTorrents with your own login); TorrentStream then searches them all at once."
+                        )
+                        Choice(listOf("JACKETT" to "Jackett", "PROWLARR" to "Prowlarr"), s.searchBackend) { s = s.copy(searchBackend = it) }
+                        androidx.compose.material3.OutlinedTextField(
+                            value = s.searchUrl,
+                            onValueChange = { s = s.copy(searchUrl = it.trim()) },
+                            label = { Text("Address") },
+                            placeholder = { Text(if (s.searchBackend == "PROWLARR") "http://192.168.1.10:9696" else "http://192.168.1.10:9117") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(r(14)),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze, cursorColor = Palette.Coral),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        KeyField("API key", s.searchApiKey) { s = s.copy(searchApiKey = it) }
+                        Hint(if (s.searchBackend == "PROWLARR") "Prowlarr: Settings → General → API Key." else "Jackett: the API key is at the top right of its dashboard.")
+                        LinkText(if (s.searchBackend == "PROWLARR") "Get Prowlarr" else "Get Jackett") {
+                            openUrl(if (s.searchBackend == "PROWLARR") "https://prowlarr.com" else "https://github.com/Jackett/Jackett")
+                        }
+                    }
+                    Group("Sites") {
+                        SearchSites(s) { s = it }
+                    }
+                    Group("Results") {
+                        Toggle("Movies and TV only", "Skip music, games, software and so on.", s.searchVideoOnly) { s = s.copy(searchVideoOnly = it) }
+                        Steps("Minimum seeders", listOf(0, 1, 3, 5, 10, 25), s.searchMinSeeders, { if (it == 0) "Any" else "$it+" }) { s = s.copy(searchMinSeeders = it) }
+                    }
+                }
                 SettingsSection.ADVANCED -> {
                     Group("Troubleshooting") {
                         Toggle("Show diagnostics", "Adds a diagnostics button to the library.", s.showDiagnostics) { s = s.copy(showDiagnostics = it) }
@@ -741,5 +782,44 @@ private fun HueSlider(hue: Int, onChange: (Int) -> Unit) {
             ),
             modifier = Modifier.fillMaxWidth(),
         )
+    }
+}
+
+
+/** Lists the sites set up in Jackett/Prowlarr (using the unsaved address/key) with on/off switches. */
+@Composable
+private fun SearchSites(s: AppSettings, onChange: (AppSettings) -> Unit) {
+    var sites by remember { mutableStateOf<List<com.example.torrentstream.search.TorrentSearch.Indexer>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun load() {
+        loading = true; error = null
+        scope.launch {
+            val saved = Settings.current
+            try {
+                // Try the address/key as typed, without saving them yet.
+                Settings.preview(s)
+                sites = com.example.torrentstream.search.TorrentSearch.indexers()
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                Settings.preview(saved)
+                loading = false
+            }
+        }
+    }
+    LaunchedEffect(Unit) { if (s.searchUrl.isNotBlank() && s.searchApiKey.isNotBlank()) load() }
+    val off = s.searchDisabled.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    GhostButton(if (loading) "Connecting…" else if (sites == null) "Connect & list sites" else "Refresh list", Icons.Rounded.Sync, Modifier.fillMaxWidth()) { load() }
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    sites?.let { list ->
+        if (list.isEmpty()) Hint("No sites are set up yet. Add some in Jackett/Prowlarr first.")
+        list.forEach { site ->
+            Toggle(site.name, if (site.private) "Private tracker" else "Public site", site.id !in off) { on ->
+                val next = if (on) off - site.id else off + site.id
+                onChange(s.copy(searchDisabled = next.joinToString(",")))
+            }
+        }
     }
 }

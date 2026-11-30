@@ -1,5 +1,7 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.material.icons.rounded.Search
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -97,6 +99,7 @@ fun DetailsScreen(
     mediaId: Long,
     onBack: () -> Unit,
     onFixMatch: () -> Unit,
+    onFind: (String) -> Unit = {},
     onOpenSettings: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -318,6 +321,11 @@ fun DetailsScreen(
                 var menu by remember { mutableStateOf(false) }
                 CircleIconButton(Icons.Rounded.MoreVert, "More") { menu = true }
                 DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = Palette.Dusk) {
+                    DropdownMenuItem(
+                        text = { Text("Find more torrents") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                        onClick = { menu = false; onFind(m.title) },
+                    )
                     DropdownMenuItem(
                         text = { Text("Fix match") },
                         leadingIcon = { Icon(Icons.Rounded.Edit, null) },

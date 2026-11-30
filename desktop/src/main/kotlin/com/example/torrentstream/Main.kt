@@ -103,6 +103,7 @@ sealed interface Screen {
     data object Storage : Screen
     data object Diagnostics : Screen
     data object Sync : Screen
+    data class Find(val query: String) : Screen
 }
 
 /** A simple back stack. */
@@ -309,12 +310,14 @@ private fun ScreenContent(screen: Screen) {
             onAdd = { com.example.torrentstream.ui.AddRequests.open() },
             onDiagnostics = { Nav.go(Screen.Diagnostics) },
             mode = screen.mode,
+            onFind = { Nav.go(Screen.Find(it)) },
         )
         is Screen.Media -> DetailsScreen(
             mediaId = screen.id,
             onBack = { Nav.back() },
             onFixMatch = { Nav.go(Screen.Match(screen.id)) },
             onOpenSettings = { Nav.tab(Screen.Settings(SettingsSection.LIBRARY)) },
+            onFind = { Nav.go(Screen.Find(it)) },
         )
         is Screen.Match -> MatchScreen(
             mediaId = screen.id,
@@ -326,6 +329,11 @@ private fun ScreenContent(screen: Screen) {
         Screen.Storage -> StorageScreen(onBack = { Nav.back() })
         Screen.Diagnostics -> DiagnosticsScreen(onClose = { Nav.back() })
         Screen.Sync -> SyncScreen(onBack = { Nav.back() })
+        is Screen.Find -> com.example.torrentstream.ui.TorrentSearchScreen(
+            initialQuery = screen.query,
+            onBack = { Nav.back() },
+            onOpenSettings = { Nav.tab(Screen.Settings(SettingsSection.SEARCH)) },
+        )
     }
 }
 

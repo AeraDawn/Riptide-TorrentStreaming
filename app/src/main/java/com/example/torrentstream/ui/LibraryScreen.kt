@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.LocalMovies
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Visibility
@@ -101,6 +102,8 @@ fun LibraryScreen(
     onAdd: () -> Unit,
     onDiagnostics: () -> Unit,
     mode: LibraryMode = LibraryMode.HOME,
+    /** Open torrent search (Jackett/Prowlarr) for a query. */
+    onFind: (String) -> Unit = {},
     /** Space kept free at the bottom for the tab bar. */
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
@@ -204,6 +207,29 @@ fun LibraryScreen(
             }
             if (all.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) { SearchField(query, searchFocus) { query = it } }
+            }
+            if (mode == LibraryMode.SEARCH) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(r(18)))
+                            .background(Palette.Night)
+                            .aeroGloss(0.3f)
+                            .bouncyClickable(pressedScale = 0.98f) { onFind(query) }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(38.dp).clip(RoundedCornerShape(r(12))).background(BrandGradient), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.TravelExplore, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(if (query.isBlank()) "Find new torrents" else "Find torrents for “${query.trim()}”", style = MaterialTheme.typography.titleSmall)
+                            Text("Search your sites through Jackett or Prowlarr", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                        }
+                    }
+                }
             }
             if (mode == LibraryMode.HOME && settings.showContinueWatching && continueWatching.isNotEmpty() && query.isBlank()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {

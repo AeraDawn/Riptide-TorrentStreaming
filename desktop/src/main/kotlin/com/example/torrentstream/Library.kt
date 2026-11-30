@@ -275,6 +275,11 @@ object AddController {
         }
     }
 
+    /** A .torrent fetched from somewhere else (e.g. torrent search). */
+    fun addBytes(bytes: ByteArray, label: String) {
+        run("Adding $label…") { withContext(Dispatchers.IO) { TorrentEngine.parseTorrentFile(bytes) } }
+    }
+
     private fun run(message: String, load: suspend () -> LoadedTorrent) {
         scope.launch {
             _state.value = State.Working(message)
