@@ -7,6 +7,9 @@ plugins {
 
 // Set by GitHub Actions. Each build gets a higher versionCode so Android installs it as an update.
 val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+// Version: MAJOR.MINOR from the VERSION file (raise it for big releases), then the build number.
+val appVersion = rootProject.file("../VERSION").takeIf { it.exists() }?.readText()?.trim()
+    ?: rootProject.file("VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "1.0"
 // Permanent signing key, decoded from the SIGNING_KEYSTORE_B64 repo secret by the workflow.
 val keystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")?.takeIf { file(it).exists() }
 
@@ -19,7 +22,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = buildNumber
-        versionName = "1.0.$buildNumber"
+        versionName = "$appVersion.$buildNumber"
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")

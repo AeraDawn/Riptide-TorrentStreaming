@@ -29,7 +29,7 @@ import kotlin.math.ln
  * OpenSubtitles (which can also match by the file's hash, i.e. timed for this exact release).
  */
 object SubtitleSearch {
-    private const val UA = "TorrentStream v1.0"
+    private const val UA = "Riptide v1.5"
 
     data class Query(
         val title: String,

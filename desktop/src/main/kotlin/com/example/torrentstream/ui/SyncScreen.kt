@@ -86,7 +86,7 @@ fun SyncScreen(onBack: () -> Unit) {
                         "One-time setup: create a free Simkl app to get a client ID.",
                         listOf(
                             "Sign in at simkl.com and open Settings → Developer → New app.",
-                            "Give it any name (e.g. TorrentStream). Choose the new (V2) app type if asked.",
+                            "Give it any name (e.g. Riptide). Choose the new (V2) app type if asked.",
                             "Copy the Client ID and paste it below.",
                         ),
                         linkLabel = "Open Simkl developer settings",

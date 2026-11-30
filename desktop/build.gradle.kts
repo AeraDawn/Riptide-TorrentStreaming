@@ -10,7 +10,8 @@ plugins {
 group = "com.example.torrentstream"
 // MSI versions must be MAJOR.MINOR.BUILD with BUILD <= 65535.
 val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt().coerceIn(1, 65535)
-version = "1.0.$buildNumber"
+val appVersion = rootProject.file("../VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "1.0"
+version = "$appVersion.$buildNumber"
 
 kotlin { jvmToolchain(17) }
 
@@ -71,16 +72,16 @@ compose.desktop {
         )
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
-            packageName = "TorrentStream"
+            packageName = "Riptide"
             packageVersion = version.toString()
             description = "Stream torrents, with a library, casting and sync"
-            vendor = "TorrentStream"
+            vendor = "Riptide"
             includeAllModules = true
             appResourcesRootDir.set(layout.projectDirectory.dir("resources"))
             windows {
                 iconFile.set(layout.projectDirectory.file("icons/icon.ico"))
                 menu = true
-                menuGroup = "TorrentStream"
+                menuGroup = "Riptide"
                 shortcut = true
                 perUserInstall = true
                 dirChooser = true

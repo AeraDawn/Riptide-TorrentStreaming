@@ -403,7 +403,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                         KeyField("OpenSubtitles API key (optional)", s.openSubtitlesKey) { s = s.copy(openSubtitlesKey = it) }
                         Field("OpenSubtitles username (optional)", s.openSubtitlesUser) { s = s.copy(openSubtitlesUser = it.trim()) }
                         KeyField("OpenSubtitles password", s.openSubtitlesPassword) { s = s.copy(openSubtitlesPassword = it) }
-                        Hint("Get a key: sign up free at opensubtitles.com, open opensubtitles.com/consumers, create a consumer (any name, e.g. \"TorrentStream\") and copy its API key. Without a login OpenSubtitles allows only a handful of downloads a day; logging in raises that.")
+                        Hint("Get a key: sign up free at opensubtitles.com, open opensubtitles.com/consumers, create a consumer (any name, e.g. \"Riptide\") and copy its API key. Without a login OpenSubtitles allows only a handful of downloads a day; logging in raises that.")
                     }
                     Group("Audio") {
                         Label("Preferred audio language")

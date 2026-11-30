@@ -14,7 +14,7 @@ internal object Trakt {
     private fun baseHeaders() = mapOf(
         "trakt-api-version" to "2",
         "trakt-api-key" to clientId,
-        "User-Agent" to "TorrentStream/${SyncManager.appVersion}",
+        "User-Agent" to "Riptide/${SyncManager.appVersion}",
     )
 
     // ---------- Sign-in (device flow) ----------

@@ -118,6 +118,8 @@ object Nav {
 }
 
 fun main(args: Array<String>) {
+    // jpackage tells the app its version; running from the IDE there is none.
+    com.example.torrentstream.ui.AppVersion.name = System.getProperty("jpackage.app-version").orEmpty()
     if (SingleInstance.forwardToRunning(args)) exitProcess(0)
     CrashLog.install()
     NativeLibs.load()
@@ -145,7 +147,7 @@ fun main(args: Array<String>) {
                 Runtime.getRuntime().halt(0) // libtorrent/VLC threads shouldn't hold the process open
             },
             state = state,
-            title = "TorrentStream",
+            title = "Riptide",
             icon = icon,
             onPreviewKeyEvent = { e ->
                 val playing = Playback.nowPlaying.value != null

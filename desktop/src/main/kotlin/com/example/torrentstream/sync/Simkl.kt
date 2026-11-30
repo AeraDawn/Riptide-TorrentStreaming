@@ -10,7 +10,7 @@ internal object Simkl {
 
     val clientId get() = SyncStore.get("simkl.clientId").trim()
 
-    private fun ua() = "TorrentStream/${SyncManager.appVersion}"
+    private fun ua() = "Riptide/${SyncManager.appVersion}"
     private fun query() = "client_id=${Http.enc(clientId)}&app-name=torrentstream&app-version=${Http.enc(SyncManager.appVersion)}"
 
     // ---------- Sign-in (device / PIN flow) ----------

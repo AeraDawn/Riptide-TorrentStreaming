@@ -134,7 +134,7 @@ class SeedService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("TorrentStream")
+            .setContentTitle("Riptide")
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

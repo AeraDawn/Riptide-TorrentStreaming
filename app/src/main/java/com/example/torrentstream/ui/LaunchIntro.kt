@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -33,14 +34,33 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Plays once per launch. */
 private object LaunchIntroState { var played = false }
 
+/** The app's version (e.g. "1.5.72"), set at startup; shown on the launch screen and in reports. */
+object AppVersion { var name: String = "" }
+
+/** The app's mark: a bold R on the theme's gradient. */
+@Composable
+fun RiptideMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(size).clip(RoundedCornerShape(r((size.value * 0.3f).toInt()))).background(BrandGradient),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "R",
+            color = Color.White,
+            style = TextStyle(fontSize = (size.value * 0.62f).sp, fontWeight = FontWeight.Black, lineHeight = (size.value * 0.62f).sp),
+        )
+    }
+}
+
 /**
- * Opening animation drawn over the app at launch: the logo pops in, then the name folds out
- * from the centre of the screen ("torrent" opening to the left, "stream" to the right, like a
- * card unfolding), holds for a moment and lifts away. Tap to skip; off with Reduce motion.
+ * Opening animation drawn over the app at launch, on black: the logo pops in, then the name folds
+ * out from the centre of the screen ("rip" opening to the left, "tide" to the right, like a card
+ * unfolding), holds for a moment and lifts away. Tap to skip; off with Reduce motion.
  */
 @Composable
 fun LaunchIntro() {
@@ -64,11 +84,19 @@ fun LaunchIntro() {
         Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = 1f - leave }
-            .background(Palette.Ink)
+            .background(Color.Black)
             .pointerInput(Unit) { detectTapGestures { visible = false } },
         contentAlignment = Alignment.Center,
     ) {
-        Aurora(Modifier.fillMaxSize(), intensity = 0.7f * (0.3f + 0.7f * fold))
+        if (AppVersion.name.isNotBlank()) Text(
+            "Version ${AppVersion.name}",
+            color = Color.White,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 36.dp)
+                .graphicsLayer { alpha = stage(0.3f, 0.6f) },
+        )
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -79,49 +107,35 @@ fun LaunchIntro() {
             },
         ) {
             // Logo: spins and grows into place.
-            Box(
-                Modifier
-                    .size(64.dp)
-                    .graphicsLayer {
-                        val s = 0.3f + 0.7f * logo
-                        scaleX = s; scaleY = s
-                        rotationZ = -120f * (1f - logo)
-                        alpha = (logo * 2f).coerceAtMost(1f)
-                    }
-                    .clip(RoundedCornerShape(r(19)))
-                    .background(BrandGradient),
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(Modifier.size(26.dp)) {
-                    val p = Path().apply {
-                        moveTo(size.width * 0.15f, 0f)
-                        lineTo(size.width, size.height / 2)
-                        lineTo(size.width * 0.15f, size.height)
-                        close()
-                    }
-                    drawPath(p, Color.White)
-                }
-            }
+            RiptideMark(
+                64.dp,
+                Modifier.graphicsLayer {
+                    val sc = 0.3f + 0.7f * logo
+                    scaleX = sc; scaleY = sc
+                    rotationZ = -120f * (1f - logo)
+                    alpha = (logo * 2f).coerceAtMost(1f)
+                },
+            )
             // Name: two halves hinged at the centre line, swinging open towards the viewer.
             val style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Black)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "torrent",
+                    "rip",
                     style = style,
-                    color = Palette.Text,
+                    color = Color.White,
                     modifier = Modifier.graphicsLayer {
                         transformOrigin = TransformOrigin(1f, 0.5f)
-                        rotationY = 90f * (1f - fold)
+                        rotationY = if (fold >= 1f) 0f else 90f * (1f - fold)
                         cameraDistance = 14f * density
                         alpha = (fold * 1.6f).coerceAtMost(1f)
                     },
                 )
                 Text(
-                    "stream",
+                    "tide",
                     style = style.merge(TextStyle(brush = BrandGradientH)),
                     modifier = Modifier.graphicsLayer {
                         transformOrigin = TransformOrigin(0f, 0.5f)
-                        rotationY = -90f * (1f - fold)
+                        rotationY = if (fold >= 1f) 0f else -90f * (1f - fold)
                         cameraDistance = 14f * density
                         alpha = (fold * 1.6f).coerceAtMost(1f)
                     },

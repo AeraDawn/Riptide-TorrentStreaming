@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
             handleIntent(intent)
         }
 
+        com.example.torrentstream.ui.AppVersion.name = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
         setContent {
             // Status/navigation bar icons follow the app theme, not the phone's.
             val light = ThemeState.isLight

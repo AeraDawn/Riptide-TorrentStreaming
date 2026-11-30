@@ -509,27 +509,11 @@ private fun GlowBlobs(modifier: Modifier, intensity: Float) {
 @Composable
 fun Wordmark(modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(r(9)))
-                .background(BrandGradient),
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(Modifier.size(12.dp)) {
-                val p = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(size.width * 0.15f, 0f)
-                    lineTo(size.width, size.height / 2)
-                    lineTo(size.width * 0.15f, size.height)
-                    close()
-                }
-                drawPath(p, Color.White)
-            }
-        }
+        RiptideMark(30.dp)
         Spacer(Modifier.width(10.dp))
-        Text("torrent", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
+        Text("rip", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black))
         Text(
-            "stream",
+            "tide",
             style = MaterialTheme.typography.titleLarge.merge(
                 androidx.compose.ui.text.TextStyle(brush = BrandGradientH, fontWeight = FontWeight.Black)
             ),

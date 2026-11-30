@@ -7,6 +7,11 @@ on:
 permissions:
   contents: write
 
+# A newer push makes any build still running for an older commit pointless: cancel it.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -57,15 +62,16 @@ jobs:
           ./gradlew assembleRelease --stacktrace
 
       - name: Rename APK
-        run: cp "${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/app-release.apk" TorrentStream.apk
+        run: cp "${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/app-release.apk" Riptide.apk
+          echo "APP_VERSION=$(cat VERSION).${{ github.run_number }}" >> $GITHUB_ENV
 
       # Publishes the APK as a release so you can download it straight to your phone
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: TorrentStream build ${{ github.run_number }}
-          files: TorrentStream.apk
+          name: Riptide ${{ env.APP_VERSION }}
+          files: Riptide.apk
 
   # Windows app: installer (.msi) and a portable zip, with VLC bundled for playback.
   windows:
@@ -109,15 +115,28 @@ jobs:
         shell: pwsh
         run: |
           $msi = Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1
-          Copy-Item $msi.FullName TorrentStream-Setup.msi
-          Compress-Archive -Path desktop/build/compose/binaries/main/app/TorrentStream -DestinationPath TorrentStream-Windows-portable.zip
-          Get-ChildItem TorrentStream-Setup.msi, TorrentStream-Windows-portable.zip | Format-Table Name, Length
+          Copy-Item $msi.FullName Riptide-Setup.msi
+          Compress-Archive -Path desktop/build/compose/binaries/main/app/Riptide -DestinationPath Riptide-Windows-portable.zip
+          Get-ChildItem Riptide-Setup.msi, Riptide-Windows-portable.zip | Format-Table Name, Length
+          "APP_VERSION=$((Get-Content VERSION).Trim()).${{ github.run_number }}" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: TorrentStream build ${{ github.run_number }}
+          name: Riptide ${{ env.APP_VERSION }}
           files: |
-            TorrentStream-Setup.msi
-            TorrentStream-Windows-portable.zip
+            Riptide-Setup.msi
+            Riptide-Windows-portable.zip
+
+      # Keep only the 10 newest releases (and their tags).
+      - name: Remove old releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/releases?per_page=100" --paginate -q '.[] | [.created_at, .tag_name] | @tsv' \
+            | sort -r | tail -n +11 | cut -f2 | while read -r tag; do
+              echo "Deleting $tag"
+              gh release delete "$tag" --yes --cleanup-tag -R "${{ github.repository }}" || true
+            done

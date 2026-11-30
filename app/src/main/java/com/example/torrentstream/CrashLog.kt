@@ -98,5 +98,5 @@ private fun nativeTraceSummary(info: ApplicationExitInfo): String? = runCatching
 }.getOrNull()
 
 private object BuildInfo {
-    val text = "TorrentStream 1.0"
+    val text = "Riptide " + com.example.torrentstream.ui.AppVersion.name
 }

@@ -19,13 +19,13 @@
     <application
         android:name=".App"
         android:allowBackup="false"
-        android:label="TorrentStream"
+        android:label="Riptide"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:usesCleartextTraffic="true"
         android:banner="@drawable/tv_banner"
         android:resizeableActivity="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.Riptide">
 
         <activity
             android:name=".MainActivity"
