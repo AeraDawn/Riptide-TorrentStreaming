@@ -73,6 +73,7 @@ import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -857,8 +858,44 @@ private fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () -> 
                 val off = c.subtitlesDisabled || text.none { it.selected }
                 OptionRow("Off", off) { c.subtitlesOff() }
                 text.forEach { o -> OptionRow(o.label, o.selected && !c.subtitlesDisabled) { c.select(o) } }
+                if (c.onlyForcedSubtitles && c.externalSubs.isEmpty()) {
+                    Text(
+                        "This video only has forced subtitles: they show just the foreign-language lines, so most scenes have none. " +
+                            "For full subtitles, load a subtitle file.",
+                        color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+                val pickSubs = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+                ) { uri -> if (uri != null) c.loadSubtitleFile(uri) }
+                if (c.torrentSubCount > 0) {
+                    ActionRow(Icons.Rounded.Subtitles, "Subtitles from this torrent (${c.torrentSubCount})") { c.loadTorrentSubtitles() }
+                }
+                ActionRow(Icons.Rounded.FolderOpen, "Load subtitle file…") {
+                    runCatching { pickSubs.launch(arrayOf("application/x-subrip", "text/*", "application/octet-stream", "*/*")) }
+                }
+                c.subtitleStatus?.let {
+                    Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(r(14)))
+            .bouncyClickable(pressedScale = 0.97f, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = Palette.Coral, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(label, color = Palette.Coral, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
     }
 }
 

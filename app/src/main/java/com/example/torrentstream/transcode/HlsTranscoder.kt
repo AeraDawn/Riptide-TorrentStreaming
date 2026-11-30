@@ -1,5 +1,8 @@
 package com.example.torrentstream.transcode
 
+import com.example.torrentstream.ExternalSub
+import com.example.torrentstream.ExternalSubtitles
+
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.media.MediaCodec
@@ -267,7 +270,10 @@ class HlsTranscoder(
             override fun onPlayerError(error: PlaybackException) = fail("Couldn't convert this video: ${error.errorCodeName}")
         })
         val item = MediaItem.fromUri(Uri.parse("torrent://convert/" + Uri.encode(stream.fileName)))
-        p.setMediaSource(ProgressiveMediaSource.Factory(TorrentDataSource.Factory(stream)).createMediaSource(item))
+        val external = subtitles?.file?.let { path ->
+            listOf(ExternalSub(path, subtitles.label?.removePrefix(ExternalSubtitles.TAG) ?: java.io.File(path).nameWithoutExtension, subtitles.language))
+        }.orEmpty()
+        p.setMediaSource(ExternalSubtitles.mediaSource(stream, item.localConfiguration!!.uri, external))
         p.seekTo(startMs)
         p.playWhenReady = false // start once the encoder surface is attached
         p.prepare()

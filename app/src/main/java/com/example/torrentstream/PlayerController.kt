@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -88,6 +89,13 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                 error = "Can't play this video (${e.errorCodeName}).\n${causes.joinToString("\n")}"
             }
 
+            override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                if (firstCueLogged || cueGroup.cues.isEmpty()) return
+                firstCueLogged = true
+                val t = player.currentPosition / 1000
+                TorrentEngine.note("PLAYER", "First subtitle line shown at ${t / 60}:${"%02d".format(t % 60)}")
+            }
+
             override fun onTracksChanged(tracks: Tracks) {
                 tracksVersion++
                 checkSubtitles(tracks)
@@ -118,9 +126,12 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         pieces = BooleanArray(0)
         title = s.fileName
         subtitle = null
-        val item = MediaItem.fromUri(Uri.parse("torrent://stream/" + Uri.encode(s.fileName)))
-        player.setMediaSource(ProgressiveMediaSource.Factory(TorrentDataSource.Factory(s)).createMediaSource(item))
+        openedHash = hash
+        openedIndex = index
+        externalSubs = ExternalSubtitles.saved(activity, hash, index)
+        player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs))
         player.prepare()
+        firstCueLogged = false
         player.playWhenReady = true
         applyPreferences()
         scope.launch {
@@ -139,6 +150,89 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     }
 
     private var preferencesApplied = false
+    private var openedHash = ""
+    private var openedIndex = 0
+    private var firstCueLogged = false
+
+    /** Subtitle files attached to this video (from the torrent or the phone). */
+    var externalSubs by mutableStateOf<List<ExternalSub>>(emptyList())
+        private set
+    /** Progress line while looking for or loading subtitle files. */
+    var subtitleStatus by mutableStateOf<String?>(null)
+    /** Label of the subtitle track to select once the media is rebuilt. */
+    private var selectAfterReload: String? = null
+    /** Subtitle files in the torrent for this video (index, path); found once tracks load. */
+    var torrentSubCount by mutableStateOf(0)
+        private set
+
+    /** Attach [sub] and switch to it, keeping the playback position. */
+    fun addSubtitles(sub: ExternalSub) = addSubtitles(listOf(sub))
+
+    private fun addSubtitles(subs: List<ExternalSub>) {
+        val s = stream ?: return
+        val merged = (externalSubs + subs).distinctBy { it.path }
+        if (merged.size == externalSubs.size) {
+            // Already attached: just switch to it.
+            selectExternal(ExternalSubtitles.TAG + subs.first().label); return
+        }
+        externalSubs = merged
+        ExternalSubtitles.save(activity, openedHash, openedIndex, merged)
+        selectAfterReload = ExternalSubtitles.TAG + subs.first().label
+        val pos = player.currentPosition
+        val play = player.playWhenReady
+        player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), merged), pos)
+        player.prepare()
+        player.playWhenReady = play
+        TorrentEngine.note("PLAYER", "Loaded subtitles: ${subs.joinToString { it.label }}")
+    }
+
+    private fun selectExternal(label: String): Boolean {
+        for (g in player.currentTracks.groups) {
+            if (g.type != C.TRACK_TYPE_TEXT) continue
+            for (i in 0 until g.length) if (g.getTrackFormat(i).label == label) {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                    .build()
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Fetch and attach the subtitle files that come with the torrent. */
+    fun loadTorrentSubtitles() {
+        val s = stream ?: return
+        scope.launch {
+            subtitleStatus = "Looking for subtitle files in the torrent…"
+            val subs = runCatching { ExternalSubtitles.fetchFromTorrent(s) { msg -> scope.launch { subtitleStatus = msg } } }.getOrElse { emptyList() }
+            if (subs.isEmpty()) {
+                subtitleStatus = if (torrentSubCount > 0) "Couldn't download the subtitle files (no one is sharing them right now)." else "This torrent has no subtitle files for this video."
+                return@launch
+            }
+            subtitleStatus = null
+            addSubtitles(subs)
+        }
+    }
+
+    /** Import a subtitle file picked on the phone. */
+    fun loadSubtitleFile(uri: Uri) {
+        scope.launch {
+            subtitleStatus = "Loading subtitles…"
+            runCatching { ExternalSubtitles.importFromPhone(activity, uri) }
+                .onSuccess { subtitleStatus = null; addSubtitles(it) }
+                .onFailure { subtitleStatus = "Couldn't load that file: ${it.message}" }
+        }
+    }
+
+    /** Text track formats of the current video. */
+    val onlyForcedSubtitles: Boolean
+        get() {
+            val all = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it) } }
+            return all.isNotEmpty() && all.all { isForced(it) }
+        }
+
+    private fun isForced(f: Format) = f.selectionFlags and C.SELECTION_FLAG_FORCED != 0 || f.label?.contains("forced", true) == true
     private var subtitlesChecked = false
 
     /**
@@ -147,10 +241,15 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
      * track exists, switch to the full one. A default flag on the forced track otherwise wins.
      */
     private fun checkSubtitles(tracks: Tracks) {
+        selectAfterReload?.let { if (selectExternal(it)) selectAfterReload = null; return }
         val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        if (!subtitlesChecked && text.isEmpty() && tracks.groups.isNotEmpty()) {
+            stream?.let { s -> torrentSubCount = runCatching { ExternalSubtitles.inTorrent(s).size }.getOrDefault(0) }
+        }
         if (subtitlesChecked || text.isEmpty()) return
         subtitlesChecked = true
-        fun forced(f: Format) = f.selectionFlags and C.SELECTION_FLAG_FORCED != 0 || f.label?.contains("forced", true) == true
+        fun forced(f: Format) = isForced(f)
+        stream?.let { s -> torrentSubCount = runCatching { ExternalSubtitles.inTorrent(s).size }.getOrDefault(0) }
         val all = text.flatMap { g -> (0 until g.length).map { Triple(g, it, g.getTrackFormat(it)) } }
         TorrentEngine.note("PLAYER", "Subtitle tracks: " + all.joinToString("; ") { (g, i, f) ->
             listOfNotNull(f.label, f.language, f.sampleMimeType?.substringAfter('/'), "forced".takeIf { forced(f) },
@@ -227,7 +326,8 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                     val f = g.getTrackFormat(i)
                     return com.example.torrentstream.cast.CastManager.SubtitlePick(
                         f.id, f.language, f.label, ordinal,
-                        forced = f.selectionFlags and C.SELECTION_FLAG_FORCED != 0 || f.label?.contains("forced", true) == true,
+                        forced = isForced(f),
+                        file = ExternalSubtitles.pathFor(externalSubs, f.label),
                     )
                 }
                 ordinal++
@@ -369,7 +469,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             when (f.channelCount) {
                 1 -> add("Mono"); 2 -> add("Stereo"); 6 -> add("5.1"); 8 -> add("7.1")
             }
-            f.sampleMimeType?.substringAfter('/')?.uppercase()?.let { mime ->
+            (if (f.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) f.codecs else f.sampleMimeType)?.substringAfter('/')?.uppercase()?.let { mime ->
                 add(
                     when {
                         "EAC3" in mime -> "Dolby Digital+"
@@ -383,9 +483,10 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                     }
                 )
             }
-            if (f.selectionFlags and C.SELECTION_FLAG_FORCED != 0) add("Forced")
+            if (isForced(f)) add("foreign-language lines only")
         }
-        return if (extra.isEmpty()) name else "$name · ${extra.joinToString(" · ")}"
+        val shown = if (ExternalSubtitles.isExternal(name)) name.removePrefix(ExternalSubtitles.TAG) else name
+        return if (extra.isEmpty()) shown else "$shown · ${extra.joinToString(" · ")}"
     }
 
     // ---- Gestures ----

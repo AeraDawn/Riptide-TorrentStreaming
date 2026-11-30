@@ -366,6 +366,21 @@ object TorrentEngine {
     // --- Storage ---
 
     /** Each torrent downloads into its own folder, named by info-hash. */
+    /** The torrent's file list, if it's loaded in the session. */
+    fun infoOf(hash: String): org.libtorrent4j.TorrentInfo? = managed[hash]?.takeIf { it.isValid }?.torrentFile()
+
+    fun prioritize(hash: String, files: List<Int>, p: Priority) {
+        val th = managed[hash]?.takeIf { it.isValid } ?: return
+        files.forEach { th.filePriority(it, p) }
+        if (th.status().isFinished || th.status().isSeeding) runCatching { th.resume() }
+    }
+
+    fun fileComplete(hash: String, index: Int): Boolean {
+        val th = managed[hash]?.takeIf { it.isValid } ?: return false
+        val ti = th.torrentFile() ?: return false
+        return th.fileProgress()[index] >= ti.files().fileSize(index)
+    }
+
     fun torrentDir(hash: String) = File(saveDir, hash)
 
     /** Bytes on disk per download folder (info-hash, or an older folder name). */
