@@ -287,7 +287,7 @@ private fun StreamApp() {
 
         ToastHost(Modifier.align(Alignment.BottomCenter).padding(24.dp))
 
-        if (showAdd) AddSheet(onDismiss = { showAdd = false })
+        if (showAdd) AddSheet(onDismiss = { showAdd = false }, onFind = { showAdd = false; Nav.go(Screen.Find("")) })
 
         crash?.let { report ->
             AlertDialog(

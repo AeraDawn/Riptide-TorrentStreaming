@@ -918,6 +918,7 @@ private fun SiteEditor(
                 // Automatic setup: paste the site's address, the app finds its feed or search.
                 Label("Set up automatically")
                 KeyField("Cookie (optional, for logged-in sites)", cookie) { cookie = it }
+                CookieHelp()
                 androidx.compose.material3.OutlinedTextField(address, { address = it.trim() }, label = { Text("Site address") },
                     placeholder = { Text("example.org") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
                 androidx.compose.material3.OutlinedTextField(testWord, { testWord = it }, label = { Text("Test search word") },
@@ -969,4 +970,38 @@ private fun SiteEditor(
         },
         dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel", color = Palette.TextDim) } },
     )
+}
+
+
+/** Step-by-step help for copying a site's login cookie (collapsed until asked for). */
+@Composable
+private fun CookieHelp() {
+    var open by remember { mutableStateOf(false) }
+    LinkText(if (open) "Hide cookie help" else "How do I get my cookie?") { open = !open }
+    if (!open) return
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(r(14))).background(Palette.Text.copy(alpha = 0.05f)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("A cookie lets the app search a private tracker as you, while you're logged in.", style = MaterialTheme.typography.bodySmall, color = Palette.Text)
+        Text("Tip: if the tracker offers an RSS feed with your key in it (IPTorrents does), use that instead: no cookie needed, and it doesn't expire.", style = MaterialTheme.typography.bodySmall, color = Palette.Amber)
+        Text("On a computer (Chrome, Edge or Firefox):", style = MaterialTheme.typography.labelLarge, color = Palette.Text)
+        listOf(
+            "Log in to the tracker and open its search or browse page.",
+            "Press F12 to open the developer tools, then choose the Network tab.",
+            "Press F5 to reload the page. Click the first entry in the list (the page itself).",
+            "Under Request Headers, find the line called \"cookie\". Right-click its value → Copy value.",
+            "Paste it into the Cookie box here. It looks like uid=12345; pass=abc123…",
+        ).forEachIndexed { i, t -> Text("${i + 1}. $t", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
+        Text("On a phone:", style = MaterialTheme.typography.labelLarge, color = Palette.Text)
+        Text(
+            "Mobile browsers hide cookies. The easiest way is to copy it on a computer as above and send it to yourself " +
+                "(for example in a note or email to yourself), then paste it here.",
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+        )
+        Text(
+            "Keep it private: anyone with this cookie can use your account. It stops working when you log out of the site or it expires; just copy a fresh one.",
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint,
+        )
+    }
 }

@@ -1,5 +1,7 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.material.icons.rounded.TravelExplore
+
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.border
@@ -54,7 +56,7 @@ import com.example.torrentstream.AddController
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddSheet(onDismiss: () -> Unit) {
+fun AddSheet(onDismiss: () -> Unit, onFind: () -> Unit = {}) {
     val clipboard = LocalClipboardManager.current
     val state by AddController.state.collectAsState()
     var magnet by remember { mutableStateOf("") }
@@ -134,6 +136,15 @@ fun AddSheet(onDismiss: () -> Unit) {
                         )
                         GhostButton("Add magnet link", Icons.Rounded.Link, Modifier.fillMaxWidth()) {
                             AddController.addMagnet(magnet)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
+                            Text("  or  ", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
+                        }
+                        GhostButton("Find new torrents", Icons.Rounded.TravelExplore, Modifier.fillMaxWidth()) {
+                            AddController.reset()
+                            onFind()
                         }
                         Spacer(Modifier.height(4.dp))
                     }

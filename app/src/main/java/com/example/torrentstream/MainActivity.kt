@@ -272,7 +272,7 @@ private fun StreamApp() {
         }
     }
 
-    if (showAdd) AddSheet(onDismiss = { showAdd = false })
+    if (showAdd) AddSheet(onDismiss = { showAdd = false }, onFind = { showAdd = false; nav.navigate("find?q=") })
 }
 
 @Composable
