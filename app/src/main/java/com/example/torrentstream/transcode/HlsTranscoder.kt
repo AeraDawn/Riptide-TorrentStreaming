@@ -98,7 +98,7 @@ class HlsTranscoder(
 
     init {
         muxer.onPlaylistUpdated = { count ->
-            if (count <= 3) status("Encoding: $count of 2 segments ready (frames $framesDrawn, video packets $videoPackets, audio packets $audioPackets)")
+            if (count <= 6) status("Converting: $count segment${if (count == 1) "" else "s"} ready (frames $framesDrawn, audio packets $audioPackets)")
             if (count >= 2 && !ready.isCompleted) ready.complete(Unit)
         }
     }

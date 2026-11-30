@@ -252,6 +252,8 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                         Choice(listOf("SMALL" to "Small", "MEDIUM" to "Medium", "LARGE" to "Large"), s.gridSize) { s = s.copy(gridSize = it) }
                         Toggle("Continue watching row", "Shows what you were in the middle of at the top.", s.showContinueWatching) { s = s.copy(showContinueWatching = it) }
                         Toggle("Show rating badges", "IMDb, Rotten Tomatoes and Metacritic on title pages.", s.showRatings) { s = s.copy(showRatings = it) }
+                        Label("Seasons on show pages")
+                        Choice(listOf("LIST" to "Season list", "TABS" to "Tabs above episodes"), s.seasonStyle) { s = s.copy(seasonStyle = it) }
                     }
                 }
 

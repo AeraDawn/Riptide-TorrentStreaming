@@ -117,7 +117,7 @@ object CastManager {
                 Type.AIRPLAY -> playOnAirPlay(device, hls, converted = true)
                 Type.CHROMECAST -> {
                     pending = hls
-                    armWatchdog(30_000, "${device.name} didn't respond. Check the TV is on and on the same network, then try again.")
+                    armWatchdog(60_000, "${device.name} didn't respond. Check the TV is on and on the same network, then try again.")
                     val session = castContext?.sessionManager?.currentCastSession
                     if (session != null && session.isConnected) loadOnCast(session)
                     else castRoutes.firstOrNull { "cast:${it.id}" == device.id }?.select()
@@ -325,7 +325,7 @@ object CastManager {
         offsetMs = 0
         stopTranscoder()
         step("Casting ${media.fileName.ifEmpty { "video" }} directly to ${device.name}")
-        armWatchdog(30_000, "${device.name} didn't respond. Check the TV is on and on the same network, then try again.")
+        armWatchdog(60_000, "${device.name} didn't respond. Check the TV is on and on the same network, then try again.")
         // Leave any AirPlay session; a different Chromecast is swapped when its route is selected.
         air?.let { a -> main.launch(Dispatchers.IO) { a.stop() } }
         air = null
@@ -373,6 +373,44 @@ object CastManager {
         }
     }
 
+    private var watchedClient: com.google.android.gms.cast.framework.media.RemoteMediaClient? = null
+    private val clientCallback = object : com.google.android.gms.cast.framework.media.RemoteMediaClient.Callback() {
+        override fun onStatusUpdated() {
+            val st = watchedClient?.mediaStatus ?: return
+            val state = when (st.playerState) {
+                com.google.android.gms.cast.MediaStatus.PLAYER_STATE_PLAYING -> "playing"
+                com.google.android.gms.cast.MediaStatus.PLAYER_STATE_BUFFERING -> "buffering"
+                com.google.android.gms.cast.MediaStatus.PLAYER_STATE_PAUSED -> "paused"
+                com.google.android.gms.cast.MediaStatus.PLAYER_STATE_LOADING -> "loading"
+                com.google.android.gms.cast.MediaStatus.PLAYER_STATE_IDLE -> "idle (reason ${st.idleReason})"
+                else -> "state ${st.playerState}"
+            }
+            step("TV: $state")
+            val connecting = _state.value as? State.Connecting
+            if (connecting != null && st.playerState in setOf(
+                    com.google.android.gms.cast.MediaStatus.PLAYER_STATE_PLAYING,
+                    com.google.android.gms.cast.MediaStatus.PLAYER_STATE_BUFFERING,
+                )
+            ) {
+                _state.value = State.Casting(connecting.device, converting = converting)
+                startPolling()
+            }
+            if (st.playerState == com.google.android.gms.cast.MediaStatus.PLAYER_STATE_IDLE &&
+                st.idleReason == com.google.android.gms.cast.MediaStatus.IDLE_REASON_ERROR
+            ) {
+                stopTranscoder()
+                _state.value = State.Failed("The TV couldn't play the stream. Try Settings → Player → Casting → Convert: Always, or 720p.")
+            }
+        }
+    }
+
+    private fun watchClient(client: com.google.android.gms.cast.framework.media.RemoteMediaClient) {
+        if (watchedClient === client) return
+        watchedClient?.unregisterCallback(clientCallback)
+        watchedClient = client
+        client.registerCallback(clientCallback)
+    }
+
     private fun loadOnCast(session: CastSession) {
         val media = pending ?: return
         val client = session.remoteMediaClient ?: return
@@ -383,10 +421,18 @@ object CastManager {
         }
         val info = MediaInfo.Builder(media.url)
             .setContentUrl(media.url)
-            .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+            .setStreamType(if (converting) MediaInfo.STREAM_TYPE_LIVE else MediaInfo.STREAM_TYPE_BUFFERED)
             .setContentType(media.mime)
             .setMetadata(meta)
+            .apply {
+                if (converting) {
+                    // Tell the TV's player the converted stream is MPEG-TS segments.
+                    setHlsSegmentFormat(com.google.android.gms.cast.HlsSegmentFormat.TS)
+                    setHlsVideoSegmentFormat(com.google.android.gms.cast.HlsVideoSegmentFormat.MPEG2_TS)
+                }
+            }
             .build()
+        watchClient(client)
         client.load(
             MediaLoadRequestData.Builder()
                 .setMediaInfo(info)

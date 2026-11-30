@@ -94,7 +94,12 @@ object StreamServer {
             .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
     }
 
-    private fun serveHlsFile(out: java.io.OutputStream, method: String, parts: List<String>) {
+    private const val CORS = "Access-Control-Allow-Origin: *\r\n" +
+        "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n" +
+        "Access-Control-Allow-Headers: *\r\n" +
+        "Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges"
+
+    private fun serveHlsFile(out: java.io.OutputStream, method: String, parts: List<String>, range: String?) {
         val dir = hlsDir
         val name = parts.getOrNull(2).orEmpty()
         val allowed = name == "index.m3u8" ||
@@ -106,11 +111,21 @@ object StreamServer {
         }
         val bytes = file.readBytes()
         val type = if (name.endsWith(".m3u8")) "application/vnd.apple.mpegurl" else "video/mp2t"
+        var start = 0
+        var end = bytes.size - 1
+        val ranged = range?.startsWith("bytes=") == true && bytes.isNotEmpty()
+        if (ranged) {
+            val spec = range!!.removePrefix("bytes=").substringBefore(',')
+            spec.substringBefore('-').toIntOrNull()?.let { start = it.coerceIn(0, bytes.size - 1) }
+            spec.substringAfter('-', "").toIntOrNull()?.let { end = it.coerceIn(start, bytes.size - 1) }
+        }
+        val length = end - start + 1
         out.write(
-            ("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\n" +
-                "Cache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n").toByteArray()
+            ((if (ranged) "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $start-$end/${bytes.size}\r\n" else "HTTP/1.1 200 OK\r\n") +
+                "Content-Type: $type\r\nContent-Length: $length\r\nAccept-Ranges: bytes\r\n" +
+                "Cache-Control: no-cache\r\n$CORS\r\nConnection: close\r\n\r\n").toByteArray()
         )
-        if (!method.equals("HEAD", true)) out.write(bytes)
+        if (!method.equals("HEAD", true)) out.write(bytes, start, length)
         out.flush()
     }
 
@@ -137,9 +152,14 @@ object StreamServer {
             if (line.startsWith("range:", ignoreCase = true)) range = line.substringAfter(':').trim()
         }
 
+        // TV web players (Chromecast receivers) send CORS preflights before fetching.
+        if (method.equals("OPTIONS", true)) {
+            out.write(("HTTP/1.1 204 No Content\r\n$CORS\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").toByteArray())
+            return
+        }
         val parts = path.removePrefix("/").substringBefore('?').split('/')
         if (parts.firstOrNull() == "hls") {
-            serveHlsFile(out, method, parts)
+            serveHlsFile(out, method, parts, range)
             return
         }
         val s = stream
@@ -174,7 +194,7 @@ object StreamServer {
             append("Accept-Ranges: bytes\r\n")
             append("Content-Length: $length\r\n")
             if (ranged) append("Content-Range: bytes $start-$end/$total\r\n")
-            append("Access-Control-Allow-Origin: *\r\n")
+            append("$CORS\r\n")
             append("transferMode.dlna.org: Streaming\r\n")
             append("Connection: close\r\n\r\n")
         }

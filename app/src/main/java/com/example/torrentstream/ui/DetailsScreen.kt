@@ -41,6 +41,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -116,6 +118,10 @@ fun DetailsScreen(
     val episodes = videos.filter { it.episode != null }
     val seasons = episodes.mapNotNull { it.season }.distinct().sorted()
     var season by rememberSaveable(mediaId) { mutableStateOf<Int?>(null) }
+    // Season list (default) vs tabs; in list mode, which season's episodes are open.
+    val seasonList = com.example.torrentstream.Settings.current.seasonStyle != "TABS"
+    var openSeason by rememberSaveable(mediaId) { mutableStateOf<Int?>(null) }
+    androidx.activity.compose.BackHandler(enabled = seasonList && openSeason != null) { openSeason = null }
     val upNext = remember(videos) { pickUpNext(m, videos) }
     LaunchedEffect(seasons, upNext) { if (season == null || season !in seasons) season = upNext?.season ?: seasons.firstOrNull() }
 
@@ -166,7 +172,52 @@ fun DetailsScreen(
                 }
             }
 
-            if (m.kind == Kind.SHOW && seasons.isNotEmpty()) {
+            if (m.kind == Kind.SHOW && seasons.size > 1 && seasonList) {
+                item {
+                    AnimatedContent(
+                        targetState = openSeason,
+                        transitionSpec = {
+                            val opening = targetState != null
+                            (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 320f)) { if (opening) it / 2 else -it / 2 } + fadeIn()) togetherWith
+                                (slideOutHorizontally(tween(220)) { if (opening) -it / 3 else it / 3 } + fadeOut(tween(160)))
+                        },
+                        label = "seasons",
+                    ) { open ->
+                        if (open == null) {
+                            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                SectionCaption("Seasons")
+                                seasons.forEachIndexed { i, sn ->
+                                    SeasonCard(
+                                        season = sn,
+                                        episodes = episodes.filter { it.season == sn }.sortedBy { it.episode },
+                                        media = m,
+                                        isUpNext = upNext?.season == sn,
+                                        modifier = Modifier.entrance(i),
+                                    ) { openSeason = sn }
+                                }
+                            }
+                        } else {
+                            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Chip("All seasons", selected = false, icon = Icons.AutoMirrored.Rounded.ArrowBack) { openSeason = null }
+                                    Spacer(Modifier.width(12.dp))
+                                    val list = episodes.filter { it.season == open }
+                                    Text("Season $open", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                                    Text("${list.count { it.watched }}/${list.size} watched", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
+                                }
+                                episodes.filter { it.season == open }.sortedBy { it.episode }.forEachIndexed { i, v ->
+                                    EpisodeRow(
+                                        v, m,
+                                        preparing = preparing == "${v.infoHash}:${v.fileIndex}",
+                                        modifier = Modifier.entrance(i),
+                                        onToggleWatched = { scope.launch { Library.dao.setWatched(v.infoHash, v.fileIndex, !v.watched) } },
+                                    ) { Playback.play(context, v) }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (m.kind == Kind.SHOW && seasons.isNotEmpty()) {
                 item {
                     Column(Modifier.padding(top = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SectionCaption("Episodes", Modifier.padding(horizontal = 20.dp))
@@ -521,5 +572,78 @@ private fun SourceRow(t: TorrentEntity) {
                 Text("Private", style = MaterialTheme.typography.labelSmall, color = Palette.Violet)
             }
         }
+    }
+}
+
+
+/** One season in the seasons list: thumbnail, episode count, progress. */
+@Composable
+private fun SeasonCard(
+    season: Int,
+    episodes: List<VideoEntity>,
+    media: MediaEntity,
+    isUpNext: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val watched = episodes.count { it.watched }
+    val thumb = (episodes.firstOrNull { !it.watched } ?: episodes.firstOrNull())?.stillUrl
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Palette.Night)
+            .border(1.dp, Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(18.dp))
+            .bouncyClickable(pressedScale = 0.97f, onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(132.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(12.dp))
+        ) {
+            PosterImage(media, Modifier.fillMaxSize(), textSize = 11)
+            NetImage(thumb ?: media.backdropUrl, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Palette.Scrim.copy(alpha = 0.25f)))
+            Text(
+                "S$season",
+                color = Color.White,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Season $season", style = MaterialTheme.typography.titleMedium)
+                if (isUpNext && watched < episodes.size) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.clip(CircleShape).background(BrandGradientH).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("Up next", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            Text(
+                "${episodes.size} episode${if (episodes.size == 1) "" else "s"}" +
+                    if (watched == episodes.size && watched > 0) " · all watched" else if (watched > 0) " · $watched watched" else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = Palette.TextDim,
+            )
+            Spacer(Modifier.height(4.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Palette.Haze)
+            ) {
+                if (episodes.isNotEmpty() && watched > 0) {
+                    Box(Modifier.fillMaxWidth(watched.toFloat() / episodes.size).height(4.dp).clip(CircleShape).background(BrandGradientH))
+                }
+            }
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextFaint, modifier = Modifier.padding(start = 6.dp))
     }
 }

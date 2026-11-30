@@ -28,6 +28,8 @@ data class AppSettings(
     val gridSize: String = "MEDIUM",
     val showContinueWatching: Boolean = true,
     val showRatings: Boolean = true,
+    /** Show pages with several seasons: LIST (season cards) or TABS (chips above the episodes). */
+    val seasonStyle: String = "LIST",
 
     // ---- Player ----
     val autoPlayNext: Boolean = true,
@@ -157,7 +159,7 @@ data class AppSettings(
     fun toJson(): String = JSONObject().apply {
         put("themeMode", themeMode); put("accent", accent); put("reduceMotion", reduceMotion)
         put("auroraGlow", auroraGlow); put("gridSize", gridSize); put("showContinueWatching", showContinueWatching)
-        put("showRatings", showRatings)
+        put("showRatings", showRatings); put("seasonStyle", seasonStyle)
         put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("resumeMode", resumeMode)
         put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize)
         put("orientation", orientation); put("gestureBrightness", gestureBrightness); put("gestureVolume", gestureVolume)
@@ -190,6 +192,7 @@ data class AppSettings(
                 gridSize = j.optString("gridSize", d.gridSize),
                 showContinueWatching = j.optBoolean("showContinueWatching", d.showContinueWatching),
                 showRatings = j.optBoolean("showRatings", d.showRatings),
+                seasonStyle = j.optString("seasonStyle", d.seasonStyle),
                 autoPlayNext = j.optBoolean("autoPlayNext", d.autoPlayNext),
                 upNextSeconds = j.optInt("upNextSeconds", d.upNextSeconds),
                 resumeMode = j.optString("resumeMode", d.resumeMode),

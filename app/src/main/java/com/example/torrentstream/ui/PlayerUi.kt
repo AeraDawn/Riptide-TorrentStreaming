@@ -707,11 +707,11 @@ private fun StatsPill(stats: TorrentStream.Stats?) {
         Spacer(Modifier.width(10.dp))
         Icon(Icons.Rounded.CloudDownload, null, tint = Color.White, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
-        Text("${formatBytes((stats?.downloadRate ?: 0).toLong())}/s", color = Color.White, style = MaterialTheme.typography.labelLarge)
+        Text("${formatBytes((stats?.downloadRate ?: 0).toLong())}/s", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
         Spacer(Modifier.width(14.dp))
         Icon(Icons.Rounded.Group, null, tint = Color.White, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
-        Text("${stats?.peers ?: 0} peers", color = Color.White, style = MaterialTheme.typography.labelLarge)
+        Text("${stats?.peers ?: 0} peers", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
     }
 }
 
@@ -991,52 +991,60 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
     ) {
         NetImage(c.media?.backdropUrl ?: c.media?.posterUrl, Modifier.fillMaxSize().graphicsLayer { alpha = 0.35f })
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Palette.Scrim.copy(alpha = 0.55f), Palette.Scrim.copy(alpha = 0.95f)))))
-        CircleIconButton(
-            Icons.AutoMirrored.Rounded.ArrowBack, "Back",
-            Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(16.dp),
-            onClick = onBack,
-        )
+        // Laid out top / middle / bottom so it fits a phone held sideways.
         Column(
             Modifier
-                .align(Alignment.Center)
-                .widthIn(max = 640.dp)
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Icon(
-                if (device?.type == CastManager.Type.AIRPLAY) Icons.Rounded.Airplay else Icons.Rounded.CastConnected,
-                null,
-                tint = Palette.Coral,
-                modifier = Modifier.size(40.dp).graphicsLayer { scaleX = pulse; scaleY = pulse },
-            )
-            Text(
-                when {
-                    connecting && (state as? CastManager.State.Connecting)?.converting == true -> "Preparing video for ${device?.name.orEmpty()}…"
-                    connecting -> "Connecting to ${device?.name.orEmpty()}…"
-                    else -> "Playing on ${device?.name.orEmpty()}"
-                },
-                color = Color.White,
-                style = MaterialTheme.typography.titleLarge,
-            )
-            if (connecting) {
-                val step by CastManager.status.collectAsState()
-                step?.let {
-                    Text(it, color = Palette.Amber, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircleIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = onBack)
+                Spacer(Modifier.width(14.dp))
+                Icon(
+                    if (device?.type == CastManager.Type.AIRPLAY) Icons.Rounded.Airplay else Icons.Rounded.CastConnected,
+                    null,
+                    tint = Palette.Coral,
+                    modifier = Modifier.size(28.dp).graphicsLayer { scaleX = pulse; scaleY = pulse },
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        when {
+                            connecting && (state as? CastManager.State.Connecting)?.converting == true -> "Preparing video for ${device?.name.orEmpty()}…"
+                            connecting -> "Connecting to ${device?.name.orEmpty()}…"
+                            else -> "Playing on ${device?.name.orEmpty()}"
+                        },
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val step by CastManager.status.collectAsState()
+                    val line = if (connecting) step else listOfNotNull(c.title, c.subtitle).joinToString("  ·  ")
+                    line?.let {
+                        Text(
+                            it,
+                            color = if (connecting) Palette.Amber else Palette.TextDim,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
-            Text(
-                listOfNotNull(c.title, c.subtitle).joinToString("  ·  "),
-                color = Palette.TextDim,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterHorizontally),
+            ) {
                 SpinButton(Icons.Rounded.Replay10, "Back 10 seconds", -1f) { CastManager.seekBy(-Settings.current.skipSeconds * 1000L) }
                 PlayPauseButton(playing, buffering = connecting, ended = false) { CastManager.togglePlay() }
                 SpinButton(Icons.Rounded.Forward10, "Forward 10 seconds", 1f) { CastManager.seekBy(Settings.current.skipSeconds * 1000L) }
             }
+
             Column(Modifier.fillMaxWidth()) {
                 Row {
                     Text(formatDuration(position), color = Color.White, style = MaterialTheme.typography.labelLarge)
@@ -1044,19 +1052,22 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
                     Text(if (duration > 0) formatDuration(duration) else "--:--", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
                 }
                 TorrentSeekBar(position, duration, 0L, c.pieces, onScrub = { }, onSeek = { CastManager.seekTo(it) })
-            }
-            StatsPill(c.stats)
-            Row(
-                Modifier
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.12f))
-                    .bouncyClickable { onStopped(CastManager.stop()) }
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Close, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Stop casting", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    Box(Modifier.align(Alignment.Center)) { StatsPill(c.stats) }
+                    Row(
+                        Modifier
+                            .align(Alignment.CenterEnd)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .bouncyClickable { onStopped(CastManager.stop()) }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Close, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Stop casting", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                }
             }
         }
     }
