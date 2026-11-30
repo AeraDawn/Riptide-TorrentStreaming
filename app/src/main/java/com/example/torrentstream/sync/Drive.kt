@@ -69,8 +69,8 @@ internal object Drive {
         override suspend fun fetchWatched(universe: Set<String>, allowCached: Boolean): Set<String> {
             auth = token(context)
             val q = Http.enc("name = '$FILE'")
-            val list = JSONObject(check(Http.request("GET",
-                "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=$q&fields=files(id,modifiedTime)", headers())).body))
+            val listUrl = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=$q&fields=" + Http.enc("files(id,modifiedTime)")
+            val list = JSONObject(check(Http.request("GET", listUrl, headers())).body)
             fileId = list.optJSONArray("files")?.optJSONObject(0)?.optString("id")
             doc = fileId?.let { id ->
                 runCatching { JSONObject(check(Http.request("GET", "https://www.googleapis.com/drive/v3/files/$id?alt=media", headers())).body) }
