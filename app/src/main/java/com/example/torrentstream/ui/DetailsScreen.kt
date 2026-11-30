@@ -71,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -317,10 +318,12 @@ private fun Hero(m: MediaEntity, scroll: Int) {
     val t = rememberInfiniteTransition(label = "kenburns")
     val zoom by t.animateFloat(1.04f, 1.18f, infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Reverse), label = "z")
     val pan by t.animateFloat(-1f, 1f, infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Reverse), label = "p")
-    Box(Modifier.fillMaxWidth().height(470.dp)) {
+    // clipToBounds: the zoom and parallax must never push the artwork below the header.
+    Box(Modifier.fillMaxWidth().height(470.dp).clipToBounds()) {
         Box(
             Modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .graphicsLayer {
                     translationY = scroll * 0.45f
                     scaleX = zoom; scaleY = zoom
@@ -334,7 +337,7 @@ private fun Hero(m: MediaEntity, scroll: Int) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(0f to Palette.Ink.copy(alpha = 0.35f), 0.45f to Color.Transparent, 0.82f to Palette.Ink.copy(alpha = 0.92f), 1f to Palette.Ink))
+                .background(Brush.verticalGradient(0f to Palette.Ink.copy(alpha = 0.35f), 0.4f to Color.Transparent, 0.75f to Palette.Ink.copy(alpha = 0.9f), 0.94f to Palette.Ink, 1f to Palette.Ink))
         )
         Row(
             Modifier
