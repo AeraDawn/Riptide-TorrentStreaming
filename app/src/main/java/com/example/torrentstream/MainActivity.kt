@@ -169,7 +169,11 @@ private fun StreamApp() {
                             route,
                             enterTransition = { if (initialState.destination.route in tabRoutes) fadeIn(tween(220)) else fadeIn(tween(320)) },
                             exitTransition = { if (targetState.destination.route in tabRoutes) fadeOut(tween(180)) else fadeOut(tween(220)) + scaleOut(tween(300), targetScale = 0.96f) },
-                            popEnterTransition = { fadeIn(tween(320)) + scaleIn(tween(320), initialScale = 0.96f) },
+                            // Coming back from a show: no zoom, so the poster lands on a still grid.
+                            popEnterTransition = {
+                                if (initialState.destination.route?.startsWith("media/") == true) fadeIn(tween(160))
+                                else fadeIn(tween(320)) + scaleIn(tween(320), initialScale = 0.96f)
+                            },
                         ) {
                             CompositionLocalProvider(LocalNavScope provides this) {
                                 LibraryScreen(
@@ -186,7 +190,7 @@ private fun StreamApp() {
                         "media/{id}",
                         arguments = listOf(navArgument("id") { type = NavType.LongType }),
                         enterTransition = { fadeIn(tween(300)) },
-                        popExitTransition = { fadeOut(tween(250)) },
+                        popExitTransition = { fadeOut(tween(160)) },
                     ) { entry ->
                         val id = entry.arguments?.getLong("id") ?: return@composable
                         CompositionLocalProvider(LocalNavScope provides this) {

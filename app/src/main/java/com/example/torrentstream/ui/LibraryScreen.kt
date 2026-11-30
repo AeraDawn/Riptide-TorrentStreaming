@@ -420,7 +420,7 @@ private fun PosterTile(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .sharedBounds("poster-${media.id}")
+                .sharedBounds("poster-${media.id}", durationMs = 220) // the trip back home: quick
                 .clip(RoundedCornerShape(16.dp))
                 .then(if (loading) Modifier.shimmer() else Modifier)
         ) {

@@ -81,7 +81,7 @@ val LocalNavScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
 /** Lets a poster fly between the library grid and the details page. */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun Modifier.sharedBounds(key: String): Modifier {
+fun Modifier.sharedBounds(key: String, durationMs: Int = 340): Modifier {
     val shared = LocalSharedScope.current ?: return this
     val nav = LocalNavScope.current ?: return this
     return with(shared) {
@@ -91,7 +91,7 @@ fun Modifier.sharedBounds(key: String): Modifier {
             // A short, non-bouncy glide: a slow spring kept the poster floating above the page
             // (covering the ratings) if you scrolled straight away.
             boundsTransform = BoundsTransform { _, _ ->
-                tween<Rect>(if (ThemeState.reduceMotion) 0 else 340, easing = FastOutSlowInEasing)
+                tween<Rect>(if (ThemeState.reduceMotion) 0 else durationMs, easing = FastOutSlowInEasing)
             },
         )
     }
