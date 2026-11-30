@@ -112,7 +112,7 @@ fun Sidebar(current: Screen, onSelect: (Screen) -> Unit, onAdd: () -> Unit) {
             val seeding by SeedService.status.collectAsState()
             seeding?.let { line ->
                 if (wide) Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(r(14))).background(Palette.Text.copy(alpha = 0.05f)).padding(10.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(r(14))).background(Palette.glass(0.05f)).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.CloudUpload, null, tint = Palette.Mint, modifier = Modifier.size(18.dp))

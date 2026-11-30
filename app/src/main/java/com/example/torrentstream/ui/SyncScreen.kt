@@ -202,7 +202,7 @@ fun SyncScreen(onBack: () -> Unit) {
                         code.userCode,
                         style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 3.sp),
                         color = Palette.Text,
-                        modifier = Modifier.clip(RoundedCornerShape(r(12))).background(Palette.Text.copy(alpha = 0.07f))
+                        modifier = Modifier.clip(RoundedCornerShape(r(12))).background(Palette.glass(0.07f))
                             .bouncyClickable { copy(context, code.userCode) }.padding(horizontal = 16.dp, vertical = 10.dp),
                     )
                     Text("This page updates by itself once you approve.", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
@@ -228,7 +228,7 @@ private fun ServiceGroup(s: Service, st: SyncManager.Status?, content: @Composab
                 val signedIn = st?.signedIn == true
                 Box(
                     Modifier.clip(CircleShape)
-                        .background(if (signedIn) Palette.Mint.copy(alpha = 0.18f) else Palette.Text.copy(alpha = 0.07f))
+                        .background(if (signedIn) Palette.Mint.copy(alpha = 0.18f) else Palette.glass(0.07f))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(if (signedIn) "Connected" else "Off", style = MaterialTheme.typography.labelMedium, color = if (signedIn) Palette.Mint else Palette.TextDim)
@@ -275,7 +275,7 @@ private fun SignedInActions(s: Service) {
 private fun SetupSteps(title: String, steps: List<String>, linkLabel: String, link: String, copy: String? = null) {
     val context = LocalContext.current
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(r(14))).background(Palette.Text.copy(alpha = 0.05f)).padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(r(14))).background(Palette.glass(0.05f)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(title, style = MaterialTheme.typography.bodyMedium, color = Palette.Text)
@@ -300,7 +300,7 @@ private fun SetupSteps(title: String, steps: List<String>, linkLabel: String, li
 private fun CopyRow(label: String, value: String) {
     val context = LocalContext.current
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(r(12))).background(Palette.Text.copy(alpha = 0.05f))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(r(12))).background(Palette.glass(0.05f))
             .bouncyClickable(pressedScale = 0.98f) { copy(context, value) }.padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -1,5 +1,7 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.layout.layout
 import androidx.compose.material.icons.rounded.Close
 
 import androidx.compose.material.icons.rounded.Login
@@ -292,7 +294,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                     Group("Motion & effects") {
                         Toggle("Reduce motion", "Turns off drifting backgrounds, slow zooms and fly-in animations.", s.reduceMotion) { preview(s.copy(reduceMotion = it)) }
                         Toggle("Background effect", "The theme's backdrop: glow, sky, or retro grid.", s.auroraGlow) { preview(s.copy(auroraGlow = it)) }
-                        Toggle("Solid search bars", "Opaque search bars, easier to read over busy backgrounds (always on in Vaporwave).", s.solidSearch) { preview(s.copy(solidSearch = it)) }
+                        Toggle("Opaque buttons", "Solid backgrounds for buttons, chips and search bars, so busy or bright themes don't show through and clash.", s.opaqueButtons) { preview(s.copy(opaqueButtons = it)) }
                         if (s.auroraGlow) {
                             Steps("Effect strength", listOf(0.4f, 0.7f, 1f, 1.3f, 1.6f), s.glowLevel, {
                                 when (it) { 0.4f -> "Faint"; 0.7f -> "Subtle"; 1f -> "Normal"; 1.3f -> "Strong"; else -> "Bold" }
@@ -559,10 +561,22 @@ internal fun Group(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun Hint(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+internal fun Hint(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.tuck(6.dp))
 
 @Composable
-internal fun Label(text: String) = Text(text, style = MaterialTheme.typography.bodyLarge)
+internal fun Label(text: String) = Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.tuck(4.dp))
+
+/**
+ * Items in a group are spaced evenly; a hint or a label belongs to the control next to it, so
+ * this pulls it [by] closer to the item above without leaving a gap below.
+ */
+internal fun Modifier.tuck(by: androidx.compose.ui.unit.Dp) = this.then(
+    Modifier.layout { m, c ->
+        val p = m.measure(c)
+        val dy = by.roundToPx()
+        layout(p.width, (p.height - dy).coerceAtLeast(0)) { p.place(0, -dy) }
+    }
+)
 
 @Composable
 internal fun LinkText(text: String, onClick: () -> Unit) =
@@ -570,12 +584,18 @@ internal fun LinkText(text: String, onClick: () -> Unit) =
 
 @Composable
 internal fun Toggle(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    // Same height whether or not there's a subtitle; the switch's extra touch padding is dropped
+    // (the whole row is tappable instead) so rows line up with the other controls.
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).bouncyClickable(pressedScale = 0.99f, enabled = enabled) { onChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) Palette.Text else Palette.TextFaint)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
         }
         Spacer(Modifier.width(12.dp))
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified) {
         Switch(
             checked = checked,
             onCheckedChange = onChange,
@@ -588,6 +608,7 @@ internal fun Toggle(title: String, subtitle: String?, checked: Boolean, enabled:
                 uncheckedBorderColor = Palette.Haze,
             ),
         )
+        }
     }
 }
 
@@ -615,6 +636,7 @@ private fun <T> Steps(title: String, values: List<T>, current: T, label: (T) -> 
             Text(label(values[index]), style = MaterialTheme.typography.titleSmall, color = Palette.Coral)
         }
         Slider(
+            modifier = Modifier.height(32.dp),
             value = index.toFloat(),
             onValueChange = { onChange(values[it.toInt().coerceIn(0, values.lastIndex)]) },
             valueRange = 0f..values.lastIndex.toFloat(),
@@ -698,7 +720,7 @@ internal fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(r(14)))
-            .background(Palette.Text.copy(alpha = 0.05f))
+            .background(Palette.glass(0.05f))
             .bouncyClickable(pressedScale = 0.97f, onClick = onClick)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -863,7 +885,7 @@ private fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
                 Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .then(if (site.type != "ARCHIVE") Modifier.background(Palette.Text.copy(alpha = 0.07f)).bouncyClickable { editing = site } else Modifier),
+                    .then(if (site.type != "ARCHIVE") Modifier.background(Palette.glass(0.07f)).bouncyClickable { editing = site } else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -975,7 +997,7 @@ private fun SiteEditor(
                         val copy = copyTextFn()
                         LinkText("Copy diagnostics") { copy(all) }
                         Column(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(r(10))).background(Palette.Text.copy(alpha = 0.05f)).padding(8.dp),
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(r(10))).background(Palette.glass(0.05f)).padding(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             requests.take(120).forEach {
@@ -1026,7 +1048,7 @@ private fun CookieHelp() {
     LinkText(if (open) "Hide cookie help" else "How do I get my cookie?") { open = !open }
     if (!open) return
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(r(14))).background(Palette.Text.copy(alpha = 0.05f)).padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(r(14))).background(Palette.glass(0.05f)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text("A cookie lets the app search a private tracker as you, while you're logged in.", style = MaterialTheme.typography.bodySmall, color = Palette.Text)

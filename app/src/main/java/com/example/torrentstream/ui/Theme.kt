@@ -48,10 +48,10 @@ object ThemeState {
     /** Text weight of headings: BOLD (default) or LIGHT. */
     var headings by mutableStateOf("BOLD")
     var forceDark by mutableStateOf(false)
-    /** "Solid search bars" setting. */
-    var solidSearch by mutableStateOf(false)
+    /** "Opaque buttons" setting: buttons, chips and search bars get solid backgrounds. */
+    var opaqueButtons by mutableStateOf(true)
     /** Search bars are solid when asked, and always in Vaporwave (its busy backdrop hurts legibility). */
-    val opaqueSearch: Boolean get() = solidSearch || isVapor
+    val opaqueSearch: Boolean get() = opaqueButtons || isVapor
 
     val preset: ThemePreset get() = if (forceDark) Presets.getValue("DARK") else Presets[mode] ?: Presets.getValue("DARK")
     val isLight: Boolean get() = preset.light
@@ -63,7 +63,7 @@ object ThemeState {
 /** Corner radius scaled by the "Corners" setting. */
 fun r(base: Int): Dp = (base * ThemeState.corners).dp
 
-enum class Backdrop { AURORA, AERO, VAPOR, NONE }
+enum class Backdrop { AURORA, AERO, VAPOR, BOREALIS, ABYSS, MONSOON, LAVA, NONE }
 
 /**
  * A complete colour theme. [accent1]/[accent2] null = use the chosen accent colour.
@@ -103,6 +103,18 @@ val Presets: Map<String, ThemePreset> = linkedMapOf(
     "VAPOR" to ThemePreset("Vaporwave", false, 0xFF14082B, 0xFF221040, 0xFF2C1552, 0xFF4A2A7A, 0xFFFFFFFF, 0xFFE2C6FF, 0xFFB394DB,
         0xFFFF71CE, 0xFF01CDFE, mint = 0xFF05FFA1, amber = 0xFFFFFB96, sky = 0xFF01CDFE, backdrop = Backdrop.VAPOR,
         brand = listOf(0xFFFF71CE, 0xFFB967FF, 0xFF01CDFE)),
+    "BOREALIS" to ThemePreset("Northern lights", false, 0xFF050B14, 0xFF0C1624, 0xFF13213A, 0xFF22344F, 0xFFF2FAFF, 0xFFC6D6E8, 0xFF8EA3BE,
+        0xFF4DFFB4, 0xFFA27BFF, mint = 0xFF4DFFB4, amber = 0xFFFFD36E, sky = 0xFF5FD8FF, backdrop = Backdrop.BOREALIS,
+        brand = listOf(0xFF4DFFB4, 0xFF3FD8FF, 0xFFA27BFF)),
+    "ABYSS" to ThemePreset("Deep sea", false, 0xFF021018, 0xFF06202E, 0xFF0A2C3E, 0xFF14455C, 0xFFEFFCFF, 0xFFBFDDE6, 0xFF86AAB8,
+        0xFF2EE6D6, 0xFF3A8DFF, mint = 0xFF5CF2B0, amber = 0xFFFFD27A, sky = 0xFF6FD8FF, backdrop = Backdrop.ABYSS,
+        brand = listOf(0xFF2EE6D6, 0xFF1FB5E8, 0xFF3A8DFF)),
+    "MONSOON" to ThemePreset("Monsoon", false, 0xFF0D1117, 0xFF161C24, 0xFF1E2630, 0xFF2E3946, 0xFFF1F5FA, 0xFFC5CFDC, 0xFF8D99A8,
+        0xFF7FB8FF, 0xFF9AA8FF, mint = 0xFF6EE7B7, amber = 0xFFFFD166, sky = 0xFF7FB8FF, backdrop = Backdrop.MONSOON,
+        brand = listOf(0xFF7FB8FF, 0xFF5B8DEF, 0xFF9AA8FF)),
+    "LAVA" to ThemePreset("Lava lamp", false, 0xFF160A12, 0xFF22101C, 0xFF2E1525, 0xFF4A2238, 0xFFFFF3F7, 0xFFE9C6D4, 0xFFB78FA2,
+        0xFFFF6B35, 0xFFFF2E88, mint = 0xFF7CF29C, amber = 0xFFFFB13B, sky = 0xFF6FC8FF, backdrop = Backdrop.LAVA,
+        brand = listOf(0xFFFFB13B, 0xFFFF6B35, 0xFFFF2E88)),
     "AERO" to ThemePreset("Frutiger Aero", true, 0xFFE4F4FF, 0xD9FFFFFF, 0xFFF1FAFF, 0xFFB9DCF2, 0xFF0A2440, 0xFF2C5372, 0xFF4F7391,
         0xFF0A78C8, 0xFF1E9E3E, backdrop = Backdrop.AERO, brand = listOf(0xFF39B6FF, 0xFF0A78C8, 0xFF1E9E3E, 0xFF7ED957)),
     "SOLARIZED" to ThemePreset("Solarized light", true, 0xFFFDF6E3, 0xFFFFFBEF, 0xFFEEE8D5, 0xFFDDD6C1, 0xFF073642, 0xFF4F646B, 0xFF6F7F85,
@@ -169,6 +181,13 @@ object Palette {
 
     /** Fully opaque surface for pop-ups and sheets (cards can be see-through in some themes). */
     val Sheet get() = androidx.compose.ui.graphics.lerp(Ink, Color(p.night).copy(alpha = 1f), Color(p.night).alpha)
+
+    /**
+     * Background of buttons, chips and fields: a faint see-through tint, or (with "Opaque
+     * buttons" on) a solid surface with the same contrast, so busy backgrounds don't show through.
+     */
+    fun glass(alpha: Float): Color =
+        if (ThemeState.opaqueButtons) androidx.compose.ui.graphics.lerp(Sheet, Text, (alpha * 1.3f).coerceAtMost(0.3f)) else Text.copy(alpha = alpha)
 
     /** For scrims and badges drawn over artwork: the same in every theme. */
     val Scrim = Color(0xFF09090F)

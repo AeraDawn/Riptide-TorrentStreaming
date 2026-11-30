@@ -279,6 +279,173 @@ private fun AeroSky(modifier: Modifier, intensity: Float) {
     }
 }
 
+/** Northern lights: green and violet curtains rippling over a starry sky. */
+@Composable
+private fun BorealisSky(modifier: Modifier, intensity: Float) {
+    var t = 0.3f
+    if (!ThemeState.reduceMotion) {
+        val tr = rememberInfiniteTransition(label = "borealis")
+        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(30000, easing = LinearEasing), RepeatMode.Restart), label = "t").value
+    }
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val k = intensity.coerceIn(0f, 1f)
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF02060E).copy(alpha = k), Color(0xFF0A1830).copy(alpha = 0.8f * k), Color.Transparent), endY = h * 0.8f))
+        // Stars, twinkling.
+        for (i in 0 until 60) {
+            val sx = ((i * 7919) % 1000) / 1000f
+            val sy = ((i * 104729) % 1000) / 1000f * 0.55f
+            val tw = 0.5f + 0.5f * sin((t * 2 * PI * 6 + i * 1.7)).toFloat()
+            drawCircle(Color.White.copy(alpha = (0.25f + 0.5f * tw) * k), radius = 0.8f + (i % 3) * 0.5f, center = Offset(w * sx, h * sy))
+        }
+        // Curtains: vertical streaks along a wavy line, fading upward.
+        fun curtain(color: Color, base: Float, amp: Float, speed: Float, phase: Float, height: Float) {
+            val n = 48
+            for (i in 0 until n) {
+                val x = w * i / (n - 1)
+                val wave = sin((i / (n - 1f)) * 2 * PI * 1.5 + t * 2 * PI * speed + phase).toFloat()
+                val wave2 = sin((i / (n - 1f)) * 2 * PI * 3.2 - t * 2 * PI * speed * 1.3 + phase).toFloat()
+                val y = h * (base + amp * wave + amp * 0.35f * wave2)
+                val len = h * height * (0.7f + 0.3f * sin(i * 0.9 + t * 2 * PI * 2).toFloat())
+                val a = (0.18f + 0.12f * wave2) * k
+                drawRect(
+                    Brush.verticalGradient(listOf(Color.Transparent, color.copy(alpha = a), color.copy(alpha = a * 1.6f)), startY = y - len, endY = y),
+                    topLeft = Offset(x - w / n, y - len), size = androidx.compose.ui.geometry.Size(w / n * 2.2f, len),
+                )
+            }
+        }
+        curtain(Color(0xFF3DFFA8), 0.30f, 0.05f, 1f, 0f, 0.22f)
+        curtain(Color(0xFF8F6BFF), 0.24f, 0.04f, 0.7f, 2f, 0.16f)
+        curtain(Color(0xFF3FD8FF), 0.36f, 0.03f, 1.4f, 4f, 0.12f)
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.4f, endY = h))
+    }
+}
+
+/** Deep sea: sunbeams through the surface, shimmering caustics and drifting particles. */
+@Composable
+private fun AbyssSky(modifier: Modifier, intensity: Float) {
+    var t = 0.3f
+    if (!ThemeState.reduceMotion) {
+        val tr = rememberInfiniteTransition(label = "abyss")
+        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(24000, easing = LinearEasing), RepeatMode.Restart), label = "t").value
+    }
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val k = intensity.coerceIn(0f, 1f)
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF0C5C7A).copy(alpha = 0.9f * k), Color(0xFF063548).copy(alpha = 0.7f * k), Color.Transparent), endY = h * 0.85f))
+        // Light rays fanning down from the surface, swaying.
+        for (i in 0 until 7) {
+            val sway = sin(t * 2 * PI * 2 + i * 1.3).toFloat()
+            val x0 = w * (0.05f + i * 0.15f) + w * 0.03f * sway
+            val x1 = x0 + w * (0.12f + 0.05f * sway) - w * 0.08f
+            val beam = androidx.compose.ui.graphics.Path().apply {
+                moveTo(x0, 0f); lineTo(x0 + w * 0.06f, 0f); lineTo(x1 + w * 0.16f, h * 0.75f); lineTo(x1, h * 0.75f); close()
+            }
+            val a = (0.07f + 0.05f * sin(t * 2 * PI * 3 + i).toFloat()) * k
+            drawPath(beam, Brush.verticalGradient(listOf(Color(0xFFBFF6FF).copy(alpha = a), Color.Transparent), startY = 0f, endY = h * 0.75f))
+        }
+        // Caustic shimmer near the surface.
+        for (i in 0 until 14) {
+            val cx = w * (((i * 37) % 100) / 100f) + w * 0.04f * sin(t * 2 * PI * 4 + i).toFloat()
+            val cy = h * (0.03f + 0.12f * (((i * 53) % 100) / 100f))
+            val r = w * (0.05f + 0.03f * sin(t * 2 * PI * 5 + i * 2).toFloat())
+            drawCircle(Brush.radialGradient(listOf(Color(0xFFDFFFFF).copy(alpha = 0.12f * k), Color.Transparent), center = Offset(cx, cy), radius = r.coerceAtLeast(1f)), radius = r.coerceAtLeast(1f), center = Offset(cx, cy))
+        }
+        // Particles and small bubbles rising.
+        for (i in 0 until 26) {
+            val sx = ((i * 7919) % 1000) / 1000f
+            val prog = (t * (0.6f + (i % 5) * 0.2f) + ((i * 104729) % 1000) / 1000f) % 1f
+            val cx = w * sx + w * 0.015f * sin(prog * 8 * PI + i).toFloat()
+            val cy = h * (1.02f - prog * 1.05f)
+            val fade = (1f - kotlin.math.abs(prog - 0.5f) * 2f).coerceIn(0f, 1f) * k
+            if (i % 4 == 0) drawCircle(Color(0xFFCFFBFF).copy(alpha = 0.55f * fade), radius = 3f + (i % 3) * 2f, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2f))
+            else drawCircle(Color(0xFF9FEFFF).copy(alpha = 0.35f * fade), radius = 1.2f + (i % 3) * 0.6f, center = Offset(cx, cy))
+        }
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.45f, endY = h))
+    }
+}
+
+/** Monsoon: rain streaking down, ripples below and the odd far-off flash of lightning. */
+@Composable
+private fun MonsoonSky(modifier: Modifier, intensity: Float) {
+    var t = 0.3f
+    var slow = 0.5f
+    if (!ThemeState.reduceMotion) {
+        val tr = rememberInfiniteTransition(label = "monsoon")
+        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "rain").value
+        slow = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(17000, easing = LinearEasing), RepeatMode.Restart), label = "flash").value
+    }
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val k = intensity.coerceIn(0f, 1f)
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF26323F).copy(alpha = 0.9f * k), Color(0xFF151C25).copy(alpha = 0.7f * k), Color.Transparent), endY = h * 0.8f))
+        // Distant lightning: a brief double flash once per cycle.
+        val f = slow * 17f
+        val flash = when { f in 6.0f..6.12f -> 1f; f in 6.25f..6.4f -> 0.6f; else -> 0f }
+        if (flash > 0f) drawRect(Brush.verticalGradient(listOf(Color(0xFFDDE8FF).copy(alpha = 0.22f * flash * k), Color.Transparent), endY = h * 0.6f))
+        // Rain: three depths, slanted.
+        val slant = w * 0.04f
+        for (layer in 0 until 3) {
+            val count = 22 + layer * 12
+            val len = h * (0.05f - layer * 0.012f)
+            val speed = 1f + layer * 0.35f
+            val a = (0.28f - layer * 0.07f) * k
+            for (i in 0 until count) {
+                val sx = ((i * 7919 + layer * 331) % 1000) / 1000f
+                val off = ((i * 104729 + layer * 977) % 1000) / 1000f
+                val p = (t * speed + off) % 1f
+                val x = w * sx + slant * p
+                val y = h * (p * 1.1f - 0.05f)
+                drawLine(Color(0xFFBFD4EE).copy(alpha = a), Offset(x, y), Offset(x - slant * 0.15f, y - len), strokeWidth = 1.4f - layer * 0.3f)
+            }
+        }
+        // Ripples on a puddle line near the bottom of the glow.
+        for (i in 0 until 6) {
+            val p = (t * 0.7f + i / 6f) % 1f
+            val cx = w * (((i * 389) % 100) / 100f)
+            val cy = h * (0.62f + 0.05f * (i % 3))
+            drawOval(Color(0xFFBFD4EE).copy(alpha = 0.25f * (1f - p) * k), topLeft = Offset(cx - w * 0.06f * p, cy - h * 0.006f * p),
+                size = androidx.compose.ui.geometry.Size(w * 0.12f * p + 1f, h * 0.012f * p + 1f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2f))
+        }
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.5f, endY = h))
+    }
+}
+
+/** Lava lamp: warm blobs slowly rising, stretching and sinking. */
+@Composable
+private fun LavaSky(modifier: Modifier, intensity: Float) {
+    var t = 0.3f
+    if (!ThemeState.reduceMotion) {
+        val tr = rememberInfiniteTransition(label = "lava")
+        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(40000, easing = LinearEasing), RepeatMode.Restart), label = "t").value
+    }
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val k = intensity.coerceIn(0f, 1f)
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF3A0F24).copy(alpha = 0.9f * k), Color(0xFF240A18).copy(alpha = 0.6f * k), Color.Transparent), endY = h * 0.85f))
+        val colors = listOf(Color(0xFFFF6B35), Color(0xFFFF2E88), Color(0xFFFFB13B), Color(0xFFFF4D5E), Color(0xFFE040FB))
+        for (i in 0 until 7) {
+            val c = colors[i % colors.size]
+            // Each blob bobs up and down on its own slow cycle.
+            val phase = t * 2 * PI * (1 + i % 3) + i * 1.9
+            val cy = h * (0.42f - 0.32f * sin(phase).toFloat())
+            val cx = w * (0.12f + 0.76f * (((i * 61) % 100) / 100f)) + w * 0.05f * sin(phase * 0.5 + i).toFloat()
+            val r = w * (0.11f + 0.05f * ((i * 13) % 4))
+            // Squash and stretch with the direction of travel.
+            val stretch = 1f + 0.25f * kotlin.math.cos(phase).toFloat()
+            drawOval(
+                Brush.radialGradient(listOf(c.copy(alpha = 0.55f * k), c.copy(alpha = 0.25f * k), Color.Transparent), center = Offset(cx, cy), radius = r * 1.3f),
+                topLeft = Offset(cx - r / stretch, cy - r * stretch), size = androidx.compose.ui.geometry.Size(2 * r / stretch, 2 * r * stretch),
+            )
+        }
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.45f, endY = h))
+    }
+}
+
 /** Slowly drifting glow blobs: the app's signature background. */
 @Composable
 fun Aurora(modifier: Modifier = Modifier, intensity: Float = 1f) {
@@ -286,6 +453,13 @@ fun Aurora(modifier: Modifier = Modifier, intensity: Float = 1f) {
     @Suppress("NAME_SHADOWING") val intensity = intensity * ThemeState.glow
     if (ThemeState.isAero) { AeroSky(modifier, intensity); return }
     if (ThemeState.isVapor) { VaporSky(modifier, intensity); return }
+    when (ThemeState.preset.backdrop) {
+        Backdrop.BOREALIS -> { BorealisSky(modifier, intensity); return }
+        Backdrop.ABYSS -> { AbyssSky(modifier, intensity); return }
+        Backdrop.MONSOON -> { MonsoonSky(modifier, intensity); return }
+        Backdrop.LAVA -> { LavaSky(modifier, intensity); return }
+        else -> Unit
+    }
     if (ThemeState.isBlack) return // OLED: keep the background truly black
     var a = 0.35f
     var b = 0.6f
@@ -418,7 +592,7 @@ fun CircleIconButton(icon: ImageVector, contentDescription: String, modifier: Mo
         modifier
             .size(44.dp)
             .clip(CircleShape)
-            .background(Palette.Night.copy(alpha = 0.8f))
+            .background(if (ThemeState.opaqueButtons) Palette.Sheet else Palette.Night.copy(alpha = 0.8f))
             .border(1.dp, Palette.Text.copy(alpha = 0.1f), CircleShape)
             .bouncyClickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -471,7 +645,7 @@ fun GhostButton(text: String, icon: ImageVector? = null, modifier: Modifier = Mo
         modifier
             .height(52.dp)
             .clip(RoundedCornerShape(r(16)))
-            .background(Palette.Text.copy(alpha = 0.07f))
+            .background(Palette.glass(0.07f))
             .border(1.dp, Palette.Text.copy(alpha = 0.1f), RoundedCornerShape(r(16)))
             .bouncyClickable(onClick = onClick)
             .padding(horizontal = 16.dp),
@@ -557,7 +731,7 @@ private fun Badge(content: @Composable () -> Unit) {
     Row(
         Modifier
             .clip(RoundedCornerShape(r(10)))
-            .background(Palette.Text.copy(alpha = 0.07f))
+            .background(Palette.glass(0.07f))
             .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(10)))
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,

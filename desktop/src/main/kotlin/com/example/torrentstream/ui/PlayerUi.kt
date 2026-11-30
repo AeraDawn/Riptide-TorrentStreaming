@@ -776,7 +776,7 @@ private fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
                     .weight(1f)
                     .height(44.dp)
                     .clip(RoundedCornerShape(r(14)))
-                    .background(Palette.Text.copy(alpha = 0.12f))
+                    .background(Palette.glass(0.12f))
                     .bouncyClickable { cancelled = true; c.playNext() },
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -1029,7 +1029,7 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
                         Modifier
                             .align(Alignment.CenterEnd)
                             .clip(CircleShape)
-                            .background(Palette.Text.copy(alpha = 0.08f))
+                            .background(Palette.glass(0.08f))
                             .bouncyClickable { onStopped(CastManager.stop()) }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,

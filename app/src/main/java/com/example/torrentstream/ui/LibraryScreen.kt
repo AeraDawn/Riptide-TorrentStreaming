@@ -315,7 +315,7 @@ private fun SearchField(value: String, focus: androidx.compose.ui.focus.FocusReq
             .fillMaxWidth()
             .height(50.dp)
             .clip(RoundedCornerShape(r(16)))
-            .background(if (ThemeState.opaqueSearch) Palette.Sheet else Palette.Text.copy(alpha = 0.07f))
+            .background(if (ThemeState.opaqueSearch) Palette.Sheet else Palette.glass(0.07f))
             .border(1.dp, if (ThemeState.opaqueSearch) Palette.Haze else Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(16)))
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -354,7 +354,7 @@ private fun KindSwitch(selected: String, modifier: Modifier = Modifier, onSelect
         modifier
             .height(44.dp)
             .clip(RoundedCornerShape(r(14)))
-            .background(Palette.Text.copy(alpha = 0.07f))
+            .background(Palette.glass(0.07f))
             .padding(4.dp)
     ) {
         val segment = maxWidth / options.size
@@ -412,7 +412,7 @@ private fun SortButton(sort: SortBy, onSelect: (SortBy) -> Unit) {
 
 @Composable
 fun Chip(label: String, selected: Boolean, icon: ImageVector? = null, onClick: () -> Unit) {
-    val bg = if (selected) BrandGradientH else Brush.linearGradient(listOf(Palette.Text.copy(alpha = 0.07f), Palette.Text.copy(alpha = 0.07f)))
+    val bg = if (selected) BrandGradientH else Brush.linearGradient(listOf(Palette.glass(0.07f), Palette.glass(0.07f)))
     Row(
         Modifier
             .height(34.dp)
