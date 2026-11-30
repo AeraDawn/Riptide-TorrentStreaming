@@ -780,7 +780,7 @@ private fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () -> 
         Spacer(Modifier.height(8.dp))
         when (panel) {
             SidePanel.SPEED -> listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { s ->
-                OptionRow(if (s == 1f) "Normal" else "$s×", selected = c.speed == s) { c.setSpeed(s) }
+                OptionRow(if (s == 1f) "Normal" else "$s×", selected = c.speed == s) { c.changeSpeed(s) }
             }
             SidePanel.TRACKS -> {
                 @Suppress("UNUSED_VARIABLE") val version = c.tracksVersion // recompose when tracks change

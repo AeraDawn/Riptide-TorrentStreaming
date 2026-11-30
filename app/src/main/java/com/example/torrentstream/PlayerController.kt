@@ -158,7 +158,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
 
     fun seekTo(ms: Long) = player.seekTo(ms)
 
-    fun setSpeed(value: Float) {
+    fun changeSpeed(value: Float) {
         player.setPlaybackSpeed(value)
         speed = value
     }
