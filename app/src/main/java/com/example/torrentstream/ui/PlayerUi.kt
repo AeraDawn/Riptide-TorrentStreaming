@@ -170,7 +170,11 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
 
     val castState by CastManager.state.collectAsState()
     val casting = castState is CastManager.State.Casting || castState is CastManager.State.Connecting
-    LaunchedEffect(castState) { if (castState is CastManager.State.Casting) c.player.pause() }
+    // Pause the phone the moment a cast begins (while the TV connects, too), so it never
+    // plays on both screens or keeps going while the TV gets ready.
+    LaunchedEffect(castState) {
+        if (castState is CastManager.State.Casting || castState is CastManager.State.Connecting) c.player.pause()
+    }
 
     val buffering = c.playbackState == Player.STATE_BUFFERING || c.playbackState == Player.STATE_IDLE
     val showUi = controls && !c.locked
@@ -920,6 +924,7 @@ private fun CastPicker(c: PlayerController, onClose: () -> Unit) {
                     if (media == null) {
                         problem = "Connect your phone to the same Wi-Fi as the TV to cast."
                     } else {
+                        c.player.pause()
                         CastManager.cast(context, d, media)
                         onClose()
                     }
