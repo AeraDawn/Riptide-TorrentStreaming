@@ -84,7 +84,12 @@ val LocalNavScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
  * details page, so switching between tabs (Home, Shows, Movies) doesn't send every poster
  * flying across the screen; only the one you opened glides back.
  */
-object PosterFlight { var from by androidx.compose.runtime.mutableStateOf("") }
+object PosterFlight {
+    private val state = androidx.compose.runtime.mutableStateOf("")
+    var from: String
+        get() = state.value
+        set(v) { state.value = v }
+}
 val LocalPosterGroup = compositionLocalOf { "" }
 
 /** Lets a poster fly between the library grid and the details page. */
