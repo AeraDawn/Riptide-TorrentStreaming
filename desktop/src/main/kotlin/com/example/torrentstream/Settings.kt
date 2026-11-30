@@ -30,6 +30,12 @@ data class AppSettings(
     val cornerScale: Float = 1f,
     val headingStyle: String = "BOLD",
     val opaqueButtons: Boolean = true,
+    /** Animated background: AUTO (the theme's own) or a Backdrop name. */
+    val backgroundStyle: String = "AUTO",
+    /** CLASSIC, WAVE, SHIMMER, NEON or DOTS. */
+    val seekBarStyle: String = "CLASSIC",
+    /** While casting, dim the phone to a black screen after this many idle seconds (0 = never). */
+    val castDimSeconds: Int = 15,
     /** Torrent search through the user's own Jackett or Prowlarr. */
     val searchBackend: String = "JACKETT",
     val searchUrl: String = "",
@@ -176,7 +182,7 @@ data class AppSettings(
     fun toJson(): String = JSONObject().apply {
         put("themeMode", themeMode); put("accent", accent); put("reduceMotion", reduceMotion)
         put("auroraGlow", auroraGlow); put("customHue", customHue); put("glowLevel", glowLevel.toDouble())
-        put("fontStyle", fontStyle); put("textScale", textScale.toDouble()); put("cornerScale", cornerScale.toDouble()); put("headingStyle", headingStyle); put("opaqueButtons", opaqueButtons)
+        put("fontStyle", fontStyle); put("textScale", textScale.toDouble()); put("cornerScale", cornerScale.toDouble()); put("headingStyle", headingStyle); put("opaqueButtons", opaqueButtons); put("backgroundStyle", backgroundStyle); put("seekBarStyle", seekBarStyle); put("castDimSeconds", castDimSeconds)
         put("searchBackend", searchBackend); put("searchUrl", searchUrl); put("searchApiKey", searchApiKey)
         put("searchDisabled", searchDisabled); put("searchVideoOnly", searchVideoOnly); put("searchMinSeeders", searchMinSeeders)
         put("searchSites", searchSites)
@@ -218,6 +224,9 @@ data class AppSettings(
                 cornerScale = j.optDouble("cornerScale", d.cornerScale.toDouble()).toFloat(),
                 headingStyle = j.optString("headingStyle", d.headingStyle),
                 opaqueButtons = j.optBoolean("opaqueButtons", d.opaqueButtons),
+                backgroundStyle = j.optString("backgroundStyle", d.backgroundStyle),
+                seekBarStyle = j.optString("seekBarStyle", d.seekBarStyle),
+                castDimSeconds = j.optInt("castDimSeconds", d.castDimSeconds),
                 searchBackend = j.optString("searchBackend", d.searchBackend),
                 searchUrl = j.optString("searchUrl", d.searchUrl),
                 searchApiKey = j.optString("searchApiKey", d.searchApiKey),
@@ -347,5 +356,6 @@ object Settings {
         ThemeState.corners = s.cornerScale
         ThemeState.headings = s.headingStyle
         ThemeState.opaqueButtons = s.opaqueButtons
+        ThemeState.background = s.backgroundStyle
     }
 }

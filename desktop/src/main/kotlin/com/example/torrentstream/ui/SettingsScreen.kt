@@ -263,7 +263,18 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
             when (section) {
                 SettingsSection.APPEARANCE -> {
                     Group("Theme") {
-                        ThemePicker(s.themeMode) { preview(s.copy(themeMode = it)) }
+                        ThemePicker(s.themeMode) { mode ->
+                            // Themes with their own background (Frutiger Aero, Vaporwave…) bring it along;
+                            // a background that came with the previous theme goes back to the default.
+                            val own = Presets[mode]?.backdrop?.takeIf { it != Backdrop.AURORA && it != Backdrop.NONE }?.name
+                            val previousOwn = Presets[s.themeMode]?.backdrop?.name
+                            val bg = when {
+                                own != null -> own
+                                s.backgroundStyle == previousOwn -> "AUTO"
+                                else -> s.backgroundStyle
+                            }
+                            preview(s.copy(themeMode = mode, backgroundStyle = bg))
+                        }
                         Hint("OLED black is true black throughout (no glow), so OLED pixels switch off. Frutiger Aero brings back glossy glass, sky and bubbles; Vaporwave is neon pink and cyan over a retro grid. Themes ignore the system's light/dark setting, and the player follows the theme too.")
                     }
                     Group("Accent colour") {
@@ -290,7 +301,17 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                     }
                     Group("Motion & effects") {
                         Toggle("Reduce motion", "Turns off drifting backgrounds, slow zooms and fly-in animations.", s.reduceMotion) { preview(s.copy(reduceMotion = it)) }
-                        Toggle("Background effect", "The theme's backdrop: glow, sky, or retro grid.", s.auroraGlow) { preview(s.copy(auroraGlow = it)) }
+                        Toggle("Animated background", "Moving backdrop behind the screens, in the theme's colours.", s.auroraGlow) { preview(s.copy(auroraGlow = it)) }
+                        if (s.auroraGlow) {
+                            Label("Background")
+                            Choice(
+                                listOf(
+                                    "AUTO" to "Match theme", "AURORA" to "Glow", "AERO" to "Aero sky", "VAPOR" to "Retro grid",
+                                    "BOREALIS" to "Northern lights", "ABYSS" to "Deep sea", "MONSOON" to "Rain", "LAVA" to "Lava lamp",
+                                ),
+                                s.backgroundStyle,
+                            ) { preview(s.copy(backgroundStyle = it)) }
+                        }
                         Toggle("Opaque buttons", "Solid backgrounds for buttons, chips and search bars, so busy or bright themes don't show through and clash.", s.opaqueButtons) { preview(s.copy(opaqueButtons = it)) }
                         if (s.auroraGlow) {
                             Steps("Effect strength", listOf(0.4f, 0.7f, 1f, 1.3f, 1.6f), s.glowLevel, {
@@ -330,11 +351,19 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                         Hint("Space or K: play/pause · ← →: skip · ↑ ↓: volume · F or double-click: full screen · M: mute · C: subtitles · Esc: back")
                         Steps("Hide controls after", listOf(2, 3, 4, 6, 8, 12), s.controlsTimeoutSec, { "${it}s" }) { s = s.copy(controlsTimeoutSec = it) }
                         Toggle("Show download speed & peers", "The torrent info under the play button.", s.showPlayerStats) { s = s.copy(showPlayerStats = it) }
+                        Label("Seek bar")
+                        Choice(
+                            listOf("CLASSIC" to "Classic", "WAVE" to "Wave", "SHIMMER" to "Shimmer", "NEON" to "Neon", "DOTS" to "Dots"),
+                            s.seekBarStyle,
+                        ) { s = s.copy(seekBarStyle = it) }
+                        SeekBarPreview(s.seekBarStyle)
                     }
                     Group("Casting") {
                         Label("Convert for the TV")
                         Choice(listOf("AUTO" to "When needed", "ALWAYS" to "Always", "NEVER" to "Never"), s.castConvert) { s = s.copy(castConvert = it) }
                         Hint("Apple TVs and most Chromecasts can't play MKV, x265 or DTS. Converting re-encodes the video on this PC as it plays, so any file works, with a few seconds' delay.")
+                        Steps("Dim screen while casting", listOf(0, 10, 15, 30, 60, 120, 300), s.castDimSeconds, { if (it == 0) "Never" else if (it >= 60) "${it / 60} min" else "${it}s" }) { s = s.copy(castDimSeconds = it) }
+                        Hint("After this long without a touch, the phone fades to a black screen that saves battery. Tap to wake it.")
                         Label("Converted quality")
                         Choice(listOf("1080" to "1080p", "720" to "720p (lighter on the PC)"), s.castQuality) { s = s.copy(castQuality = it) }
                         Steps("Converted audio timing", listOf(-600, -400, -250, -150, -75, 0, 75, 150, 250, 400, 600), s.castAudioOffsetMs,

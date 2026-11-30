@@ -186,7 +186,7 @@ fun main(args: Array<String>) {
             val ink = Palette.Ink
             LaunchedEffect(light, ink) { WindowsTitleBar.style(window, dark = !light, color = ink) }
 
-            AppTheme { StreamApp() }
+            AppTheme { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { StreamApp(); com.example.torrentstream.ui.LaunchIntro() } }
         }
     }
 }

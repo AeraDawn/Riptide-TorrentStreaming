@@ -107,7 +107,10 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
-                StreamApp()
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+                    StreamApp()
+                    com.example.torrentstream.ui.LaunchIntro()
+                }
                 crashReport?.let { report -> CrashDialog(report) { crashReport = null } }
             }
         }

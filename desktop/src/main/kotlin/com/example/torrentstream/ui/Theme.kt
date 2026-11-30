@@ -57,6 +57,10 @@ object ThemeState {
     val isLight: Boolean get() = preset.light
     val isAero: Boolean get() = preset.backdrop == Backdrop.AERO
     val isVapor: Boolean get() = preset.backdrop == Backdrop.VAPOR
+    /** Chosen background animation ("AUTO" = the theme's own). */
+    var background by mutableStateOf("AUTO")
+    /** The background actually drawn. */
+    val backdrop: Backdrop get() = if (background == "AUTO") preset.backdrop else runCatching { Backdrop.valueOf(background) }.getOrDefault(preset.backdrop)
     val isBlack: Boolean get() = preset.backdrop == Backdrop.NONE && mode == "BLACK"
 }
 
@@ -115,6 +119,9 @@ val Presets: Map<String, ThemePreset> = linkedMapOf(
     "LAVA" to ThemePreset("Lava lamp", false, 0xFF160A12, 0xFF22101C, 0xFF2E1525, 0xFF4A2238, 0xFFFFF3F7, 0xFFE9C6D4, 0xFFB78FA2,
         0xFFFF6B35, 0xFFFF2E88, mint = 0xFF7CF29C, amber = 0xFFFFB13B, sky = 0xFF6FC8FF, backdrop = Backdrop.LAVA,
         brand = listOf(0xFFFFB13B, 0xFFFF6B35, 0xFFFF2E88)),
+    "AERO_DARK" to ThemePreset("Aero night", false, 0xFF061726, 0xD90E2A40, 0xFF12324C, 0xFF2A5577, 0xFFF0FAFF, 0xFFC0DCF0, 0xFF88A9C4,
+        0xFF39B6FF, 0xFF5BD66A, mint = 0xFF7ED957, amber = 0xFFFFD45C, sky = 0xFF6FD0FF, backdrop = Backdrop.AERO,
+        brand = listOf(0xFF39B6FF, 0xFF0A78C8, 0xFF1E9E3E, 0xFF7ED957)),
     "AERO" to ThemePreset("Frutiger Aero", true, 0xFFE4F4FF, 0xD9FFFFFF, 0xFFF1FAFF, 0xFFB9DCF2, 0xFF0A2440, 0xFF2C5372, 0xFF4F7391,
         0xFF0A78C8, 0xFF1E9E3E, backdrop = Backdrop.AERO, brand = listOf(0xFF39B6FF, 0xFF0A78C8, 0xFF1E9E3E, 0xFF7ED957)),
     "SOLARIZED" to ThemePreset("Solarized light", true, 0xFFFDF6E3, 0xFFFFFBEF, 0xFFEEE8D5, 0xFFDDD6C1, 0xFF073642, 0xFF4F646B, 0xFF6F7F85,

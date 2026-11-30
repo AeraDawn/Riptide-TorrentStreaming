@@ -149,6 +149,12 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
     val replayIcon = when (prefs.skipSeconds) { 5 -> Icons.Rounded.Replay5; 30 -> Icons.Rounded.Replay30; else -> Icons.Rounded.Replay10 }
     val forwardIcon = when (prefs.skipSeconds) { 5 -> Icons.Rounded.Forward5; 30 -> Icons.Rounded.Forward30; else -> Icons.Rounded.Forward10 }
 
+    LaunchedEffect(Unit) {
+        if (ThemeState.reduceMotion) { PlayerIntro.progress = 1f; return@LaunchedEffect }
+        PlayerIntro.progress = 0f
+        androidx.compose.animation.core.animate(0f, 1f, animationSpec = tween(1100, easing = androidx.compose.animation.core.LinearEasing)) { v, _ -> PlayerIntro.progress = v }
+    }
+
     LaunchedEffect(controls, poked, c.isPlaying, panel) {
         if (controls && c.isPlaying && panel == null) {
             delay(prefs.controlsTimeoutSec * 1000L)
@@ -408,6 +414,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
 private fun TopBar(c: PlayerController, onBack: () -> Unit, onCast: () -> Unit, onLock: () -> Unit) {
     Row(
         Modifier
+            .introFade(0.5f)
             .fillMaxWidth()
             .safeDrawingPadding()
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -447,7 +454,7 @@ private fun BottomBar(
             .safeDrawingPadding()
             .padding(horizontal = 20.dp, vertical = 6.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.introFade(0.45f), verticalAlignment = Alignment.CenterVertically) {
             Text(formatDuration(position), color = Color.White, style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.weight(1f))
             Text(
@@ -513,24 +520,19 @@ private fun TorrentSeekBar(
         contentAlignment = Alignment.CenterStart,
     ) {
         val barWidth = maxWidth
-        Canvas(Modifier.fillMaxSize()) {
-            val y = size.height / 2
-            val t = thickness.toPx()
-            val r = t / 2
-            val radius = CornerRadius(r)
-            drawRoundRect(Color.White.copy(alpha = 0.16f), Offset(0f, y - r), Size(size.width, t), radius)
-            if (pieces.isNotEmpty()) {
-                val seg = size.width / pieces.size
-                pieces.forEachIndexed { i, have ->
-                    if (have) drawRect(Palette.Sky.copy(alpha = 0.38f), Offset(i * seg, y - r), Size(seg + 0.6f, t))
-                }
+        val style = Settings.current.seekBarStyle
+        val phase = rememberSeekPhase(style)
+        val fg = videoFg()
+        Canvas(
+            Modifier.fillMaxSize().graphicsLayer {
+                // Intro: folds out from the middle.
+                val p = PlayerIntro.stage(0.05f, 0.6f)
+                scaleX = p
+                alpha = (p * 2.5f).coerceAtMost(1f)
             }
+        ) {
             val bf = if (duration > 0) (buffered.toFloat() / duration).coerceIn(0f, 1f) else 0f
-            drawRoundRect(Color.White.copy(alpha = 0.38f), Offset(0f, y - r), Size(size.width * bf, t), radius)
-            drawRoundRect(Brush.horizontalGradient(listOf(Palette.Coral, Palette.Violet)), Offset(0f, y - r), Size(size.width * fraction, t), radius)
-            val x = size.width * fraction
-            if (dragging) drawCircle(Palette.Coral.copy(alpha = 0.35f), thumb.toPx() * 2f, Offset(x, y))
-            drawCircle(Color.White, thumb.toPx(), Offset(x, y))
+            drawSeekBar(style, fraction, bf, pieces, thickness.toPx(), thumb.toPx(), dragging, phase, fg)
         }
         if (dragging && duration > 0) {
             Text(
@@ -553,9 +555,10 @@ private fun TorrentSeekBar(
 private fun PillButton(label: String, icon: ImageVector, highlight: Boolean = false, onClick: () -> Unit) {
     Row(
         Modifier
+            .introFade(0.55f)
             .height(38.dp)
             .clip(CircleShape)
-            .background(if (highlight) BrandGradientH else Brush.linearGradient(listOf(videoFg().copy(alpha = 0.12f), videoFg().copy(alpha = 0.12f))))
+            .background(if (highlight) BrandGradientH else if (ThemeState.opaqueButtons) Brush.linearGradient(listOf(Palette.Sheet, Palette.Sheet)) else Brush.linearGradient(listOf(videoFg().copy(alpha = 0.12f), videoFg().copy(alpha = 0.12f))))
             .bouncyClickable(onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -570,7 +573,24 @@ private fun PillButton(label: String, icon: ImageVector, highlight: Boolean = fa
 @Composable
 private fun PlayPauseButton(playing: Boolean, buffering: Boolean, ended: Boolean, onClick: () -> Unit) {
     val p by animateFloatAsState(if (playing) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 560f), label = "morph")
-    Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+    val unravel = PlayerIntro.stage(0f, 0.55f)
+    Box(
+        Modifier.size(96.dp).graphicsLayer {
+            // Intro: spins open from nothing, with a ring drawing itself around it.
+            rotationZ = -270f * (1f - unravel)
+            scaleX = 0.2f + 0.8f * unravel
+            scaleY = 0.2f + 0.8f * unravel
+            alpha = (unravel * 3f).coerceAtMost(1f)
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (unravel < 1f) Canvas(Modifier.fillMaxSize()) {
+            drawArc(
+                Brush.sweepGradient(listOf(Palette.Coral, Palette.Violet, Palette.Coral)), -90f, 360f * unravel, false,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                alpha = 1f - PlayerIntro.stage(0.45f, 0.75f),
+            )
+        }
         if (buffering) LoadingRing(Modifier.fillMaxSize())
         Box(
             Modifier
@@ -639,9 +659,10 @@ private fun SpinButton(icon: ImageVector, description: String, direction: Float,
     val rotation = remember { Animatable(0f) }
     Box(
         Modifier
+            .introFade(0.4f)
             .size(60.dp)
             .clip(CircleShape)
-            .background(videoFg().copy(alpha = 0.1f))
+            .background(if (ThemeState.opaqueButtons) Palette.Sheet else videoFg().copy(alpha = 0.1f))
             .bouncyClickable(pressedScale = 0.85f) {
                 onClick()
                 scope.launch {
@@ -953,11 +974,21 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
     val t = rememberInfiniteTransition(label = "cast")
     val pulse by t.animateFloat(0.85f, 1.1f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "p")
 
+    var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
     CompositionLocalProvider(LocalOverVideo provides false) {
     Box(
         Modifier
             .fillMaxSize()
             .background(Palette.Ink)
+            .pointerInput(Unit) {
+                // Any touch counts as activity (without stopping the touch reaching the buttons).
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        lastTouch = System.currentTimeMillis()
+                    }
+                }
+            }
             .pointerInput(Unit) { detectTapGestures { } }
     ) {
         NetImage(c.media?.backdropUrl ?: c.media?.posterUrl, Modifier.fillMaxSize().graphicsLayer { alpha = 0.35f })
@@ -1041,6 +1072,7 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
                 }
             }
         }
+        CastDimLayer(c, position, duration, device?.name, lastTouch) { lastTouch = System.currentTimeMillis() }
     }
     }
 }
@@ -1096,6 +1128,84 @@ object PlayerToasts {
     fun show(text: String) { message.value = System.nanoTime() to text }
 }
 
+
+/**
+ * The player's opening animation, 0 → 1: the seek bar folds out from the middle, the play button
+ * unravels, then the other controls fade in. Runs once each time the player opens.
+ */
+internal object PlayerIntro {
+    var progress by androidx.compose.runtime.mutableFloatStateOf(1f)
+    /** Progress of one part of the intro, eased, from [start] to [end] of the whole. */
+    fun stage(start: Float, end: Float): Float {
+        val x = ((progress - start) / (end - start)).coerceIn(0f, 1f)
+        return 1f - (1f - x) * (1f - x) * (1f - x)
+    }
+}
+
+/** Fades a control in during the intro, starting at [start] of it. */
+private fun Modifier.introFade(start: Float): Modifier = this.graphicsLayer {
+    val a = PlayerIntro.stage(start, (start + 0.35f).coerceAtMost(1f))
+    alpha = a
+    translationY = (1f - a) * 12.dp.toPx()
+}
+
+/**
+ * While casting the phone is just a remote: after [CastDim] idle seconds it fades to a black,
+ * battery-friendly screen (dark pixels, low brightness, slowly drifting text so nothing burns in).
+ * Any tap wakes it.
+ */
+@Composable
+private fun CastDimLayer(c: PlayerController, position: Long, duration: Long, deviceName: String?, lastTouch: Long, onWake: () -> Unit) {
+    val after = Settings.current.castDimSeconds
+    var dimmed by remember { mutableStateOf(false) }
+    LaunchedEffect(lastTouch, after) {
+        dimmed = false
+        if (after > 0) { delay(after * 1000L); dimmed = true }
+    }
+    DimBrightness(dimmed)
+    AnimatedVisibility(dimmed, enter = fadeIn(tween(1200)), exit = fadeOut(tween(250))) {
+        var drift by remember { mutableStateOf(Offset.Zero) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(20_000)
+                drift = Offset((-40..40).random().toFloat(), (-60..60).random().toFloat())
+            }
+        }
+        val dx by animateFloatAsState(drift.x, tween(4000), label = "dx")
+        val dy by animateFloatAsState(drift.y, tween(4000), label = "dy")
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .pointerInput(Unit) { detectTapGestures { onWake() } },
+            contentAlignment = Alignment.Center,
+        ) {
+            val dim = Color(0xFF6A6A72)
+            Column(
+                Modifier.offset(dx.dp, dy.dp).widthIn(max = 420.dp).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Rounded.CastConnected, null, tint = dim, modifier = Modifier.size(26.dp))
+                Text(c.title, color = dim, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                c.subtitle?.let { Text(it, color = dim.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                Box(Modifier.fillMaxWidth().height(2.dp).clip(CircleShape).background(Color(0xFF1C1C22))) {
+                    val f = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+                    Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(Palette.Coral.copy(alpha = 0.45f)))
+                }
+                Text(
+                    "${formatDuration(position)} / ${if (duration > 0) formatDuration(duration) else "--:--"}" + (deviceName?.let { "  ·  $it" } ?: ""),
+                    color = dim.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium,
+                )
+                Text("Tap to wake", color = dim.copy(alpha = 0.45f), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+/** Desktop screens manage their own brightness. */
+@Composable
+private fun DimBrightness(@Suppress("UNUSED_PARAMETER") dim: Boolean) = Unit
 
 /** False where player widgets sit on a themed surface (the casting screen) instead of on video. */
 private val LocalOverVideo = androidx.compose.runtime.compositionLocalOf { true }
