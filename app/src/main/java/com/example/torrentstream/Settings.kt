@@ -80,6 +80,11 @@ data class AppSettings(
     val audioLanguage: String = "",
     val subtitleLanguage: String = "",
     val subtitlesOn: Boolean = false,
+    /** Look for subtitles online when a video has none in your language. */
+    val autoSubtitles: Boolean = true,
+    val openSubtitlesKey: String = "",
+    val openSubtitlesUser: String = "",
+    val openSubtitlesPassword: String = "",
     val subtitleScale: Float = 1f,
     val subtitleBackground: Boolean = false,
     /** WHITE or YELLOW. */
@@ -191,6 +196,8 @@ data class AppSettings(
         put("showPlayerStats", showPlayerStats); put("preferFfmpegAudio", preferFfmpegAudio); put("bufferSeconds", bufferSeconds)
         put("castConvert", castConvert); put("castQuality", castQuality); put("castAudioOffsetMs", castAudioOffsetMs); put("pauseOtherAudio", pauseOtherAudio)
         put("audioLanguage", audioLanguage); put("subtitleLanguage", subtitleLanguage); put("subtitlesOn", subtitlesOn)
+        put("autoSubtitles", autoSubtitles); put("openSubtitlesKey", openSubtitlesKey)
+        put("openSubtitlesUser", openSubtitlesUser); put("openSubtitlesPassword", openSubtitlesPassword)
         put("subtitleScale", subtitleScale.toDouble()); put("subtitleBackground", subtitleBackground); put("subtitleColor", subtitleColor)
         put("readaheadMb", readaheadMb); put("sequential", sequential); put("prioritizeEdges", prioritizeEdges)
         put("maxConnections", maxConnections); put("maxConnectionsPerTorrent", maxConnectionsPerTorrent)
@@ -252,6 +259,10 @@ data class AppSettings(
                 audioLanguage = j.optString("audioLanguage", d.audioLanguage),
                 subtitleLanguage = j.optString("subtitleLanguage", d.subtitleLanguage),
                 subtitlesOn = j.optBoolean("subtitlesOn", d.subtitlesOn),
+                autoSubtitles = j.optBoolean("autoSubtitles", d.autoSubtitles),
+                openSubtitlesKey = j.optString("openSubtitlesKey", d.openSubtitlesKey),
+                openSubtitlesUser = j.optString("openSubtitlesUser", d.openSubtitlesUser),
+                openSubtitlesPassword = j.optString("openSubtitlesPassword", d.openSubtitlesPassword),
                 subtitleScale = j.optDouble("subtitleScale", d.subtitleScale.toDouble()).toFloat(),
                 subtitleBackground = j.optBoolean("subtitleBackground", d.subtitleBackground),
                 subtitleColor = j.optString("subtitleColor", d.subtitleColor),
@@ -331,7 +342,10 @@ object Settings {
         TorrentEngine.applySettings(clean)
     }
 
-    fun reset() = update(AppSettings(omdbKey = current.omdbKey))
+    fun reset() = update(AppSettings(
+        omdbKey = current.omdbKey, openSubtitlesKey = current.openSubtitlesKey,
+        openSubtitlesUser = current.openSubtitlesUser, openSubtitlesPassword = current.openSubtitlesPassword,
+    ))
 
     /** Use these settings for a moment without saving (e.g. to test a search connection). */
     fun preview(s: AppSettings) { _flow.value = s }

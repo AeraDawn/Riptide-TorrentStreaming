@@ -99,6 +99,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             override fun onTracksChanged(tracks: Tracks) {
                 tracksVersion++
                 checkSubtitles(tracks)
+                autoFindSubtitles(tracks)
             }
         })
         scope.launch {
@@ -121,6 +122,9 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     fun open(s: TorrentStream, hash: String, index: Int) {
         stream = s
         subtitlesChecked = false
+        autoChecked = false
+        onlineHits = null
+        subtitleStatus = null
         error = null
         stats = null
         pieces = BooleanArray(0)
@@ -212,6 +216,110 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             }
             subtitleStatus = null
             addSubtitles(subs)
+        }
+    }
+
+    // ---- Online subtitles ----
+
+    /** Results of the last online search (null: not searched). */
+    var onlineHits by mutableStateOf<List<SubtitleSearch.Hit>?>(null)
+        private set
+    var searchingOnline by mutableStateOf(false)
+        private set
+    private var lastQuery: SubtitleSearch.Query? = null
+    private var autoChecked = false
+
+    private suspend fun buildQuery(): SubtitleSearch.Query? {
+        val s = stream ?: return null
+        // The library match loads in the background when the player opens; give it a moment.
+        repeat(20) { if (media != null) return@repeat; kotlinx.coroutines.delay(250) }
+        val parsed = NameParser.parse(s.fileName)
+        val v = video
+        val m = media
+        val hash = if (s.isComplete()) withContext(Dispatchers.IO) { SubtitleSearch.hashOf(s.file) } else null
+        return SubtitleSearch.Query(
+            title = m?.title ?: parsed.title,
+            year = m?.year ?: parsed.year,
+            imdbId = m?.imdbId,
+            season = v?.season ?: parsed.season,
+            episode = v?.episode ?: parsed.episode,
+            fileName = s.fileName,
+            hash = hash,
+            language = SubtitleSearch.preferredLanguage(),
+        ).also { lastQuery = it }
+    }
+
+    /** Search the subtitle sites for this video; results go to [onlineHits]. */
+    fun searchOnline() {
+        if (searchingOnline) return
+        scope.launch {
+            searchingOnline = true
+            subtitleStatus = "Searching for subtitles…"
+            val notes = mutableListOf<String>()
+            val hits = runCatching {
+                val q = buildQuery() ?: return@runCatching emptyList()
+                TorrentEngine.note("PLAYER", "Subtitle search: ${q.title}${if (q.isEpisode) " S${q.season}E${q.episode}" else ""} [${q.language}]${if (q.hash != null) " + file hash" else ""}")
+                SubtitleSearch.search(q) { notes += it }
+            }.getOrElse { notes += it.message.orEmpty(); emptyList() }
+            notes.forEach { TorrentEngine.note("PLAYER", "Subtitle search · $it") }
+            onlineHits = hits.take(30)
+            searchingOnline = false
+            subtitleStatus = if (hits.isEmpty()) "No subtitles found. ${notes.filter { "result" !in it }.joinToString(" ")}".trim() else null
+        }
+    }
+
+    /** Download a search result and show it. */
+    fun useOnline(hit: SubtitleSearch.Hit) {
+        val q = lastQuery ?: return
+        scope.launch {
+            subtitleStatus = "Downloading ${hit.name}…"
+            runCatching { SubtitleSearch.download(activity, q, hit) }
+                .onSuccess { subtitleStatus = null; addSubtitles(it) }
+                .onFailure { subtitleStatus = "Couldn't download it: ${it.message}"; TorrentEngine.note("PLAYER", "Subtitle download failed: ${it.message}") }
+        }
+    }
+
+    /**
+     * Once per video: when subtitles are wanted but the video has none in the user's language
+     * (or only forced ones), use the torrent's subtitle files or the best match found online.
+     */
+    private fun autoFindSubtitles(tracks: Tracks) {
+        if (autoChecked || tracks.groups.none { it.type == C.TRACK_TYPE_VIDEO }) return
+        autoChecked = true
+        val p = Settings.current
+        if (!p.subtitlesOn || !p.autoSubtitles || externalSubs.isNotEmpty()) return
+        val lang = SubtitleSearch.preferredLanguage()
+        val hasFull = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.any { g ->
+            (0 until g.length).any { i -> val f = g.getTrackFormat(i); g.isTrackSupported(i) && !isForced(f) && (f.language == null || f.language == "und" || SubtitleSearch.sameLanguage(f.language, lang)) }
+        }
+        if (hasFull) return
+        val key = "auto-tried:$openedHash:$openedIndex"
+        val prefs = activity.getSharedPreferences("external_subs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean(key, false)) return
+        prefs.edit().putBoolean(key, true).apply()
+        val s = stream ?: return
+        scope.launch {
+            subtitleStatus = "Finding subtitles…"
+            TorrentEngine.note("PLAYER", "No full subtitles in your language in this video; looking for some")
+            if (ExternalSubtitles.inTorrent(s).isNotEmpty()) {
+                val fromTorrent = runCatching { ExternalSubtitles.fetchFromTorrent(s) { msg -> scope.launch { subtitleStatus = msg } } }.getOrElse { emptyList() }
+                val pick = fromTorrent.firstOrNull { SubtitleSearch.sameLanguage(it.language, lang) } ?: fromTorrent.firstOrNull { it.language == null }
+                if (pick != null) { subtitleStatus = null; addSubtitles(pick); return@launch }
+            }
+            val q = buildQuery() ?: run { subtitleStatus = null; return@launch }
+            val notes = mutableListOf<String>()
+            val hits = runCatching { SubtitleSearch.search(q) { notes += it } }.getOrElse { emptyList() }
+            notes.forEach { TorrentEngine.note("PLAYER", "Subtitle search · $it") }
+            onlineHits = hits.take(30)
+            val best = hits.firstOrNull { SubtitleSearch.sameLanguage(it.language, lang) }
+            if (best == null) {
+                subtitleStatus = "No subtitles found online for this video."
+                return@launch
+            }
+            TorrentEngine.note("PLAYER", "Best subtitle match: ${best.name} (${best.provider}${if (best.hashMatch) ", exact file match" else ""}, score ${"%.1f".format(best.score)})")
+            runCatching { SubtitleSearch.download(activity, q, best) }
+                .onSuccess { subtitleStatus = null; addSubtitles(it) }
+                .onFailure { subtitleStatus = "Couldn't download subtitles: ${it.message}"; TorrentEngine.note("PLAYER", "Subtitle download failed: ${it.message}") }
         }
     }
 

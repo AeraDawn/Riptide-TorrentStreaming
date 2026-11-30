@@ -73,6 +73,7 @@ import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -871,6 +872,15 @@ private fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () -> 
                 ) { uri -> if (uri != null) c.loadSubtitleFile(uri) }
                 if (c.torrentSubCount > 0) {
                     ActionRow(Icons.Rounded.Subtitles, "Subtitles from this torrent (${c.torrentSubCount})") { c.loadTorrentSubtitles() }
+                }
+                ActionRow(Icons.Rounded.Search, if (c.searchingOnline) "Searching…" else "Search subtitles online") { c.searchOnline() }
+                c.onlineHits?.takeIf { it.isNotEmpty() }?.let { hits ->
+                    SectionCaption("Found online", Modifier.padding(vertical = 6.dp))
+                    hits.take(12).forEach { h ->
+                        val lang = java.util.Locale(h.language.substringBefore('-')).getDisplayLanguage().ifBlank { h.language }
+                        val tags = listOfNotNull(lang, h.provider, "exact match".takeIf { h.hashMatch }, "SDH".takeIf { h.hearingImpaired }, if (h.downloads > 0) "${h.downloads} downloads" else null)
+                        OptionRow(h.name.take(70) + "\n" + tags.joinToString(" · "), false) { c.useOnline(h) }
+                    }
                 }
                 ActionRow(Icons.Rounded.FolderOpen, "Load subtitle file…") {
                     runCatching { pickSubs.launch(arrayOf("application/x-subrip", "text/*", "application/octet-stream", "*/*")) }

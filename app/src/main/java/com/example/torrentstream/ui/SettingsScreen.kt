@@ -362,6 +362,18 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                         Toggle("Dark box behind text", "Easier to read over bright scenes.", s.subtitleBackground) { s = s.copy(subtitleBackground = it) }
                         SubtitlePreview(s)
                     }
+                    Group("Find subtitles online") {
+                        Toggle(
+                            "Find subtitles automatically",
+                            "When subtitles are on and a video has none in your language (or only forced ones), the best match is downloaded and shown.",
+                            s.autoSubtitles,
+                        ) { s = s.copy(autoSubtitles = it) }
+                        Hint("Searches Podnapisi, which needs no account. Adding a free OpenSubtitles API key adds the biggest library, and matches by the file itself, so the timing fits your exact release.")
+                        KeyField("OpenSubtitles API key (optional)", s.openSubtitlesKey) { s = s.copy(openSubtitlesKey = it) }
+                        Field("OpenSubtitles username (optional)", s.openSubtitlesUser) { s = s.copy(openSubtitlesUser = it.trim()) }
+                        KeyField("OpenSubtitles password", s.openSubtitlesPassword) { s = s.copy(openSubtitlesPassword = it) }
+                        Hint("Get a key: sign up free at opensubtitles.com, open opensubtitles.com/consumers, create a consumer (any name, e.g. \"TorrentStream\") and copy its API key. Without a login OpenSubtitles allows only a handful of downloads a day; logging in raises that.")
+                    }
                     Group("Audio") {
                         Label("Preferred audio language")
                         LanguagePicker(s.audioLanguage) { s = s.copy(audioLanguage = it) }
