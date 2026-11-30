@@ -55,7 +55,12 @@ import com.example.torrentstream.ui.AddSheet
 import com.example.torrentstream.ui.AppTheme
 import com.example.torrentstream.ui.DetailsScreen
 import com.example.torrentstream.ui.DiagnosticsScreen
+import com.example.torrentstream.ui.LibraryMode
 import com.example.torrentstream.ui.LibraryScreen
+import com.example.torrentstream.ui.TabBar
+import com.example.torrentstream.ui.TabBarHeight
+import com.example.torrentstream.ui.Tabs
+import androidx.navigation.compose.currentBackStackEntryAsState
 import com.example.torrentstream.ui.LocalNavScope
 import com.example.torrentstream.ui.LocalSharedScope
 import com.example.torrentstream.ui.MatchScreen
@@ -121,6 +126,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun StreamApp() {
     val nav = rememberNavController()
+    val tabRoutes = remember { Tabs.map { it.first }.toSet() }
     var showAdd by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
@@ -146,14 +152,28 @@ private fun StreamApp() {
                     popEnterTransition = { fadeIn(tween(320)) + scaleIn(tween(320), initialScale = 0.96f) },
                     popExitTransition = { fadeOut(tween(220)) + slideOutHorizontally(tween(300)) { it / 6 } },
                 ) {
-                    composable("library") {
-                        CompositionLocalProvider(LocalNavScope provides this) {
-                            LibraryScreen(
-                                onOpen = { nav.navigate("media/$it") },
-                                onAdd = { showAdd = true },
-                                onSettings = { nav.navigate("settings") },
-                                onDiagnostics = { nav.navigate("diagnostics") },
-                            )
+                    // Bottom-tab pages: the library in four focuses, plus settings. They cross-fade.
+                    listOf(
+                        "library" to LibraryMode.HOME,
+                        "search" to LibraryMode.SEARCH,
+                        "shows" to LibraryMode.SHOWS,
+                        "movies" to LibraryMode.MOVIES,
+                    ).forEach { (route, mode) ->
+                        composable(
+                            route,
+                            enterTransition = { if (initialState.destination.route in tabRoutes) fadeIn(tween(220)) else fadeIn(tween(320)) },
+                            exitTransition = { if (targetState.destination.route in tabRoutes) fadeOut(tween(180)) else fadeOut(tween(220)) + scaleOut(tween(300), targetScale = 0.96f) },
+                            popEnterTransition = { fadeIn(tween(320)) + scaleIn(tween(320), initialScale = 0.96f) },
+                        ) {
+                            CompositionLocalProvider(LocalNavScope provides this) {
+                                LibraryScreen(
+                                    onOpen = { nav.navigate("media/$it") },
+                                    onAdd = { showAdd = true },
+                                    onDiagnostics = { nav.navigate("diagnostics") },
+                                    mode = mode,
+                                    bottomInset = TabBarHeight,
+                                )
+                            }
                         }
                     }
                     composable(
@@ -183,10 +203,15 @@ private fun StreamApp() {
                             onOpenSettings = { nav.navigate("settings") },
                         )
                     }
-                    composable("settings") {
+                    composable(
+                        "settings",
+                        enterTransition = { if (initialState.destination.route in tabRoutes) fadeIn(tween(220)) else fadeIn(tween(320)) },
+                        exitTransition = { if (targetState.destination.route in tabRoutes) fadeOut(tween(180)) else fadeOut(tween(220)) },
+                    ) {
                         SettingsHome(
-                            onBack = { nav.popBackStack() },
+                            onBack = null,
                             onOpen = { nav.navigate("settings/${it.key}") },
+                            bottomInset = TabBarHeight,
                         )
                     }
                     composable("settings/{section}") { entry ->
@@ -199,6 +224,25 @@ private fun StreamApp() {
                     }
                     composable("storage") { StorageScreen(onBack = { nav.popBackStack() }) }
                     composable("diagnostics") { DiagnosticsScreen(onClose = { nav.popBackStack() }) }
+                }
+            }
+        }
+
+        val entry by nav.currentBackStackEntryAsState()
+        val route = entry?.destination?.route
+        androidx.compose.animation.AnimatedVisibility(
+            visible = route in tabRoutes,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 400f)) { it } + fadeIn(),
+            exit = androidx.compose.animation.slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
+        ) {
+            TabBar(route) { target ->
+                if (target != route) {
+                    nav.navigate(target) {
+                        popUpTo("library") { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
                 }
             }
         }

@@ -69,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -86,6 +87,9 @@ import com.example.torrentstream.Playback
 import com.example.torrentstream.Settings
 import com.example.torrentstream.VideoEntity
 
+/** The same library page, focused differently for each bottom tab. */
+enum class LibraryMode { HOME, SEARCH, SHOWS, MOVIES }
+
 private enum class SortBy(val label: String) { RECENT("Recently added"), WATCHED("Last watched"), TITLE("Title"), RATING("Rating"), YEAR("Year") }
 
 /** Ids already animated in, so scrolling back doesn't replay entrances. */
@@ -95,8 +99,10 @@ private val introduced = mutableSetOf<Long>()
 fun LibraryScreen(
     onOpen: (Long) -> Unit,
     onAdd: () -> Unit,
-    onSettings: () -> Unit,
     onDiagnostics: () -> Unit,
+    mode: LibraryMode = LibraryMode.HOME,
+    /** Space kept free at the bottom for the tab bar. */
+    bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     val context = LocalContext.current
     val media by remember { Library.dao.allMedia() }.collectAsState(initial = null)
@@ -104,7 +110,12 @@ fun LibraryScreen(
     val matching by Library.matching.collectAsState()
     val settings by Settings.flow.collectAsState()
 
-    var kind by rememberSaveable { mutableStateOf("ALL") }
+    var chosenKind by rememberSaveable { mutableStateOf("ALL") }
+    val kind = when (mode) { LibraryMode.SHOWS -> Kind.SHOW; LibraryMode.MOVIES -> Kind.MOVIE; else -> chosenKind }
+    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    if (mode == LibraryMode.SEARCH) {
+        androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
+    }
     var genre by rememberSaveable { mutableStateOf<String?>(null) }
     var sort by rememberSaveable { mutableStateOf(SortBy.RECENT) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -149,7 +160,7 @@ fun LibraryScreen(
                 when (settings.gridSize) { "SMALL" -> 92.dp; "LARGE" -> 148.dp; else -> 112.dp }
             ),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 128.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 128.dp + bottomInset),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
@@ -161,27 +172,40 @@ fun LibraryScreen(
                     Wordmark(Modifier.weight(1f))
                     if (settings.showDiagnostics) {
                         CircleIconButton(Icons.Rounded.BugReport, "Diagnostics", onClick = onDiagnostics)
-                        Spacer(Modifier.width(8.dp))
                     }
-                    CircleIconButton(Icons.Rounded.Settings, "Settings", onClick = onSettings)
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    Text("Your library", style = MaterialTheme.typography.displaySmall)
+                    Text(
+                        when (mode) {
+                            LibraryMode.HOME -> "Your library"
+                            LibraryMode.SEARCH -> "Search"
+                            LibraryMode.SHOWS -> "Shows"
+                            LibraryMode.MOVIES -> "Movies"
+                        },
+                        style = MaterialTheme.typography.displaySmall,
+                    )
                     val shows = all.count { it.kind == Kind.SHOW }
                     val movies = all.size - shows
                     Text(
-                        if (all.isEmpty()) "Nothing here yet" else "$movies movie${if (movies == 1) "" else "s"} · $shows show${if (shows == 1) "" else "s"}",
+                        when {
+                            all.isEmpty() -> "Nothing here yet"
+                            mode == LibraryMode.SHOWS -> "$shows show${if (shows == 1) "" else "s"}"
+                            mode == LibraryMode.MOVIES -> "$movies movie${if (movies == 1) "" else "s"}"
+                            mode == LibraryMode.SEARCH && query.isNotBlank() -> "${filtered.size} result${if (filtered.size == 1) "" else "s"}"
+                            mode == LibraryMode.SEARCH -> "Titles, genres, years and summaries"
+                            else -> "$movies movie${if (movies == 1) "" else "s"} · $shows show${if (shows == 1) "" else "s"}"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = Palette.TextDim,
                     )
                 }
             }
             if (all.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) { SearchField(query) { query = it } }
+                item(span = { GridItemSpan(maxLineSpan) }) { SearchField(query, searchFocus) { query = it } }
             }
-            if (settings.showContinueWatching && continueWatching.isNotEmpty() && query.isBlank()) {
+            if (mode == LibraryMode.HOME && settings.showContinueWatching && continueWatching.isNotEmpty() && query.isBlank()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionCaption("Continue watching")
@@ -200,7 +224,11 @@ fun LibraryScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            KindSwitch(kind, Modifier.weight(1f)) { kind = it }
+                            if (mode == LibraryMode.HOME || mode == LibraryMode.SEARCH) {
+                                KindSwitch(kind, Modifier.weight(1f)) { chosenKind = it }
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
                             Spacer(Modifier.width(8.dp))
                             CircleIconButton(
                                 if (unwatchedOnly) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
@@ -248,14 +276,14 @@ fun LibraryScreen(
             Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(22.dp),
+                .padding(end = 22.dp, bottom = 22.dp + bottomInset),
             onClick = onAdd,
         )
     }
 }
 
 @Composable
-private fun SearchField(value: String, onChange: (String) -> Unit) {
+private fun SearchField(value: String, focus: androidx.compose.ui.focus.FocusRequester, onChange: (String) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -276,7 +304,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit) {
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = Palette.Text),
                 cursorBrush = SolidColor(Palette.Coral),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         }
         AnimatedVisibility(value.isNotEmpty(), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {

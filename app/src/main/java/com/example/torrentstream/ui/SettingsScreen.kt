@@ -135,7 +135,7 @@ private fun limitLabel(kbps: Int) = when {
 // ---------------- Main menu ----------------
 
 @Composable
-fun SettingsHome(onBack: () -> Unit, onOpen: (SettingsSection) -> Unit) {
+fun SettingsHome(onBack: (() -> Unit)?, onOpen: (SettingsSection) -> Unit, bottomInset: androidx.compose.ui.unit.Dp = 0.dp) {
     val s by Settings.flow.collectAsState()
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         Aurora(Modifier.fillMaxWidth().height(280.dp), intensity = 0.6f)
@@ -149,9 +149,11 @@ fun SettingsHome(onBack: () -> Unit, onOpen: (SettingsSection) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                BackButton(onClick = onBack)
-                Spacer(Modifier.width(12.dp))
-                Text("Settings", style = MaterialTheme.typography.headlineMedium)
+                if (onBack != null) {
+                    BackButton(onClick = onBack)
+                    Spacer(Modifier.width(12.dp))
+                }
+                Text("Settings", style = MaterialTheme.typography.displaySmall)
             }
             SettingsSection.entries.forEachIndexed { i, section ->
                 Row(
@@ -177,7 +179,7 @@ fun SettingsHome(onBack: () -> Unit, onOpen: (SettingsSection) -> Unit) {
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextFaint)
                 }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(24.dp + bottomInset))
         }
     }
 }
