@@ -332,14 +332,43 @@ object SiteSearch {
             append(html)
             scripts.forEach { src -> runCatching { append('\n').append(page(src, cookie).take(800_000)) } }
         }
-        val apiUrls = Regex("[\"'`]((?:https?:)?//[^\"'`\\s]+|/[A-Za-z0-9_./-]*)\\?([A-Za-z_]+)=[\"'`]?\\s*\\+?", RegexOption.IGNORE_CASE).findAll(code)
-            .filter { it.groupValues[2].lowercase() in setOf("q", "query", "search", "s", "term", "keyword", "keywords", "name", "f") }
-            .map { m ->
-                val base = m.groupValues[1].let { if (it.startsWith("//")) "https:$it" else it }
-                URL(URL(home), base).toString() + "?" + m.groupValues[2] + "={query}"
-            }.distinct().take(6).toList()
-        apiUrls.forEach { candidates += Site(id, name, "JSON", it); candidates += Site(id, name, "PAGE", it) }
-        if (apiUrls.isNotEmpty()) log += "Found ${apiUrls.size} search address${if (apiUrls.size == 1) "" else "es"} in the site's scripts."
+        // Search paths in the scripts, e.g. "/api/search?q=" + words. Sites often serve their API
+        // from a separate address kept in a variable, so pair relative paths with every web
+        // address the scripts mention, as well as the site itself.
+        val pathHits = Regex("[\"'`]((?:https?:)?//[^\"'`\\s]+|/?[A-Za-z0-9_./-]*)\\?([A-Za-z_]+)=", RegexOption.IGNORE_CASE).findAll(code)
+            .filter { it.groupValues[2].lowercase() in setOf("q", "query", "search", "s", "term", "keyword", "keywords", "name", "f", "search_query", "searchterm") }
+            .map { it.groupValues[1] to it.groupValues[2] }
+            .filter { (path, _) -> path.isNotBlank() && !path.endsWith(".js") && !path.endsWith(".css") }
+            .distinct().take(8).toList()
+        val origins = (listOf(URL(home).let { "${it.protocol}://${it.authority}" }) +
+            Regex("[\"'`](https?://[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?::\\d+)?)/?[\"'`]").findAll(code).map { it.groupValues[1] }
+                .filter { o -> listOf("google", "facebook", "twitter", "cloudflare", "jquery", "gstatic", "w3.org", "schema.org", "youtube").none { it in o } }
+                .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.take(5)).distinct()
+        val apiUrls = pathHits.flatMap { (path, param) ->
+            val p2 = when {
+                path.startsWith("//") -> listOf("https:$path")
+                path.startsWith("http") -> listOf(path)
+                else -> origins.map { o -> o + (if (path.startsWith("/")) path else "/$path") }
+            }
+            p2.map { "$it?$param={query}" }
+        }.distinct().take(24)
+        if (apiUrls.isNotEmpty()) log += "Found ${pathHits.size} search path${if (pathHits.size == 1) "" else "s"} in the site's scripts" +
+            (if (origins.size > 1) " and ${origins.size - 1} other address${if (origins.size == 2) "" else "es"} they use" else "") + "; testing them…"
+        // Test these together (they're quick to rule out).
+        val apiHit = kotlinx.coroutines.coroutineScope {
+            apiUrls.map { u ->
+                async {
+                    val site = Site(id, name, "JSON", u, cookie = cookie)
+                    val n = runCatching { withTimeoutOrNull(15_000) { search(site, testWord).size } ?: 0 }.getOrDefault(0)
+                    if (n > 0) site to n else null
+                }
+            }.awaitAll().filterNotNull().maxByOrNull { it.second }
+        }
+        if (apiHit != null) {
+            log += "Test search for “$testWord” found ${apiHit.second} result${if (apiHit.second == 1) "" else "s"} through the site's search API."
+            return@withContext Detection(apiHit.first, log, apiHit.second)
+        }
+        apiUrls.take(6).forEach { candidates += Site(id, name, "PAGE", it) }
 
         // 5. Common search addresses, as a fallback.
         listOf("/search?q={query}", "/search/{query}", "/search/{query}/1/", "/?s={query}", "/search.php?q={query}", "/s/?q={query}", "/?q={query}", "/rss?q={query}").forEach {
