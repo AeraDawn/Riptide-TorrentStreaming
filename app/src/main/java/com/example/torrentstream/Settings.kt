@@ -47,6 +47,10 @@ data class AppSettings(
     val showPlayerStats: Boolean = true,
     val preferFfmpegAudio: Boolean = false,
     val bufferSeconds: Int = 30,
+    /** Casting: AUTO converts files the TV can't play, ALWAYS converts everything, NEVER sends files as they are. */
+    val castConvert: String = "AUTO",
+    /** Converted-stream resolution: "1080" or "720". */
+    val castQuality: String = "1080",
 
     // ---- Subtitles & audio ----
     /** ISO 639 codes like "en"; empty = no preference. */
@@ -157,6 +161,7 @@ data class AppSettings(
         put("orientation", orientation); put("gestureBrightness", gestureBrightness); put("gestureVolume", gestureVolume)
         put("doubleTapSeek", doubleTapSeek); put("controlsTimeoutSec", controlsTimeoutSec)
         put("showPlayerStats", showPlayerStats); put("preferFfmpegAudio", preferFfmpegAudio); put("bufferSeconds", bufferSeconds)
+        put("castConvert", castConvert); put("castQuality", castQuality)
         put("audioLanguage", audioLanguage); put("subtitleLanguage", subtitleLanguage); put("subtitlesOn", subtitlesOn)
         put("subtitleScale", subtitleScale.toDouble()); put("subtitleBackground", subtitleBackground); put("subtitleColor", subtitleColor)
         put("readaheadMb", readaheadMb); put("sequential", sequential); put("prioritizeEdges", prioritizeEdges)
@@ -197,6 +202,8 @@ data class AppSettings(
                 showPlayerStats = j.optBoolean("showPlayerStats", d.showPlayerStats),
                 preferFfmpegAudio = j.optBoolean("preferFfmpegAudio", d.preferFfmpegAudio),
                 bufferSeconds = j.optInt("bufferSeconds", d.bufferSeconds),
+                castConvert = j.optString("castConvert", d.castConvert),
+                castQuality = j.optString("castQuality", d.castQuality),
                 audioLanguage = j.optString("audioLanguage", d.audioLanguage),
                 subtitleLanguage = j.optString("subtitleLanguage", d.subtitleLanguage),
                 subtitlesOn = j.optBoolean("subtitlesOn", d.subtitlesOn),

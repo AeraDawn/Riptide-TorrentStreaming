@@ -900,11 +900,15 @@ private fun CastPicker(c: PlayerController, onClose: () -> Unit) {
         CastManager.startDiscovery(context)
         onDispose { CastManager.stopDiscovery() }
     }
-    val ext = c.fileName?.substringAfterLast('.', "")?.lowercase().orEmpty()
-    if (ext !in setOf("mp4", "m4v", "mov", "webm")) {
+    val name = c.fileName.orEmpty()
+    val ext = name.substringAfterLast('.', "").uppercase()
+    val convertAirPlay = CastManager.needsConversion(CastManager.Type.AIRPLAY, name)
+    val convertCast = CastManager.needsConversion(CastManager.Type.CHROMECAST, name)
+    if (convertAirPlay || convertCast) {
         Text(
-            "This is a ${ext.uppercase().ifEmpty { "video" }} file. Apple TVs and most Chromecasts can only play MP4 " +
-                "(Chromecast with Google TV handles more). It may not play on the TV.",
+            if (Settings.current.castConvert == "ALWAYS") "Videos are converted on your phone as they play, so any TV can show them."
+            else "TVs usually can't play ${ext.ifEmpty { "this" }} files, so your phone converts it as it plays. " +
+                "Expect a few seconds' delay when starting or skipping ahead, and keep the phone charging for long films.",
             color = Palette.Amber,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(bottom = 8.dp),
@@ -927,7 +931,7 @@ private fun CastPicker(c: PlayerController, onClose: () -> Unit) {
                     if (media == null) {
                         problem = "Connect your phone to the same Wi-Fi as the TV to cast."
                     } else {
-                        CastManager.cast(d, media)
+                        CastManager.cast(context, d, media)
                         onClose()
                     }
                 }
@@ -1007,7 +1011,11 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
                 modifier = Modifier.size(40.dp).graphicsLayer { scaleX = pulse; scaleY = pulse },
             )
             Text(
-                if (connecting) "Connecting to ${device?.name.orEmpty()}…" else "Playing on ${device?.name.orEmpty()}",
+                when {
+                    connecting && (state as? CastManager.State.Connecting)?.converting == true -> "Preparing video for ${device?.name.orEmpty()}…"
+                    connecting -> "Connecting to ${device?.name.orEmpty()}…"
+                    else -> "Playing on ${device?.name.orEmpty()}"
+                },
                 color = Color.White,
                 style = MaterialTheme.typography.titleLarge,
             )

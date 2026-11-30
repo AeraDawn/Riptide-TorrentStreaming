@@ -279,6 +279,13 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                         Steps("Hide controls after", listOf(2, 3, 4, 6, 8, 12), s.controlsTimeoutSec, { "${it}s" }) { s = s.copy(controlsTimeoutSec = it) }
                         Toggle("Show download speed & peers", "The torrent info under the play button.", s.showPlayerStats) { s = s.copy(showPlayerStats = it) }
                     }
+                    Group("Casting") {
+                        Label("Convert for the TV")
+                        Choice(listOf("AUTO" to "When needed", "ALWAYS" to "Always", "NEVER" to "Never"), s.castConvert) { s = s.copy(castConvert = it) }
+                        Hint("Apple TVs and most Chromecasts can't play MKV, x265 or DTS. Converting re-encodes the video on your phone as it plays, so any file works, with a few seconds' delay.")
+                        Label("Converted quality")
+                        Choice(listOf("1080" to "1080p", "720" to "720p (cooler phone)"), s.castQuality) { s = s.copy(castQuality = it) }
+                    }
                     Group("Performance") {
                         Steps("Video buffer", listOf(15, 30, 60, 120, 300), s.bufferSeconds, { if (it >= 60) "${it / 60} min" else "${it}s" }) { s = s.copy(bufferSeconds = it) }
                         Hint("How far ahead the player tries to load. More smooths out slow torrents but uses more memory.")

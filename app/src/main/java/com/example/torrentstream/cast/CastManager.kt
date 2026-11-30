@@ -36,13 +36,102 @@ object CastManager {
 
     sealed interface State {
         data object Idle : State
-        data class Connecting(val device: Device) : State
-        data class Casting(val device: Device) : State
+        data class Connecting(val device: Device, val converting: Boolean = false) : State
+        data class Casting(val device: Device, val converting: Boolean = false) : State
         data class Failed(val message: String) : State
     }
 
     /** What to play once a connection is up. */
-    data class Media(val url: String, val mime: String, val title: String, val subtitle: String?, val imageUrl: String?, val startMs: Long, val durationMs: Long)
+    data class Media(
+        val url: String,
+        val mime: String,
+        val title: String,
+        val subtitle: String?,
+        val imageUrl: String?,
+        val startMs: Long,
+        val durationMs: Long,
+        /** Needed to convert on the fly for TVs that can't play the original file. */
+        val stream: com.example.torrentstream.TorrentStream? = null,
+        val fileName: String = "",
+    )
+
+    // ---------- On-the-fly conversion (live HLS) ----------
+
+    private var transcoder: com.example.torrentstream.transcode.HlsTranscoder? = null
+    /** Where the converted stream starts in the video; TV positions are relative to it. */
+    private var offsetMs = 0L
+    private var converting = false
+    private var appContext: Context? = null
+    private var lastDevice: Device? = null
+    private var lastMedia: Media? = null
+
+    /** Whether this file has to be converted for this kind of TV. */
+    fun needsConversion(type: Type, fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        return when (com.example.torrentstream.Settings.current.castConvert) {
+            "ALWAYS" -> true
+            "NEVER" -> false
+            else -> if (type == Type.AIRPLAY) ext !in setOf("mp4", "m4v", "mov") else ext !in setOf("mp4", "m4v", "webm", "mov")
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun startConverted(device: Device, media: Media, fromMs: Long) {
+        val ctx = appContext ?: return
+        val stream = media.stream ?: run { _state.value = State.Failed("Nothing to convert."); return }
+        stopTranscoder()
+        converting = true
+        offsetMs = fromMs
+        positionMs.value = fromMs
+        durationMs.value = media.durationMs
+        _state.value = State.Connecting(device, converting = true)
+        val id = java.util.UUID.randomUUID().toString().take(8)
+        val dir = java.io.File(ctx.cacheDir, "hls/$id")
+        val height = if (com.example.torrentstream.Settings.current.castQuality == "720") 720 else 1080
+        val t = com.example.torrentstream.transcode.HlsTranscoder(ctx, stream, fromMs, dir, height)
+        transcoder = t
+        t.start()
+        main.launch {
+            try {
+                kotlinx.coroutines.withTimeout(90_000) { t.ready.await() }
+            } catch (e: Exception) {
+                if (transcoder === t) {
+                    stopTranscoder()
+                    _state.value = State.Failed(
+                        e.message?.takeIf { it != "Stopped" && !it.startsWith("Timed out") }
+                            ?: "The phone couldn't prepare the video for the TV in time. The torrent may be too slow; try again in a moment."
+                    )
+                }
+                return@launch
+            }
+            if (transcoder !== t) return@launch
+            val url = StreamServer.serveHls(ctx, id, dir) ?: run {
+                _state.value = State.Failed("Connect your phone to the same Wi-Fi as the TV to cast.")
+                return@launch
+            }
+            val hls = media.copy(url = url, mime = "application/x-mpegurl", startMs = 0, durationMs = 0)
+            when (device.type) {
+                Type.AIRPLAY -> playOnAirPlay(device, hls, converted = true)
+                Type.CHROMECAST -> {
+                    pending = hls
+                    val session = castContext?.sessionManager?.currentCastSession
+                    if (session != null && session.isConnected) loadOnCast(session)
+                    else castRoutes.firstOrNull { "cast:${it.id}" == device.id }?.select()
+                        ?: run { _state.value = State.Failed("That Chromecast is no longer available.") }
+                }
+            }
+        }
+    }
+
+    private fun stopTranscoder() {
+        transcoder?.let { t ->
+            t.stop()
+            val dir = t.dir
+            main.launch(Dispatchers.IO) { delay(2000); dir.deleteRecursively() }
+        }
+        transcoder = null
+        StreamServer.stopHls()
+    }
 
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -193,7 +282,19 @@ object CastManager {
 
     private var air: AirPlayClient? = null
 
-    fun cast(device: Device, media: Media) {
+    fun cast(context: Context, device: Device, media: Media) {
+        appContext = context.applicationContext
+        lastDevice = device
+        lastMedia = media
+        if (media.stream != null && needsConversion(device.type, media.fileName)) {
+            air?.let { a -> main.launch(Dispatchers.IO) { a.stop() } }
+            air = null
+            startConverted(device, media, media.startMs)
+            return
+        }
+        converting = false
+        offsetMs = 0
+        stopTranscoder()
         // Leave any AirPlay session; a different Chromecast is swapped when its route is selected.
         air?.let { a -> main.launch(Dispatchers.IO) { a.stop() } }
         air = null
@@ -212,23 +313,27 @@ object CastManager {
                 else route.select()
             }
             Type.AIRPLAY -> {
-                val (host, port) = airplayHosts[device.id] ?: run {
-                    _state.value = State.Failed("That AirPlay device is no longer available.")
-                    return
-                }
-                main.launch {
-                    try {
-                        val client = AirPlayClient(host, port)
-                        val fraction = if (media.durationMs > 0) media.startMs.toDouble() / media.durationMs else 0.0
-                        withContext(Dispatchers.IO) { client.play(media.url, fraction.coerceIn(0.0, 0.99)) }
-                        air = client
-                        _state.value = State.Casting(device)
-                        playing.value = true
-                        startPolling()
-                    } catch (e: Exception) {
-                        _state.value = State.Failed(e.message ?: "Couldn't connect to the AirPlay device.")
-                    }
-                }
+                playOnAirPlay(device, media, converted = false)
+            }
+        }
+    }
+
+    private fun playOnAirPlay(device: Device, media: Media, converted: Boolean) {
+        val (host, port) = airplayHosts[device.id] ?: run {
+            _state.value = State.Failed("That AirPlay device is no longer available.")
+            return
+        }
+        main.launch {
+            try {
+                val client = AirPlayClient(host, port)
+                val fraction = if (!converted && media.durationMs > 0) media.startMs.toDouble() / media.durationMs else 0.0
+                withContext(Dispatchers.IO) { client.play(media.url, fraction.coerceIn(0.0, 0.99)) }
+                air = client
+                _state.value = State.Casting(device, converting = converted)
+                playing.value = true
+                startPolling()
+            } catch (e: Exception) {
+                _state.value = State.Failed(e.message ?: "Couldn't connect to the AirPlay device.")
             }
         }
     }
@@ -251,12 +356,12 @@ object CastManager {
             MediaLoadRequestData.Builder()
                 .setMediaInfo(info)
                 .setAutoplay(true)
-                .setCurrentTime(media.startMs)
+                .setCurrentTime(if (converting) 0 else media.startMs)
                 .build()
         ).setResultCallback { result ->
             if (result.status.isSuccess) {
                 val name = session.castDevice?.friendlyName ?: "Chromecast"
-                _state.value = State.Casting(Device("cast:${session.castDevice?.deviceId}", name, Type.CHROMECAST, null))
+                _state.value = State.Casting(Device("cast:${session.castDevice?.deviceId}", name, Type.CHROMECAST, null), converting = converting)
                 startPolling()
             } else {
                 _state.value = State.Failed(
@@ -275,15 +380,15 @@ object CastManager {
                 when (val s = _state.value) {
                     is State.Casting -> if (s.device.type == Type.CHROMECAST) {
                         castContext?.sessionManager?.currentCastSession?.remoteMediaClient?.let { c ->
-                            positionMs.value = c.approximateStreamPosition
-                            durationMs.value = c.streamDuration.coerceAtLeast(0)
+                            positionMs.value = offsetMs + c.approximateStreamPosition
+                            if (!converting) durationMs.value = c.streamDuration.coerceAtLeast(0)
                             playing.value = c.isPlaying || c.isBuffering
                         }
                     } else {
                         air?.let { a ->
                             withContext(Dispatchers.IO) { runCatching { a.status() }.getOrNull() }?.let { (p, d) ->
-                                positionMs.value = (p * 1000).toLong()
-                                if (d > 0) durationMs.value = (d * 1000).toLong()
+                                positionMs.value = offsetMs + (p * 1000).toLong()
+                                if (d > 0 && !converting) durationMs.value = (d * 1000).toLong()
                             }
                         }
                     }
@@ -298,6 +403,7 @@ object CastManager {
         val s = _state.value as? State.Casting ?: return
         val play = !playing.value
         playing.value = play
+        transcoder?.setPaused(!play)
         if (s.device.type == Type.CHROMECAST) {
             castContext?.sessionManager?.currentCastSession?.remoteMediaClient?.let { if (play) it.play() else it.pause() }
         } else {
@@ -307,8 +413,24 @@ object CastManager {
 
     fun seekTo(ms: Long) {
         val s = _state.value as? State.Casting ?: return
+        if (converting) {
+            // Only what's already been converted can be seeked on the TV: back within it is
+            // instant; anything else restarts the conversion from the new position.
+            val media = lastMedia
+            if (ms in offsetMs..positionMs.value) {
+                seekRemote(s.device.type, ms - offsetMs)
+                positionMs.value = ms
+            } else if (media != null) {
+                startConverted(s.device, media, ms)
+            }
+            return
+        }
         positionMs.value = ms
-        if (s.device.type == Type.CHROMECAST) {
+        seekRemote(s.device.type, ms)
+    }
+
+    private fun seekRemote(type: Type, ms: Long) {
+        if (type == Type.CHROMECAST) {
             castContext?.sessionManager?.currentCastSession?.remoteMediaClient?.seek(MediaSeekOptions.Builder().setPosition(ms).build())
         } else {
             air?.let { a -> main.launch(Dispatchers.IO) { runCatching { a.seek(ms / 1000.0) } } }
@@ -323,6 +445,8 @@ object CastManager {
     /** Stop casting; returns where playback had got to, to continue on the phone. */
     fun stop(): Long {
         val pos = positionMs.value
+        stopTranscoder()
+        converting = false
         endCurrent()
         endSession()
         return pos
@@ -341,6 +465,8 @@ object CastManager {
     }
 
     private fun endSession() {
+        stopTranscoder()
+        converting = false
         pollJob?.cancel()
         pending = null
         playing.value = false

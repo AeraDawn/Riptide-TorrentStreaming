@@ -22,6 +22,22 @@ import kotlin.math.min
 object StreamServer {
     @Volatile private var server: ServerSocket? = null
     @Volatile var stream: TorrentStream? = null
+
+    /** Folder of the live HLS conversion currently being served, under /hls/<id>/. */
+    @Volatile private var hlsDir: java.io.File? = null
+    @Volatile private var hlsId: String? = null
+
+    fun serveHls(context: Context, id: String, dir: java.io.File): String? {
+        val ip = lanAddress(context) ?: return null
+        hlsDir = dir
+        hlsId = id
+        return "http://$ip:${start()}/hls/$id/index.m3u8"
+    }
+
+    fun stopHls() {
+        hlsDir = null
+        hlsId = null
+    }
     private val pool = Executors.newCachedThreadPool()
 
     fun start(): Int {
@@ -78,6 +94,26 @@ object StreamServer {
             .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
     }
 
+    private fun serveHlsFile(out: java.io.OutputStream, method: String, parts: List<String>) {
+        val dir = hlsDir
+        val name = parts.getOrNull(2).orEmpty()
+        val allowed = name == "index.m3u8" ||
+            (name.startsWith("seg") && name.endsWith(".ts") && name.drop(3).dropLast(3).let { it.isNotEmpty() && it.all(Char::isDigit) })
+        val file = if (dir != null && parts.getOrNull(1) == hlsId && allowed) java.io.File(dir, name) else null
+        if (file == null || !file.exists()) {
+            out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+            return
+        }
+        val bytes = file.readBytes()
+        val type = if (name.endsWith(".m3u8")) "application/vnd.apple.mpegurl" else "video/mp2t"
+        out.write(
+            ("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\n" +
+                "Cache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n").toByteArray()
+        )
+        if (!method.equals("HEAD", true)) out.write(bytes)
+        out.flush()
+    }
+
     private fun readLine(input: InputStream): String? {
         val sb = StringBuilder()
         while (true) {
@@ -101,8 +137,12 @@ object StreamServer {
             if (line.startsWith("range:", ignoreCase = true)) range = line.substringAfter(':').trim()
         }
 
+        val parts = path.removePrefix("/").substringBefore('?').split('/')
+        if (parts.firstOrNull() == "hls") {
+            serveHlsFile(out, method, parts)
+            return
+        }
         val s = stream
-        val parts = path.removePrefix("/").split('/')
         if (s == null || parts.size < 3 || parts[0] != "v" || parts[1] != s.infoHash || parts[2] != s.fileIndex.toString()) {
             out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
             return

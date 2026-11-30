@@ -173,6 +173,8 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             imageUrl = media?.backdropUrl ?: media?.posterUrl,
             startMs = player.currentPosition,
             durationMs = player.duration.coerceAtLeast(0),
+            stream = s,
+            fileName = s.fileName,
         )
     }
 
