@@ -181,8 +181,8 @@ fun DetailsScreen(
                         targetState = openSeason,
                         transitionSpec = {
                             val opening = targetState != null
-                            (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 320f)) { if (opening) it / 2 else -it / 2 } + fadeIn()) togetherWith
-                                (slideOutHorizontally(tween(220)) { if (opening) -it / 3 else it / 3 } + fadeOut(tween(160)))
+                            (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 512f)) { if (opening) it / 2 else -it / 2 } + fadeIn()) togetherWith
+                                (slideOutHorizontally(tween(150)) { if (opening) -it / 3 else it / 3 } + fadeOut(tween(110)))
                         },
                         label = "seasons",
                     ) { open ->
@@ -242,8 +242,8 @@ fun DetailsScreen(
                         targetState = season,
                         transitionSpec = {
                             val dir = if ((targetState ?: 0) > (initialState ?: 0)) 1 else -1
-                            (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 300f)) { it / 3 * dir } + fadeIn()) togetherWith
-                                (slideOutHorizontally(tween(200)) { -it / 3 * dir } + fadeOut(tween(150)))
+                            (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 480f)) { it / 3 * dir } + fadeIn()) togetherWith
+                                (slideOutHorizontally(tween(140)) { -it / 3 * dir } + fadeOut(tween(100)))
                         },
                         label = "season",
                     ) { s ->
@@ -509,7 +509,7 @@ private fun ExpandableText(text: String) {
     var expanded by remember { mutableStateOf(false) }
     Column(
         Modifier
-            .animateContentSize(spring(dampingRatio = 0.8f, stiffness = 300f))
+            .animateContentSize(spring(dampingRatio = 0.8f, stiffness = 480f))
             .bouncyClickable(pressedScale = 0.99f) { expanded = !expanded }
     ) {
         Text(

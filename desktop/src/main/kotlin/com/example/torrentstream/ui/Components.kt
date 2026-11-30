@@ -83,7 +83,7 @@ val LocalNavScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
 /** Lets a poster fly between the library grid and the details page. */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun Modifier.sharedBounds(key: String, durationMs: Int = 340): Modifier {
+fun Modifier.sharedBounds(key: String, durationMs: Int = 250): Modifier {
     val shared = LocalSharedScope.current ?: return this
     val nav = LocalNavScope.current ?: return this
     return with(shared) {
@@ -107,7 +107,7 @@ fun Modifier.bouncyClickable(enabled: Boolean = true, pressedScale: Float = 0.94
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = 700f),
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 1120f),
         label = "press",
     )
     this
@@ -121,8 +121,8 @@ fun Modifier.entrance(index: Int, animate: Boolean = true): Modifier = composed 
     val progress = remember { Animatable(if (run) 0f else 1f) }
     LaunchedEffect(Unit) {
         if (run) {
-            delay((index % 12) * 40L)
-            progress.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 180f))
+            delay((index % 12) * 28L)
+            progress.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 288f))
         }
     }
     graphicsLayer {
@@ -169,6 +169,48 @@ fun Modifier.aeroGloss(strength: Float = 1f): Modifier = composed {
                 1f to Color.White.copy(alpha = 0.10f * strength),
             )
         )
+    }
+}
+
+/** Vaporwave backdrop: a striped neon sun sinking behind a scrolling perspective grid. */
+@Composable
+private fun VaporSky(modifier: Modifier, intensity: Float) {
+    var t = 0.4f
+    if (!ThemeState.reduceMotion) {
+        val tr = rememberInfiniteTransition(label = "vapor")
+        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(4000, easing = LinearEasing), RepeatMode.Restart), label = "grid").value
+    }
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val k = intensity.coerceIn(0f, 1f)
+        val horizon = h * 0.62f
+        // Dusk sky.
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF2B0B4F).copy(alpha = k), Color(0xFF7A1E7A).copy(alpha = 0.75f * k), Color(0xFFFF71CE).copy(alpha = 0.35f * k)), endY = horizon))
+        // The sun, with horizontal cut-outs that widen towards the bottom.
+        val r = w * 0.2f
+        val c = Offset(w * 0.5f, horizon - r * 0.35f)
+        drawCircle(Brush.verticalGradient(listOf(Color(0xFFFFFB96), Color(0xFFFF9A5A), Color(0xFFFF71CE)), startY = c.y - r, endY = c.y + r), radius = r, center = c, alpha = 0.9f * k)
+        for (i in 0 until 6) {
+            val y = c.y + r * (0.05f + i * 0.16f)
+            val gap = r * (0.025f + i * 0.018f)
+            drawRect(Color(0xFF7A1E7A).copy(alpha = k), topLeft = Offset(c.x - r, y), size = androidx.compose.ui.geometry.Size(r * 2, gap))
+        }
+        drawCircle(Brush.radialGradient(listOf(Color(0xFFFF71CE).copy(alpha = 0.35f * k), Color.Transparent), center = c, radius = r * 2.2f), radius = r * 2.2f, center = c)
+        // Ground and neon grid.
+        drawRect(Color(0xFF14082B).copy(alpha = k), topLeft = Offset(0f, horizon), size = androidx.compose.ui.geometry.Size(w, h - horizon))
+        val line = Color(0xFF01CDFE).copy(alpha = 0.55f * k)
+        drawLine(Color(0xFFFF71CE).copy(alpha = 0.9f * k), Offset(0f, horizon), Offset(w, horizon), strokeWidth = 2f)
+        for (i in -12..12) {
+            val xb = w * 0.5f + i * w * 0.14f
+            drawLine(line, Offset(w * 0.5f + i * w * 0.02f, horizon), Offset(xb, h), strokeWidth = 1.5f)
+        }
+        for (j in 0 until 8) {
+            val p = ((j + t) / 8f)
+            val y = horizon + (h - horizon) * p * p
+            drawLine(line.copy(alpha = line.alpha * (0.3f + 0.7f * p)), Offset(0f, y), Offset(w, y), strokeWidth = 1.5f)
+        }
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.55f, endY = h))
     }
 }
 
@@ -233,6 +275,8 @@ private fun AeroSky(modifier: Modifier, intensity: Float) {
 fun Aurora(modifier: Modifier = Modifier, intensity: Float = 1f) {
     if (!ThemeState.aurora) return
     if (ThemeState.isAero) { AeroSky(modifier, intensity); return }
+    if (ThemeState.isVapor) { VaporSky(modifier, intensity); return }
+    if (ThemeState.isBlack) return // OLED: keep the background truly black
     var a = 0.35f
     var b = 0.6f
     var c = 0.2f
@@ -519,7 +563,7 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
             .clip(RoundedCornerShape(22.dp))
             .background(Palette.Night)
             .aeroGloss(0.5f)
-            .border(1.dp, if (ThemeState.isAero) Color.White else Palette.Text.copy(alpha = 0.07f), RoundedCornerShape(22.dp))
+            .border(1.dp, when { ThemeState.isAero -> Color.White; ThemeState.isBlack -> Palette.Haze; else -> Palette.Text.copy(alpha = 0.07f) }, RoundedCornerShape(22.dp))
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) { content() }

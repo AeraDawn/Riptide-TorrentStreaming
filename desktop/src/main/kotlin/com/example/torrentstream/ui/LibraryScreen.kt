@@ -331,7 +331,7 @@ private fun KindSwitch(selected: String, modifier: Modifier = Modifier, onSelect
     ) {
         val segment = maxWidth / options.size
         val index = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-        val offset by animateDpAsState(segment * index, spring(dampingRatio = 0.7f, stiffness = 400f), label = "seg")
+        val offset by animateDpAsState(segment * index, spring(dampingRatio = 0.7f, stiffness = 640f), label = "seg")
         Box(
             Modifier
                 .offset(x = offset)
@@ -419,7 +419,7 @@ private fun PosterTile(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .sharedBounds("poster-${media.id}", durationMs = 220) // the trip back home: quick
+                .sharedBounds("poster-${media.id}", durationMs = 170) // the trip back home: quick
                 .clip(RoundedCornerShape(16.dp))
                 .then(if (loading) Modifier.shimmer() else Modifier)
         ) {

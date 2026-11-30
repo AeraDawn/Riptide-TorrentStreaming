@@ -33,6 +33,8 @@ object ThemeState {
     val isLight: Boolean get() = (mode == "LIGHT" || mode == "AERO") && !forceDark
     /** Frutiger Aero: sky blues, grass greens, glossy glass and bubbles. */
     val isAero: Boolean get() = mode == "AERO" && !forceDark
+    /** Vaporwave: deep purple, neon pink and cyan, a retro sun over a grid. */
+    val isVapor: Boolean get() = mode == "VAPOR" && !forceDark
     val isBlack: Boolean get() = mode == "BLACK" && !forceDark
 }
 
@@ -59,33 +61,40 @@ object Palette {
     private val l get() = ThemeState.isLight
     private val b get() = ThemeState.isBlack
     private val x get() = ThemeState.isAero
+    private val v get() = ThemeState.isVapor
     private val a get() = accents[ThemeState.accent] ?: accents.getValue("SUNSET")
 
-    val Ink get() = when { x -> Color(0xFFE4F4FF); l -> Color(0xFFF5F3FA); b -> Color(0xFF000000); else -> Color(0xFF09090F) }   // background
-    val Night get() = when { x -> Color(0xD9FFFFFF); l -> Color(0xFFFFFFFF); b -> Color(0xFF0D0D12); else -> Color(0xFF14141F) } // cards (glass in Aero)
-    val Dusk get() = when { x -> Color(0xFFF1FAFF); l -> Color(0xFFECE9F5); b -> Color(0xFF17171E); else -> Color(0xFF1D1D2C) }  // raised / menus
-    val Haze get() = when { x -> Color(0xFFB9DCF2); l -> Color(0xFFD9D5E6); b -> Color(0xFF2A2A33); else -> Color(0xFF2E2E43) }  // borders, tracks
+    // OLED black: true black everywhere; cards and menus are told apart by thin outlines.
+    val Ink get() = when { x -> Color(0xFFE4F4FF); v -> Color(0xFF14082B); l -> Color(0xFFF5F3FA); b -> Color(0xFF000000); else -> Color(0xFF09090F) }   // background
+    val Night get() = when { x -> Color(0xD9FFFFFF); v -> Color(0xFF221040); l -> Color(0xFFFFFFFF); b -> Color(0xFF000000); else -> Color(0xFF14141F) } // cards (glass in Aero)
+    val Dusk get() = when { x -> Color(0xFFF1FAFF); v -> Color(0xFF2C1552); l -> Color(0xFFECE9F5); b -> Color(0xFF000000); else -> Color(0xFF1D1D2C) }  // raised / menus
+    val Haze get() = when { x -> Color(0xFFB9DCF2); v -> Color(0xFF4A2A7A); l -> Color(0xFFD9D5E6); b -> Color(0xFF262626); else -> Color(0xFF2E2E43) }  // borders, tracks
     val Text get() = when { x -> Color(0xFF0A2440); l -> Color(0xFF14121E); else -> Color(0xFFFFFFFF) }
-    val TextDim get() = when { x -> Color(0xFF2C5372); l -> Color(0xFF4E4A63); else -> Color(0xFFC9C8DC) }
-    val TextFaint get() = when { x -> Color(0xFF4F7391); l -> Color(0xFF6E6A85); else -> Color(0xFF9A99B3) }
+    val TextDim get() = when { x -> Color(0xFF2C5372); v -> Color(0xFFE2C6FF); l -> Color(0xFF4E4A63); b -> Color(0xFFBDBDBD); else -> Color(0xFFC9C8DC) }
+    val TextFaint get() = when { x -> Color(0xFF4F7391); v -> Color(0xFFB394DB); l -> Color(0xFF6E6A85); b -> Color(0xFF8A8A8A); else -> Color(0xFF9A99B3) }
 
     // Aero has its own fixed accents: aqua blue and grass green.
-    val Coral get() = if (x) Color(0xFF0A78C8) else Color(if (l) a.light1 else a.dark1)   // primary accent
-    val Violet get() = if (x) Color(0xFF1E9E3E) else Color(if (l) a.light2 else a.dark2)  // secondary accent
-    val Mint get() = if (l) Color(0xFF0E9F63) else Color(0xFF3DDC97)
-    val Amber get() = if (l) Color(0xFFA86400) else Color(0xFFFFC857)
-    val Sky get() = if (l) Color(0xFF1279A8) else Color(0xFF4CC9F0)
+    // Vaporwave has its own fixed accents too: hot pink and cyan.
+    val Coral get() = when { x -> Color(0xFF0A78C8); v -> Color(0xFFFF71CE); else -> Color(if (l) a.light1 else a.dark1) }   // primary accent
+    val Violet get() = when { x -> Color(0xFF1E9E3E); v -> Color(0xFF01CDFE); else -> Color(if (l) a.light2 else a.dark2) }  // secondary accent
+    val Mint get() = when { v -> Color(0xFF05FFA1); l -> Color(0xFF0E9F63); else -> Color(0xFF3DDC97) }
+    val Amber get() = when { v -> Color(0xFFFFFB96); l -> Color(0xFFA86400); else -> Color(0xFFFFC857) }
+    val Sky get() = when { v -> Color(0xFF01CDFE); l -> Color(0xFF1279A8); else -> Color(0xFF4CC9F0) }
 
     /** For scrims and badges drawn over artwork: the same in every theme. */
     val Scrim = Color(0xFF09090F)
 }
 
-val BrandGradient get() = if (ThemeState.isAero)
-    Brush.linearGradient(listOf(Color(0xFF39B6FF), Color(0xFF0A78C8), Color(0xFF1E9E3E), Color(0xFF7ED957)))
-else Brush.linearGradient(listOf(Palette.Coral, Palette.Violet))
-val BrandGradientH get() = if (ThemeState.isAero)
-    Brush.horizontalGradient(listOf(Color(0xFF1A9BEA), Color(0xFF16A9A0), Color(0xFF2DB04B)))
-else Brush.horizontalGradient(listOf(Palette.Coral, Palette.Violet))
+val BrandGradient get() = when {
+    ThemeState.isAero -> Brush.linearGradient(listOf(Color(0xFF39B6FF), Color(0xFF0A78C8), Color(0xFF1E9E3E), Color(0xFF7ED957)))
+    ThemeState.isVapor -> Brush.linearGradient(listOf(Color(0xFFFF71CE), Color(0xFFB967FF), Color(0xFF01CDFE)))
+    else -> Brush.linearGradient(listOf(Palette.Coral, Palette.Violet))
+}
+val BrandGradientH get() = when {
+    ThemeState.isAero -> Brush.horizontalGradient(listOf(Color(0xFF1A9BEA), Color(0xFF16A9A0), Color(0xFF2DB04B)))
+    ThemeState.isVapor -> Brush.horizontalGradient(listOf(Color(0xFFFF71CE), Color(0xFFB967FF), Color(0xFF01CDFE)))
+    else -> Brush.horizontalGradient(listOf(Palette.Coral, Palette.Violet))
+}
 
 private fun scheme() = if (ThemeState.isLight) lightColorScheme(
     primary = Palette.Coral, onPrimary = Color.White,

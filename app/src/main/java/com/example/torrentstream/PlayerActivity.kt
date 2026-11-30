@@ -81,22 +81,12 @@ class PlayerActivity : ComponentActivity() {
         val c = PlayerController(this, exo).also { controller = it }
         c.open(stream, hash, index)
 
-        ThemeState.forceDark = true
         setContent {
             AppTheme { PlayerScreen(c, onBack = { finish() }) }
         }
     }
 
-    // Video always plays on dark, whatever the app theme.
-    override fun onResume() {
-        super.onResume()
-        ThemeState.forceDark = true
-    }
 
-    override fun onPause() {
-        super.onPause()
-        ThemeState.forceDark = false
-    }
 
     override fun onStop() {
         super.onStop()

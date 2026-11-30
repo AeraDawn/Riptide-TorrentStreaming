@@ -67,7 +67,7 @@ fun StorageScreen(onBack: () -> Unit) {
     val limit = Settings.current.storageLimitBytes
     val fraction by animateFloatAsState(
         if (limit > 0) (total.toFloat() / limit).coerceIn(0f, 1f) else 0f,
-        spring(dampingRatio = 0.7f, stiffness = 120f),
+        spring(dampingRatio = 0.7f, stiffness = 192f),
         label = "usage",
     )
 

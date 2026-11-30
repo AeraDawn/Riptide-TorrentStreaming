@@ -263,9 +263,9 @@ private fun StreamApp() {
                             transitionSpec = {
                                 val toTab = targetState is Screen.Tab && initialState is Screen.Tab
                                 when {
-                                    toTab -> fadeIn(tween(200)) togetherWith fadeOut(tween(160))
-                                    targetState is Screen.Media || initialState is Screen.Media -> fadeIn(tween(260)) togetherWith fadeOut(tween(180))
-                                    else -> (fadeIn(tween(260)) + slideInHorizontally(tween(320)) { it / 12 }) togetherWith fadeOut(tween(180))
+                                    toTab -> fadeIn(tween(140)) togetherWith fadeOut(tween(110))
+                                    targetState is Screen.Media || initialState is Screen.Media -> fadeIn(tween(180)) togetherWith fadeOut(tween(130))
+                                    else -> (fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 12 }) togetherWith fadeOut(tween(130))
                                 }
                             },
                             contentKey = { it },
@@ -361,11 +361,6 @@ private fun SettingsTwoPane(section: SettingsSection?) {
 /** The full-window player. */
 @Composable
 private fun PlayerLayer(hash: String, index: Int) {
-    val forceDark = remember { ThemeState.forceDark }
-    DisposableEffect(hash, index) {
-        ThemeState.forceDark = true
-        onDispose { ThemeState.forceDark = forceDark }
-    }
     val controller = remember(hash, index) {
         val c = PlayerHost.controller ?: runCatching { PlayerController() }.getOrElse {
             Toasts.show("The video player couldn't start: ${it.message}")

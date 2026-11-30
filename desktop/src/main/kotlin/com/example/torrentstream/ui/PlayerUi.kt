@@ -90,6 +90,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -211,7 +212,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 }
         )
 
-        AnimatedVisibility(showUi, enter = fadeIn(tween(250)), exit = fadeOut(tween(350))) {
+        AnimatedVisibility(showUi, enter = fadeIn(tween(180)), exit = fadeOut(tween(240))) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -238,8 +239,8 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
         AnimatedVisibility(
             showUi,
             modifier = Modifier.align(Alignment.Center),
-            enter = fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.6f, stiffness = 400f), initialScale = 0.8f),
-            exit = fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.85f),
+            enter = fadeIn(tween(150)) + scaleIn(spring(dampingRatio = 0.6f, stiffness = 640f), initialScale = 0.8f),
+            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.85f),
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(44.dp)) {
@@ -332,7 +333,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Resumed at ${formatDuration(from)}", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                Text("Resumed at ${formatDuration(from)}", color = Palette.Text, style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.width(10.dp))
                 Text(
                     "Start over",
@@ -363,7 +364,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(32.dp))
-                Text(err, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                Text(err, color = Palette.Text, style = MaterialTheme.typography.bodyMedium)
                 GradientButton("Back to library", onClick = onBack)
             }
         }
@@ -386,7 +387,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Casting didn't work", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Text("Casting didn't work", style = MaterialTheme.typography.titleMedium, color = Palette.Text)
                 Text(failed.message, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
                 GradientButton("OK") { CastManager.dismissError() }
             }
@@ -395,8 +396,8 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
         AnimatedVisibility(
             panel != null,
             modifier = Modifier.align(Alignment.CenterEnd),
-            enter = slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { it } + fadeIn(),
-            exit = slideOutHorizontally(tween(220)) { it } + fadeOut(),
+            enter = slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 608f)) { it } + fadeIn(),
+            exit = slideOutHorizontally(tween(150)) { it } + fadeOut(),
         ) {
             SidePanelView(c, panel ?: SidePanel.SPEED) { panel = null; poke() }
         }
@@ -554,21 +555,21 @@ private fun PillButton(label: String, icon: ImageVector, highlight: Boolean = fa
         Modifier
             .height(38.dp)
             .clip(CircleShape)
-            .background(if (highlight) BrandGradientH else Brush.linearGradient(listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.12f))))
+            .background(if (highlight) BrandGradientH else Brush.linearGradient(listOf(videoFg().copy(alpha = 0.12f), videoFg().copy(alpha = 0.12f))))
             .bouncyClickable(onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
+        Icon(icon, null, tint = if (highlight) Color.White else videoFg(), modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(7.dp))
-        Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        Text(label, color = if (highlight) Color.White else videoFg(), style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 
 /** Play ⇄ pause morph inside a glowing gradient disc; a spinning ring while buffering. */
 @Composable
 private fun PlayPauseButton(playing: Boolean, buffering: Boolean, ended: Boolean, onClick: () -> Unit) {
-    val p by animateFloatAsState(if (playing) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 350f), label = "morph")
+    val p by animateFloatAsState(if (playing) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 560f), label = "morph")
     Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
         if (buffering) LoadingRing(Modifier.fillMaxSize())
         Box(
@@ -616,7 +617,7 @@ private fun PlayPauseButton(playing: Boolean, buffering: Boolean, ended: Boolean
 private fun LoadingRing(modifier: Modifier = Modifier) {
     val t = rememberInfiniteTransition(label = "ring")
     val angle by t.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "a")
-    val sweep by t.animateFloat(40f, 250f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "s")
+    val sweep by t.animateFloat(40f, 250f, infiniteRepeatable(tween(630), RepeatMode.Reverse), label = "s")
     Canvas(modifier.graphicsLayer { rotationZ = angle }) {
         val stroke = 4.dp.toPx()
         drawArc(
@@ -640,17 +641,17 @@ private fun SpinButton(icon: ImageVector, description: String, direction: Float,
         Modifier
             .size(60.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.1f))
+            .background(videoFg().copy(alpha = 0.1f))
             .bouncyClickable(pressedScale = 0.85f) {
                 onClick()
                 scope.launch {
                     rotation.snapTo(0f)
-                    rotation.animateTo(direction * 360f, spring(dampingRatio = 0.6f, stiffness = 200f))
+                    rotation.animateTo(direction * 360f, spring(dampingRatio = 0.6f, stiffness = 320f))
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, description, tint = Color.White, modifier = Modifier.size(34.dp).graphicsLayer { rotationZ = rotation.value })
+        Icon(icon, description, tint = videoFg(), modifier = Modifier.size(34.dp).graphicsLayer { rotationZ = rotation.value })
     }
 }
 
@@ -658,13 +659,13 @@ private fun SpinButton(icon: ImageVector, description: String, direction: Float,
 @Composable
 private fun StatsPill(stats: TorrentStream.Stats?) {
     val t = rememberInfiniteTransition(label = "pulse")
-    val pulse by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "p")
+    val pulse by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(630), RepeatMode.Reverse), label = "p")
     val active = (stats?.downloadRate ?: 0) > 0
     Row(
         Modifier
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.45f))
-            .border(1.dp, Color.White.copy(alpha = 0.1f), CircleShape)
+            .background(videoChip())
+            .border(1.dp, videoFg().copy(alpha = 0.1f), CircleShape)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -676,20 +677,20 @@ private fun StatsPill(stats: TorrentStream.Stats?) {
                 .background(if (active) Palette.Mint else Palette.TextFaint)
         )
         Spacer(Modifier.width(10.dp))
-        Icon(Icons.Rounded.CloudDownload, null, tint = Color.White, modifier = Modifier.size(16.dp))
+        Icon(Icons.Rounded.CloudDownload, null, tint = videoFg(), modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
-        Text("${formatBytes((stats?.downloadRate ?: 0).toLong())}/s", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+        Text("${formatBytes((stats?.downloadRate ?: 0).toLong())}/s", color = videoFg(), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
         Spacer(Modifier.width(14.dp))
-        Icon(Icons.Rounded.Group, null, tint = Color.White, modifier = Modifier.size(16.dp))
+        Icon(Icons.Rounded.Group, null, tint = videoFg(), modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
-        Text("${stats?.peers ?: 0} peers", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+        Text("${stats?.peers ?: 0} peers", color = videoFg(), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
 private fun SeekBubble(fx: SeekFx, modifier: Modifier = Modifier) {
     val ripple = remember(fx.stamp) { Animatable(0f) }
-    LaunchedEffect(fx.stamp) { ripple.animateTo(1f, tween(600)) }
+    LaunchedEffect(fx.stamp) { ripple.animateTo(1f, tween(420)) }
     Box(modifier.size(140.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             drawCircle(Color.White.copy(alpha = 0.22f * (1f - ripple.value)), radius = size.minDimension / 2 * (0.4f + 0.6f * ripple.value))
@@ -708,7 +709,7 @@ private fun SeekBubble(fx: SeekFx, modifier: Modifier = Modifier) {
 
 @Composable
 private fun LevelMeter(isVolume: Boolean, value: Float, modifier: Modifier = Modifier) {
-    val animated by animateFloatAsState(value, spring(stiffness = 600f), label = "lvl")
+    val animated by animateFloatAsState(value, spring(stiffness = 960f), label = "lvl")
     Column(
         modifier
             .clip(RoundedCornerShape(24.dp))
@@ -757,7 +758,7 @@ private fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
             .width(320.dp)
             .clip(RoundedCornerShape(22.dp))
             .background(Palette.Night.copy(alpha = 0.95f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+            .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -765,7 +766,7 @@ private fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
         Text(
             listOfNotNull(n.label, n.episodeTitle).joinToString(" · "),
             style = MaterialTheme.typography.titleSmall,
-            color = Color.White,
+            color = Palette.Text,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -775,7 +776,7 @@ private fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
                     .weight(1f)
                     .height(44.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.12f))
+                    .background(Palette.Text.copy(alpha = 0.12f))
                     .bouncyClickable { cancelled = true; c.playNext() },
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -811,7 +812,7 @@ private fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () -> 
                     SidePanel.CAST -> "Cast to a TV"
                 },
                 style = MaterialTheme.typography.titleLarge,
-                color = Color.White,
+                color = Palette.Text,
                 modifier = Modifier.weight(1f),
             )
             CircleIconButton(Icons.Rounded.Close, "Close", onClick = onClose)
@@ -850,7 +851,7 @@ private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = if (selected) Color.White else Palette.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(label, color = if (selected) Palette.Text else Palette.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         AnimatedVisibility(selected, enter = scaleIn(spring(dampingRatio = 0.5f)) + fadeIn(), exit = scaleOut() + fadeOut()) {
             Icon(Icons.Rounded.Check, null, tint = Palette.Coral)
         }
@@ -919,7 +920,7 @@ private fun CastPicker(c: PlayerController, onClose: () -> Unit) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(d.name, color = Color.White, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(d.name, color = Palette.Text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     if (d.type == CastManager.Type.AIRPLAY) "AirPlay · ${d.detail.orEmpty()}" else "Chromecast",
                     color = Palette.TextFaint,
@@ -952,14 +953,15 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
     val t = rememberInfiniteTransition(label = "cast")
     val pulse by t.animateFloat(0.85f, 1.1f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "p")
 
+    CompositionLocalProvider(LocalOverVideo provides false) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Palette.Scrim)
+            .background(Palette.Ink)
             .pointerInput(Unit) { detectTapGestures { } }
     ) {
         NetImage(c.media?.backdropUrl ?: c.media?.posterUrl, Modifier.fillMaxSize().graphicsLayer { alpha = 0.35f })
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Palette.Scrim.copy(alpha = 0.55f), Palette.Scrim.copy(alpha = 0.95f)))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Palette.Ink.copy(alpha = 0.55f), Palette.Ink.copy(alpha = 0.95f)))))
         // Laid out top / middle / bottom.
         Column(
             Modifier
@@ -985,7 +987,7 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
                             connecting -> "Connecting to ${device?.name.orEmpty()}…"
                             else -> "Playing on ${device?.name.orEmpty()}"
                         },
-                        color = Color.White,
+                        color = Palette.Text,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1016,7 +1018,7 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
 
             Column(Modifier.fillMaxWidth()) {
                 Row {
-                    Text(formatDuration(position), color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    Text(formatDuration(position), color = Palette.Text, style = MaterialTheme.typography.labelLarge)
                     Spacer(Modifier.weight(1f))
                     Text(if (duration > 0) formatDuration(duration) else "--:--", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
                 }
@@ -1027,18 +1029,19 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
                         Modifier
                             .align(Alignment.CenterEnd)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .background(Palette.Text.copy(alpha = 0.08f))
                             .bouncyClickable { onStopped(CastManager.stop()) }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.Close, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, null, tint = Palette.Text, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Stop casting", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("Stop casting", color = Palette.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
             }
         }
+    }
     }
 }
 
@@ -1092,3 +1095,14 @@ object PlayerToasts {
     val message = mutableStateOf<Pair<Long, String>?>(null)
     fun show(text: String) { message.value = System.nanoTime() to text }
 }
+
+
+/** False where player widgets sit on a themed surface (the casting screen) instead of on video. */
+private val LocalOverVideo = androidx.compose.runtime.compositionLocalOf { true }
+
+/** Foreground for player widgets: white over video, the theme's text colour elsewhere. */
+@Composable
+private fun videoFg(): Color = if (LocalOverVideo.current) Color.White else Palette.Text
+
+@Composable
+private fun videoChip(): Color = if (LocalOverVideo.current) Color.Black.copy(alpha = 0.45f) else Palette.Night

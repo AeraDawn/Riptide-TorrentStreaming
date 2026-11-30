@@ -75,7 +75,7 @@ fun TabBar(current: String?, modifier: Modifier = Modifier, onSelect: (String) -
                 .padding(6.dp)
         ) {
             val slot = maxWidth / Tabs.size
-            val x by animateDpAsState(slot * index, spring(dampingRatio = 0.7f, stiffness = 380f), label = "tab")
+            val x by animateDpAsState(slot * index, spring(dampingRatio = 0.7f, stiffness = 608f), label = "tab")
             Box(
                 Modifier
                     .offset(x = x)
@@ -87,7 +87,7 @@ fun TabBar(current: String?, modifier: Modifier = Modifier, onSelect: (String) -
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Tabs.forEachIndexed { i, (route, label, icon) ->
                     val selected = i == index
-                    val lift by animateFloatAsState(if (selected) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "lift")
+                    val lift by animateFloatAsState(if (selected) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 800f), label = "lift")
                     Column(
                         Modifier
                             .weight(1f)

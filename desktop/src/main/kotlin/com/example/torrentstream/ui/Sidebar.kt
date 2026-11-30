@@ -82,7 +82,7 @@ private val items = listOf(
 fun Sidebar(current: Screen, onSelect: (Screen) -> Unit, onAdd: () -> Unit) {
     BoxWithConstraints {
         val wide = maxWidth > 1100.dp
-        val width by animateDpAsState(if (wide) 236.dp else 84.dp, tween(250), label = "sidebar")
+        val width by animateDpAsState(if (wide) 236.dp else 84.dp, tween(180), label = "sidebar")
         val root = com.example.torrentstream.Nav.stack.firstOrNull()
         Column(
             Modifier
@@ -130,7 +130,7 @@ fun Sidebar(current: Screen, onSelect: (Screen) -> Unit, onAdd: () -> Unit) {
 
 @Composable
 private fun SideItem(label: String, icon: ImageVector, selected: Boolean, wide: Boolean, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) Palette.Coral.copy(alpha = 0.16f) else Color.Transparent, tween(200), label = "bg")
+    val bg by animateColorAsState(if (selected) Palette.Coral.copy(alpha = 0.16f) else Color.Transparent, tween(140), label = "bg")
     Row(
         Modifier
             .fillMaxWidth()
