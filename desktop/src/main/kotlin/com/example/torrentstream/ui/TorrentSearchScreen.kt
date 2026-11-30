@@ -197,11 +197,11 @@ private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, modifier: Modifier
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(r.indexer, style = MaterialTheme.typography.labelMedium, color = Palette.Coral, maxLines = 1)
                 if (r.size > 0) Text(formatBytes(r.size), style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
-                if (r.seeders > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (r.seeders >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.ArrowUpward, null, tint = Palette.Mint, modifier = Modifier.size(14.dp))
                     Text("${r.seeders}", style = MaterialTheme.typography.labelMedium, color = Palette.Mint)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (r.leechers >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.ArrowDownward, null, tint = Palette.TextFaint, modifier = Modifier.size(14.dp))
                     Text("${r.leechers.coerceAtLeast(0)}", style = MaterialTheme.typography.labelMedium, color = Palette.TextFaint)
                 }

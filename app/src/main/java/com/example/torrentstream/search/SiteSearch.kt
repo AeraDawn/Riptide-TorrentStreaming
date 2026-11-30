@@ -149,8 +149,7 @@ object SiteSearch {
             "ARCHIVE" -> archive(query)
             "JSON" -> json(site, query)
             "RSS" -> rss(site, query)
-            "DETAILS" -> details(site, query)
-            else -> pageMagnets(site, query)
+            else -> pageResults(site, query)
         }
     }
 
@@ -164,6 +163,7 @@ object SiteSearch {
                 title = d.optString("title", id), indexer = "Internet Archive", size = d.optLong("item_size"),
                 seeders = d.optInt("downloads").coerceAtMost(999), leechers = 0, published = d.optString("publicdate").takeIf { it.isNotBlank() },
                 category = "Public domain", downloadUrl = "https://archive.org/download/$id/${id}_archive.torrent", magnet = null,
+                video = true,
             )
         }
     }
@@ -184,13 +184,31 @@ object SiteSearch {
             val link = enclosure?.takeIf { it.isNotBlank() } ?: tag("link")
             val magnet = attrs["magneturl"] ?: link?.takeIf { it.startsWith("magnet:") }
             val title = tag("title") ?: return@mapNotNull null
+            val desc = tag("description").orEmpty().replace(Regex("<[^>]+>"), " ")
+            val catIds = buildList {
+                attrs["category"]?.toIntOrNull()?.let(::add)
+                val cats = e.getElementsByTagName("category")
+                for (i in 0 until cats.length) cats.item(i).textContent.trim().toIntOrNull()?.let(::add)
+                // Several torznab:attr name="category" entries.
+                val all = e.getElementsByTagName("torznab:attr")
+                for (i in 0 until all.length) (all.item(i) as org.w3c.dom.Element).takeIf { it.getAttribute("name") == "category" }?.getAttribute("value")?.toIntOrNull()?.let(::add)
+            }
+            val catText = (0 until e.getElementsByTagName("category").length).map { e.getElementsByTagName("category").item(it).textContent.trim() }
+                .filter { it.toIntOrNull() == null && it.isNotBlank() }.joinToString(" / ").ifBlank { null }
+            val seeders = attrs["seeders"]?.toIntOrNull() ?: tag("seeders")?.toIntOrNull()
+                ?: Regex("""(?i)\bseed(?:er)?s?\b\s*[:=]?\s*(\d[\d,]*)""").find(desc)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
+            val leechers = attrs["leechers"]?.toIntOrNull() ?: attrs["peers"]?.toIntOrNull()?.minus(seeders ?: 0)
+                ?: tag("leechers")?.toIntOrNull() ?: Regex("""(?i)\b(?:leech(?:er)?s?|peers)\b\s*[:=]?\s*(\d[\d,]*)""").find(desc)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
             TorrentSearch.Result(
                 title = title, indexer = site.name,
-                size = attrs["size"]?.toLongOrNull() ?: tag("size")?.toLongOrNull() ?: sizeIn(tag("description").orEmpty()),
-                seeders = attrs["seeders"]?.toIntOrNull() ?: 0,
-                leechers = attrs["peers"]?.toIntOrNull()?.minus(attrs["seeders"]?.toIntOrNull() ?: 0) ?: 0,
-                published = tag("pubDate"), category = tag("category"),
+                size = attrs["size"]?.toLongOrNull() ?: tag("size")?.toLongOrNull() ?: tag("contentLength")?.toLongOrNull()
+                    ?: (e.getElementsByTagName("enclosure").item(0) as? org.w3c.dom.Element)?.getAttribute("length")?.toLongOrNull()?.takeIf { it > 1_000_000 }
+                    ?: ResultParser.parseSize(desc),
+                seeders = seeders ?: -1,
+                leechers = leechers ?: -1,
+                published = tag("pubDate"), category = catText ?: catIds.firstOrNull()?.toString(),
                 downloadUrl = link?.takeIf { it.startsWith("http") }, magnet = magnet, cookie = site.cookie,
+                video = ResultParser.isVideoCategoryId(catIds) ?: ResultParser.isVideo(catText, title),
             )
         }
     }
@@ -214,6 +232,7 @@ object SiteSearch {
         }
         val list = findList(root) ?: return emptyList()
         fun JSONObject.pick(keys: List<String>): String? = keys.firstNotNullOfOrNull { k -> optString(k).takeIf { has(k) && it.isNotBlank() && it != "null" } }
+        fun JSONObject.pickNum(keys: List<String>): Int? = keys.firstNotNullOfOrNull { k -> if (has(k)) ResultParser.parseCount(optString(k)) else null }
         return list.mapNotNull { o ->
             val title = o.pick(TITLE_KEYS) ?: return@mapNotNull null
             val hash = o.pick(listOf("info_hash", "infohash", "infoHash", "hash", "btih"))?.takeIf { Regex("^[0-9a-fA-F]{40}$|^[A-Z2-7]{32}$").matches(it) }
@@ -226,65 +245,67 @@ object SiteSearch {
             TorrentSearch.Result(
                 title = title, indexer = site.name,
                 size = o.pick(listOf("size", "size_bytes", "sizeBytes", "length", "bytes"))?.toLongOrNull() ?: sizeIn(o.pick(listOf("size", "size_text")).orEmpty()),
-                seeders = o.pick(listOf("seeders", "seeds", "seed", "complete"))?.toIntOrNull() ?: 0,
-                leechers = o.pick(listOf("leechers", "leeches", "peers", "incomplete"))?.toIntOrNull() ?: 0,
+                seeders = o.pickNum(listOf("seeders", "seeds", "seed", "complete", "num_seeders", "nseeders", "seeder", "Seeders", "S"))
+                    ?: o.optJSONObject("stats")?.pickNum(listOf("seeders", "seeds")) ?: -1,
+                leechers = o.pickNum(listOf("leechers", "leeches", "leechs", "peers", "incomplete", "num_leechers", "nleechers", "leecher", "Leechers", "L"))
+                    ?: o.optJSONObject("stats")?.pickNum(listOf("leechers", "peers")) ?: -1,
                 published = o.pick(listOf("added", "date", "created", "pubDate", "uploaded", "time"))?.let { d ->
                     d.toLongOrNull()?.takeIf { it > 100_000_000 }?.let { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(if (it < 10_000_000_000) it * 1000 else it)) } ?: d
                 },
-                category = o.pick(listOf("category", "cat", "type")), downloadUrl = torrent, magnet = magnet, cookie = site.cookie,
+                category = o.pick(listOf("category", "category_name", "categoryName", "cat", "type", "category_str")), downloadUrl = torrent, magnet = magnet, cookie = site.cookie,
+                video = ResultParser.isVideoCategoryId(listOfNotNull(o.optInt("category", -1).takeIf { it >= 1000 })) ?: ResultParser.isVideo(o.pick(listOf("category", "category_name", "categoryName", "cat", "type", "category_str")), title),
             )
         }
     }
 
     private val TITLE_KEYS = listOf("name", "title", "torrent_name", "filename", "release")
 
-    private fun pageMagnets(site: Site, query: String): List<TorrentSearch.Result> {
-        val html = page(url(site, query), site.cookie)
-        val found = Regex("magnet:\\?xt=urn:btih:[^\"'<>\\s]+", RegexOption.IGNORE_CASE).findAll(html).toList()
-        return found.mapNotNull { m ->
-            val magnet = unescape(m.value).replace("\\u0026", "&").replace("\\/", "/")
-            // The text around the link (its table row) usually holds size and seeders.
-            val around = html.substring((m.range.first - 1500).coerceAtLeast(0), (m.range.last + 1500).coerceAtMost(html.length))
-                .replace(Regex("<[^>]+>"), " ")
-            TorrentSearch.Result(
-                title = magnetName(magnet) ?: return@mapNotNull null, indexer = site.name,
-                size = magnetSize(magnet).takeIf { it > 0 } ?: sizeIn(around), seeders = 0, leechers = 0,
-                published = null, category = null, downloadUrl = null, magnet = magnet,
-            )
-        }.distinctBy { it.magnet }
-    }
-
-    private suspend fun details(site: Site, query: String): List<TorrentSearch.Result> = coroutineScope {
+    /**
+     * A results page in any layout (see [ResultParser]). Results that only link to their own
+     * page get their magnet / .torrent from there; seeders and sizes come from the list.
+     */
+    private suspend fun pageResults(site: Site, query: String): List<TorrentSearch.Result> = coroutineScope {
         val searchUrl = url(site, query)
         val html = page(searchUrl, site.cookie)
-        val pattern = runCatching { Regex(site.detailPattern) }.getOrNull() ?: throw IllegalStateException("has an invalid detail-link pattern")
-        val links = Regex("href\\s*=\\s*[\"']([^\"'#]+)[\"']", RegexOption.IGNORE_CASE).findAll(html)
-            .map { unescape(it.groupValues[1]) }.filter { pattern.containsMatchIn(it) }
-            .map { URL(URL(searchUrl), it).toString() }.distinct().take(25).toList()
+        val rows = ResultParser.parse(html, searchUrl, if (site.type == "DETAILS") site.detailPattern else "", query)
+        note("Read ${rows.size} result${if (rows.size == 1) "" else "s"} from the page" +
+            " (${rows.count { it.magnet != null }} magnets, ${rows.count { it.torrentUrl != null }} torrent files, ${rows.count { it.seeders != null }} with seeders)")
         val gate = Semaphore(6)
-        links.map { link ->
+        rows.take(60).mapIndexed { i, r ->
             async {
-                gate.withPermit {
-                    withTimeoutOrNull(20_000) {
-                        runCatching {
-                            val d = page(link, site.cookie)
-                            val magnet = Regex("href\\s*=\\s*[\"'](magnet:\\?[^\"']+)[\"']", RegexOption.IGNORE_CASE).find(d)?.groupValues?.get(1)?.let(::unescape)
-                            val torrent = Regex("href\\s*=\\s*[\"']([^\"']+\\.torrent[^\"']*)[\"']", RegexOption.IGNORE_CASE).find(d)?.groupValues?.get(1)
-                                ?.let { URL(URL(link), unescape(it)).toString() }
-                            if (magnet == null && torrent == null) return@runCatching null
-                            val title = magnet?.let(::magnetName)
-                                ?: Regex("<title>([^<]+)</title>", RegexOption.IGNORE_CASE).find(d)?.groupValues?.get(1)?.trim()?.let(::unescape) ?: link
-                            val text = d.replace(Regex("<[^>]+>"), " ")
-                            val seeders = Regex("(?i)seed(?:er)?s?\\s*:?\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                            val leechers = Regex("(?i)leech(?:er)?s?\\s*:?\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                            TorrentSearch.Result(
-                                title = title, indexer = site.name, size = magnet?.let(::magnetSize)?.takeIf { it > 0 } ?: sizeIn(text),
-                                seeders = seeders, leechers = leechers, published = null, category = null,
-                                downloadUrl = torrent, magnet = magnet, cookie = site.cookie,
-                            )
-                        }.getOrNull()
+                var magnet = r.magnet
+                var torrent = r.torrentUrl
+                var row = r
+                if (magnet == null && torrent == null && r.detailUrl != null && i < 30) {
+                    gate.withPermit {
+                        withTimeoutOrNull(20_000) {
+                            runCatching {
+                                val d = page(r.detailUrl, site.cookie)
+                                val inner = ResultParser.parse(d, r.detailUrl)
+                                val best = inner.firstOrNull { it.magnet != null || it.torrentUrl != null }
+                                magnet = best?.magnet ?: Regex("""magnet:\?xt=urn:btih:[^"'<>\s]+""", RegexOption.IGNORE_CASE).find(d)?.value?.let(ResultParser::decode)
+                                torrent = best?.torrentUrl
+                                // The result page may also say what the list didn't.
+                                if (row.seeders == null || row.size == 0L) {
+                                    val text = ResultParser.parseHtml(d).text()
+                                    row = row.copy(
+                                        seeders = row.seeders ?: Regex("""(?i)\bseed(?:er)?s?\b\s*:?\s*([\d,]+)""").find(text)?.groupValues?.get(1)?.let(ResultParser::parseCount),
+                                        leechers = row.leechers ?: Regex("""(?i)\bleech(?:er)?s?\b\s*:?\s*([\d,]+)""").find(text)?.groupValues?.get(1)?.let(ResultParser::parseCount),
+                                        size = row.size.takeIf { it > 0 } ?: magnet?.let(ResultParser::magnetSize)?.takeIf { it > 0 } ?: ResultParser.parseSize(text),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
+                if (magnet == null && torrent == null) return@async null
+                TorrentSearch.Result(
+                    title = row.title, indexer = site.name, size = row.size,
+                    seeders = row.seeders ?: -1, leechers = row.leechers ?: -1,
+                    published = row.date, category = row.category,
+                    downloadUrl = torrent, magnet = magnet, cookie = site.cookie,
+                    video = ResultParser.isVideo(row.category, row.title),
+                )
             }
         }.awaitAll().filterNotNull()
     }
@@ -421,9 +442,8 @@ object SiteSearch {
         // Test each candidate with a real search; pick the first that returns results.
         for (c in candidates.distinctBy { it.url }) {
             val site = c.copy(cookie = cookie)
-            val tries = if (site.type == "RSS" || site.type == "JSON") listOf(site) else listOf(site, site.copy(type = "DETAILS"))
-            for (t0 in tries) {
-                val t = if (t0.type == "DETAILS") t0.copy(detailPattern = guessDetailPattern(t0, testWord) ?: continue) else t0
+            run {
+                val t = site
                 val n = runCatching { withTimeoutOrNull(40_000) { search(t, testWord).size } ?: 0 }.getOrElse { log += "${t.url}: ${it.message}"; 0 }
                 if (n > 0) {
                     log += "Test search for “$testWord” found $n result${if (n == 1) "" else "s"}" + when (t.type) {
@@ -436,24 +456,4 @@ object SiteSearch {
         log += "None of the search options returned results for “$testWord”. Try another test word, or set the site up by hand."
         Detection(candidates.firstOrNull()?.copy(cookie = cookie), log, 0)
     }
-
-    /** Finds the most common link shape on a results page that looks like a per-torrent page. */
-    private fun guessDetailPattern(site: Site, testWord: String): String? = runCatching {
-        val searchUrl = url(site, testWord)
-        val html = page(searchUrl, site.cookie)
-        val host = URL(searchUrl).host
-        val paths = Regex("href\\s*=\\s*[\"']([^\"'#]+)[\"']", RegexOption.IGNORE_CASE).findAll(html)
-            .map { unescape(it.groupValues[1]) }
-            .mapNotNull { runCatching { URL(URL(searchUrl), it) }.getOrNull() }
-            .filter { it.host == host && it.path.length > 3 && Regex("\\d").containsMatchIn(it.path) }
-            .map { it.path }.distinct().toList()
-        val shapes = paths.groupingBy { p ->
-            // /torrent/12345/Some-Name/ -> /torrent/\d+/
-            val segs = p.trim('/').split('/')
-            val first = segs.indexOfFirst { Regex("\\d").containsMatchIn(it) }
-            "/" + segs.take(first).joinToString("/") { Regex.escape(it).replace("\\Q", "").replace("\\E", "") } +
-                (if (first > 0) "/" else "") + segs[first].replace(Regex("[A-Za-z][A-Za-z_-]*"), "[^/]*").replace(Regex("\\d+"), "\\\\d+")
-        }.eachCount()
-        shapes.filter { it.value >= 4 }.maxByOrNull { it.value }?.key
-    }.getOrNull()
 }

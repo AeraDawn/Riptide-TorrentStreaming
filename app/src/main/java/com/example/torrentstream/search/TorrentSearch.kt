@@ -31,7 +31,11 @@ object TorrentSearch {
         val magnet: String?,
         /** Cookie for downloading from a logged-in site. */
         val cookie: String = "",
-    )
+        /** Whether it's a video (from the site's category or the name); null when unknown. */
+        val video: Boolean? = null,
+    ) {
+        val isVideo: Boolean? get() = video ?: ResultParser.isVideo(category, title)
+    }
 
     private val s get() = Settings.current
     /** Jackett/Prowlarr is optional: only used when an address and key are filled in. */
@@ -85,7 +89,8 @@ object TorrentSearch {
             jobs.awaitAll().flatten()
         }
         lastProblems = problems.toList()
-        all.filter { it.seeders >= s.searchMinSeeders || it.seeders == 0 && s.searchMinSeeders <= 1 }
+        all.filter { it.seeders < 0 || it.seeders >= s.searchMinSeeders || it.seeders == 0 && s.searchMinSeeders <= 1 }
+            .filter { !s.searchVideoOnly || it.isVideo != false }
             .distinctBy { (it.magnet?.let { m -> Regex("btih:([^&]+)", RegexOption.IGNORE_CASE).find(m)?.groupValues?.get(1)?.lowercase() }) ?: (it.indexer + it.title) }
             .sortedByDescending { it.seeders }
     }
@@ -109,6 +114,7 @@ object TorrentSearch {
                     leechers = j.optInt("leechers"),
                     published = j.optString("publishDate").takeIf { it.isNotBlank() },
                     category = j.optJSONArray("categories")?.optJSONObject(0)?.optString("name"),
+                    video = j.optJSONArray("categories")?.let { a -> ResultParser.isVideoCategoryId((0 until a.length()).mapNotNull { a.optJSONObject(it)?.optInt("id") }) },
                     downloadUrl = j.optString("downloadUrl").takeIf { it.isNotBlank() },
                     magnet = j.optString("magnetUrl").takeIf { it.startsWith("magnet:") },
                 )
@@ -126,6 +132,7 @@ object TorrentSearch {
                     leechers = j.optInt("Peers") - j.optInt("Seeders"),
                     published = j.optString("PublishDate").takeIf { it.isNotBlank() },
                     category = j.optString("CategoryDesc").takeIf { it.isNotBlank() },
+                    video = j.optJSONArray("Category")?.let { a -> ResultParser.isVideoCategoryId((0 until a.length()).map { a.optInt(it) }) },
                     downloadUrl = j.optString("Link").takeIf { it.startsWith("http") },
                     magnet = j.optString("MagnetUri").takeIf { it.startsWith("magnet:") },
                 )
@@ -136,6 +143,7 @@ object TorrentSearch {
 
     /** Add a result to the library: the .torrent if available (keeps private passkeys), else the magnet. */
     suspend fun add(r: Result) = withContext(Dispatchers.IO) {
+        var problem: String? = null
         r.downloadUrl?.let { url ->
             runCatching {
                 val headersCookie = r.cookie
@@ -146,11 +154,25 @@ object TorrentSearch {
                     code == 299 -> { AddController.addMagnet(bytes.decodeToString()); return@withContext }
                     code in 200..299 && bytes.isNotEmpty() && bytes[0] == 'd'.code.toByte() -> { AddController.addBytes(bytes, r.title); return@withContext }
                     code in 200..299 && bytes.decodeToString().trim().startsWith("magnet:") -> { AddController.addMagnet(bytes.decodeToString().trim()); return@withContext }
-                    else -> Unit
+                    code in 200..299 && bytes.decodeToString(0, minOf(bytes.size, 2000)).contains("<html", true) -> {
+                        // A download page rather than the file: follow its torrent/magnet link once.
+                        val page = bytes.decodeToString()
+                        if (Regex("(?i)<input[^>]+type=[\"']?password").containsMatchIn(page)) throw IllegalStateException("${r.indexer} asked to log in. Update its cookie in Settings → Search.")
+                        val row = ResultParser.parse(page, url).firstOrNull { it.torrentUrl != null || it.magnet != null }
+                        row?.torrentUrl?.let { t ->
+                            val (c2, b2) = SiteSearch.fetch(t, headersCookie)
+                            if (c2 in 200..299 && b2.isNotEmpty() && b2[0] == 'd'.code.toByte()) { AddController.addBytes(b2, r.title); return@withContext }
+                            if (c2 == 299) { AddController.addMagnet(b2.decodeToString()); return@withContext }
+                        }
+                        row?.magnet?.let { AddController.addMagnet(it); return@withContext }
+                    }
+                    code == 401 || code == 403 -> if (r.magnet == null) throw IllegalStateException("${r.indexer} refused the download (code $code). Its cookie may have expired: update it in Settings → Search.")
+                    code >= 400 -> problem = "${r.indexer} answered with code $code."
+                    else -> problem = "${r.indexer} didn't send a torrent file."
                 }
-            }
+            }.onFailure { problem = it.message }
         }
         r.magnet?.let { AddController.addMagnet(it); return@withContext }
-        throw IllegalStateException("Couldn't download this torrent from ${r.indexer}.")
+        throw IllegalStateException(problem ?: "Couldn't download this torrent from ${r.indexer}.")
     }
 }
