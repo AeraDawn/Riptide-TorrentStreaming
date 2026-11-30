@@ -96,9 +96,12 @@ class HlsTranscoder(
     private var audioEncoder: MediaCodec? = null
     @Volatile private var audioFrames = 0L
     @Volatile private var audioRate = 48_000
+    /** User correction for TVs/soundbars that delay sound: negative plays audio earlier. */
+    private val audioShiftUs = com.example.torrentstream.Settings.current.castAudioOffsetMs * 1000L
     private var audioInChannels = 2
 
     init {
+        muxer.onLog = { status(it) }
         muxer.onPlaylistUpdated = { count ->
             if (count <= 6) status("Converting: $count segment${if (count == 1) "" else "s"} ready (frames $framesDrawn, audio packets $audioPackets)")
             if (count >= 3 && !ready.isCompleted) ready.complete(Unit)
@@ -197,7 +200,7 @@ class HlsTranscoder(
                     // Fallback if the offset never arrived: Media3 starts renderer time at 10^12 µs.
                     if (mediaUs >= 500_000_000_000L) mediaUs -= 1_000_000_000_000L
                     if (!loggedAudioTime) { loggedAudioTime = true; status("First audio timestamp: ${mediaUs / 1000} ms") }
-                    feedAudio(buffer, mediaUs)
+                    feedAudio(buffer, mediaUs + audioShiftUs)
                 }
                 return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
             }
@@ -215,7 +218,7 @@ class HlsTranscoder(
         player = p
         p.volume = 0f // the phone stays silent; audio goes to the TV
         // Convert faster than real time so the TV gets a growing head start. Timestamps come
-        // from the file (video) and sample counts (audio), so speed doesn't affect the output.
+        // from the file for both audio and video, so speed doesn't affect the output.
         p.setPlaybackSpeed(CONVERT_SPEED)
         p.setVideoFrameMetadataListener(VideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, _, _ ->
             frameTimes[releaseTimeNs] = presentationTimeUs
@@ -251,6 +254,8 @@ class HlsTranscoder(
             setInteger(MediaFormat.KEY_BIT_RATE, if (maxHeight >= 1080) 8_000_000 else 4_500_000)
             setInteger(MediaFormat.KEY_FRAME_RATE, 30)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            // No B-frames: the muxer writes PTS only, which needs frames in display order.
+            setInteger("max-bframes", 0)
             setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
             setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel41)
         }

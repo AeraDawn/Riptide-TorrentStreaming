@@ -290,6 +290,9 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                         Hint("Apple TVs and most Chromecasts can't play MKV, x265 or DTS. Converting re-encodes the video on your phone as it plays, so any file works, with a few seconds' delay.")
                         Label("Converted quality")
                         Choice(listOf("1080" to "1080p", "720" to "720p (cooler phone)"), s.castQuality) { s = s.copy(castQuality = it) }
+                        Steps("Converted audio timing", listOf(-600, -400, -250, -150, -75, 0, 75, 150, 250, 400, 600), s.castAudioOffsetMs,
+                            { when { it == 0 -> "In sync"; it < 0 -> "${-it} ms earlier"; else -> "$it ms later" } }) { s = s.copy(castAudioOffsetMs = it) }
+                        Hint("If the TV's sound lags the picture (common with soundbars), move it earlier. Takes effect on the next cast.")
                     }
                     Group("Performance") {
                         Steps("Video buffer", listOf(15, 30, 60, 120, 300), s.bufferSeconds, { if (it >= 60) "${it / 60} min" else "${it}s" }) { s = s.copy(bufferSeconds = it) }

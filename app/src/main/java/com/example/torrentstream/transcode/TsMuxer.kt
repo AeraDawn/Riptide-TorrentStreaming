@@ -33,25 +33,71 @@ class TsMuxer(private val dir: File, private val targetSegmentUs: Long = 2_000_0
     @Volatile var producedUs = 0L
         private set
 
+    private class Packet(val data: ByteArray, val ptsUs: Long, val keyframe: Boolean)
+    private val videoQueue = ArrayDeque<Packet>()
+    private val audioQueue = ArrayDeque<Packet>()
+    private var lastVideoInUs = Long.MIN_VALUE
+    private var lastAudioInUs = Long.MIN_VALUE
+    private var segAudioStartUs = Long.MIN_VALUE
+
+    /** Optional log line per new segment (first few), for diagnosing A/V alignment. */
+    var onLog: ((String) -> Unit)? = null
+
+    // Audio and video reach us from separate encoders at different moments (audio usually runs
+    // ahead). Packets are queued and written strictly in timestamp order, so each segment holds
+    // exactly the audio that plays with its video and the two never drift between segments.
+
     @Synchronized
     fun writeVideo(annexB: ByteArray, ptsUs: Long, keyframe: Boolean) {
-        if (keyframe && (out == null || ptsUs - segmentStartUs >= targetSegmentUs)) startSegment(ptsUs)
-        val o = out ?: return // wait for the first keyframe
-        val aud = byteArrayOf(0, 0, 0, 1, 0x09, 0xF0.toByte())
-        val payload = if (keyframe) aud + (videoConfig ?: ByteArray(0)) + annexB else aud + annexB
-        writePes(o, videoPid, 0xE0, payload, ptsUs, withPcr = true, randomAccess = keyframe, bounded = false)
+        videoQueue.addLast(Packet(annexB, ptsUs, keyframe))
+        lastVideoInUs = maxOf(lastVideoInUs, ptsUs)
+        drain()
     }
 
     @Synchronized
     fun writeAudio(adts: ByteArray, ptsUs: Long) {
-        val o = out ?: return
-        writePes(o, audioPid, 0xC0, adts, ptsUs, withPcr = false, randomAccess = false, bounded = true)
+        audioQueue.addLast(Packet(adts, ptsUs, false))
+        lastAudioInUs = maxOf(lastAudioInUs, ptsUs)
+        drain()
+    }
+
+    private fun drain() {
+        while (true) {
+            val v = videoQueue.firstOrNull()
+            val a = audioQueue.firstOrNull()
+            when {
+                v != null && a != null -> if (a.ptsUs <= v.ptsUs) emitAudio(audioQueue.removeFirst()) else emitVideo(videoQueue.removeFirst())
+                // One stream is momentarily empty: wait for it, unless it has fallen far behind
+                // (or doesn't exist), so a missing track never stalls the other.
+                v != null -> if (lastAudioInUs == Long.MIN_VALUE && videoQueue.size < 90 || lastAudioInUs != Long.MIN_VALUE && lastVideoInUs - lastAudioInUs < STALL_US) return else emitVideo(videoQueue.removeFirst())
+                a != null -> if (lastVideoInUs == Long.MIN_VALUE && audioQueue.size < 400 || lastVideoInUs != Long.MIN_VALUE && lastAudioInUs - lastVideoInUs < STALL_US) return else emitAudio(audioQueue.removeFirst())
+                else -> return
+            }
+        }
+    }
+
+    private fun emitVideo(p: Packet) {
+        if (p.keyframe && (out == null || p.ptsUs - segmentStartUs >= targetSegmentUs)) startSegment(p.ptsUs)
+        val o = out ?: return // wait for the first keyframe
+        val aud = byteArrayOf(0, 0, 0, 1, 0x09, 0xF0.toByte())
+        val payload = if (p.keyframe) aud + (videoConfig ?: ByteArray(0)) + p.data else aud + p.data
+        writePes(o, videoPid, 0xE0, payload, p.ptsUs, withPcr = true, randomAccess = p.keyframe, bounded = false)
+    }
+
+    private fun emitAudio(p: Packet) {
+        val o = out ?: return // nothing before the first video keyframe
+        if (segAudioStartUs == Long.MIN_VALUE) {
+            segAudioStartUs = p.ptsUs
+            if (segmentIndex < 4) onLog?.invoke("Segment $segmentIndex: video starts ${segmentStartUs / 1000} ms, audio ${p.ptsUs / 1000} ms")
+        }
+        writePes(o, audioPid, 0xC0, p.data, p.ptsUs, withPcr = false, randomAccess = false, bounded = true)
     }
 
     @Synchronized
     fun close() {
         runCatching { out?.close() }
         out = null
+        videoQueue.clear(); audioQueue.clear()
     }
 
     private fun startSegment(ptsUs: Long) {
@@ -63,6 +109,7 @@ class TsMuxer(private val dir: File, private val targetSegmentUs: Long = 2_000_0
         }
         segmentIndex++
         segmentStartUs = ptsUs
+        segAudioStartUs = Long.MIN_VALUE
         val o = FileOutputStream(File(dir, "seg$segmentIndex.ts")).buffered(256 * 1024)
         out = o
         writePat(o)
@@ -195,6 +242,8 @@ class TsMuxer(private val dir: File, private val targetSegmentUs: Long = 2_000_0
     }
 
     companion object {
+        private const val STALL_US = 3_000_000L
+
         /** 7-byte ADTS header for one AAC-LC frame. */
         fun adts(frame: ByteArray, sampleRate: Int, channels: Int): ByteArray {
             val rates = intArrayOf(96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)

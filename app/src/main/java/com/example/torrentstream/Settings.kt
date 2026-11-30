@@ -55,6 +55,7 @@ data class AppSettings(
     val castConvert: String = "AUTO",
     /** Converted-stream resolution: "1080" or "720". */
     val castQuality: String = "1080",
+    val castAudioOffsetMs: Int = 0,
 
     // ---- Subtitles & audio ----
     /** ISO 639 codes like "en"; empty = no preference. */
@@ -165,7 +166,7 @@ data class AppSettings(
         put("orientation", orientation); put("gestureBrightness", gestureBrightness); put("gestureVolume", gestureVolume)
         put("doubleTapSeek", doubleTapSeek); put("controlsTimeoutSec", controlsTimeoutSec)
         put("showPlayerStats", showPlayerStats); put("preferFfmpegAudio", preferFfmpegAudio); put("bufferSeconds", bufferSeconds)
-        put("castConvert", castConvert); put("castQuality", castQuality); put("pauseOtherAudio", pauseOtherAudio)
+        put("castConvert", castConvert); put("castQuality", castQuality); put("castAudioOffsetMs", castAudioOffsetMs); put("pauseOtherAudio", pauseOtherAudio)
         put("audioLanguage", audioLanguage); put("subtitleLanguage", subtitleLanguage); put("subtitlesOn", subtitlesOn)
         put("subtitleScale", subtitleScale.toDouble()); put("subtitleBackground", subtitleBackground); put("subtitleColor", subtitleColor)
         put("readaheadMb", readaheadMb); put("sequential", sequential); put("prioritizeEdges", prioritizeEdges)
@@ -210,6 +211,7 @@ data class AppSettings(
                 castConvert = j.optString("castConvert", d.castConvert),
                 pauseOtherAudio = j.optBoolean("pauseOtherAudio", d.pauseOtherAudio),
                 castQuality = j.optString("castQuality", d.castQuality),
+                castAudioOffsetMs = j.optInt("castAudioOffsetMs", d.castAudioOffsetMs),
                 audioLanguage = j.optString("audioLanguage", d.audioLanguage),
                 subtitleLanguage = j.optString("subtitleLanguage", d.subtitleLanguage),
                 subtitlesOn = j.optBoolean("subtitlesOn", d.subtitlesOn),
