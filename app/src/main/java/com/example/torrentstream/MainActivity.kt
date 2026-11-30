@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
-                App()
+                StreamApp()
                 crashReport?.let { report -> CrashDialog(report) { crashReport = null } }
             }
         }
@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun App() {
+private fun StreamApp() {
     val nav = rememberNavController()
     var showAdd by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
