@@ -66,7 +66,12 @@ class HlsTranscoder(
     val startMs: Long,
     val dir: File,
     private val maxHeight: Int = 1080,
+    private val subtitles: com.example.torrentstream.cast.CastManager.SubtitlePick? = null,
 ) {
+    private var burner: SubtitleBurner? = null
+    /** Media time of the frame being drawn (GL thread), for picking its subtitles. */
+    @Volatile private var drawingFrameUs = 0L
+    private var subtitleOverrideDone = false
     /** Completes once enough segments exist for a TV to start, or fails with a reason. */
     val ready = CompletableDeferred<Unit>()
 
@@ -205,8 +210,9 @@ class HlsTranscoder(
                 return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
             }
         }
-        val renderers = RenderersFactory { handler, videoListener, audioListener, _, _ ->
+        val renderers = RenderersFactory { handler, videoListener, audioListener, textOutput, _ ->
             arrayOf<Renderer>(
+                androidx.media3.exoplayer.text.TextRenderer(textOutput, handler.looper),
                 MediaCodecVideoRenderer(context, MediaCodecSelector.DEFAULT, 0, handler, videoListener, 50),
                 MediaCodecAudioRenderer(context, MediaCodecSelector.DEFAULT, handler, audioListener, sink),
                 FfmpegAudioRenderer(handler, audioListener, sink),
@@ -216,6 +222,14 @@ class HlsTranscoder(
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(20_000, 60_000, 2_000, 4_000).build())
             .build()
         player = p
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().apply {
+            if (subtitles == null) setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            else {
+                setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                subtitles.language?.let { setPreferredTextLanguage(it) }
+                setSelectUndeterminedTextLanguage(true)
+            }
+        }.build()
         p.volume = 0f // the phone stays silent; audio goes to the TV
         // Convert faster than real time so the TV gets a growing head start. Timestamps come
         // from the file for both audio and video, so speed doesn't affect the output.
@@ -225,7 +239,15 @@ class HlsTranscoder(
             if (frameTimes.size > 240) frameTimes.keys.sorted().take(120).forEach { frameTimes.remove(it) }
         })
         p.addListener(object : Player.Listener {
+            override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                val b = burner ?: return
+                var t = cueGroup.presentationTimeUs
+                if (t == C.TIME_UNSET) t = p.currentPosition * 1000
+                if (t >= 500_000_000_000L) t -= 1_000_000_000_000L
+                b.onCues(cueGroup.cues, t)
+            }
             override fun onTracksChanged(tracks: Tracks) {
+                if (subtitles != null && !subtitleOverrideDone) pickSubtitles(tracks, p)
                 if (videoEncoder != null) return
                 val format = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }?.getTrackFormat(0) ?: return
                 if (format.width <= 0 || format.height <= 0) return
@@ -240,6 +262,25 @@ class HlsTranscoder(
         p.seekTo(startMs)
         p.playWhenReady = false // start once the encoder surface is attached
         p.prepare()
+    }
+
+    /** Select the same subtitle track the phone is showing (matched by id, then language/label). */
+    private fun pickSubtitles(tracks: Tracks, p: ExoPlayer) {
+        val want = subtitles ?: return
+        val options = mutableListOf<Pair<Tracks.Group, Int>>()
+        for (g in tracks.groups) if (g.type == C.TRACK_TYPE_TEXT) for (i in 0 until g.length) options += g to i
+        if (options.isEmpty()) return
+        subtitleOverrideDone = true
+        val match = options.firstOrNull { (g, i) -> want.id != null && g.getTrackFormat(i).id == want.id }
+            ?: options.firstOrNull { (g, i) -> g.getTrackFormat(i).let { it.language == want.language && it.label == want.label } }
+            ?: options.getOrNull(want.ordinal)
+            ?: options.first()
+        val f = match.first.getTrackFormat(match.second)
+        status("Burning in subtitles: ${listOfNotNull(f.label, f.language).joinToString(" · ").ifEmpty { "track ${want.ordinal + 1}" }}")
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(androidx.media3.common.TrackSelectionOverride(match.first.mediaTrackGroup, match.second))
+            .build()
     }
 
     // ---------------- Video ----------------
@@ -283,9 +324,12 @@ class HlsTranscoder(
         val t = HandlerThread("convert-gl").also { it.start() }
         glThread = t
         val handler = Handler(t.looper)
+        if (subtitles != null) burner = SubtitleBurner(context, w, h)
+        val subs = burner
         handler.post {
             try {
-                val bridge = GlBridge(input, w, h, handler) { textureTimestampNs -> onFrame(textureTimestampNs) }
+                val bridge = GlBridge(input, w, h, handler, { textureTimestampNs -> onFrame(textureTimestampNs) },
+                    overlay = subs?.let { b -> { b.bitmapFor(drawingFrameUs) } })
                 gl = bridge
                 status("Video pipeline ready; waiting for frames…")
                 main.post {
@@ -332,6 +376,7 @@ class HlsTranscoder(
             if (wallBaseNs < 0) wallBaseNs = releaseTimeNs
             return (releaseTimeNs - wallBaseNs) / 1000
         }
+        drawingFrameUs = pts
         if (firstVideoPtsUs < 0) { firstVideoPtsUs = pts; status("First video timestamp: ${pts / 1000} ms") }
         return relative(pts, "video")
     }
@@ -453,7 +498,16 @@ private class GlBridge(
     private val height: Int,
     handler: Handler,
     private val timeFor: (Long) -> Long?,
+    /** Subtitles to draw over the frame just stamped (already styled, frame-sized). */
+    private val overlay: (() -> android.graphics.Bitmap?)? = null,
 ) {
+    private var overlayProgram = 0
+    private var overlayTexture = 0
+    private var uploaded: android.graphics.Bitmap? = null
+    private val overlayQuad: FloatBuffer = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
+        // Bitmaps are stored top row first, so flip V.
+        put(floatArrayOf(-1f, -1f, 0f, 1f, 1f, -1f, 1f, 1f, -1f, 1f, 0f, 0f, 1f, 1f, 1f, 0f)); position(0)
+    }
     private val display: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
     private val context: EGLContext
     private val surface: EGLSurface
@@ -518,8 +572,64 @@ private class GlBridge(
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            overlay?.invoke()?.let { drawOverlay(it) }
             EGLExt.eglPresentationTimeANDROID(display, surface, pts * 1000)
             EGL14.eglSwapBuffers(display, surface)
+        }
+    }
+
+    private fun drawOverlay(bmp: android.graphics.Bitmap) {
+        if (overlayProgram == 0) {
+            overlayProgram = link(
+                """
+                attribute vec4 aPos; attribute vec2 aUv; varying vec2 vUv;
+                void main() { gl_Position = aPos; vUv = aUv; }
+                """.trimIndent(),
+                """
+                precision mediump float; varying vec2 vUv; uniform sampler2D sTex;
+                void main() { gl_FragColor = texture2D(sTex, vUv); }
+                """.trimIndent(),
+            )
+            val tex = IntArray(1)
+            GLES20.glGenTextures(1, tex, 0)
+            overlayTexture = tex[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexture)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTexture)
+        if (uploaded !== bmp) {
+            android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+            uploaded = bmp
+        }
+        GLES20.glUseProgram(overlayProgram)
+        val pos = GLES20.glGetAttribLocation(overlayProgram, "aPos")
+        val uv = GLES20.glGetAttribLocation(overlayProgram, "aUv")
+        overlayQuad.position(0)
+        GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 16, overlayQuad)
+        GLES20.glEnableVertexAttribArray(pos)
+        overlayQuad.position(2)
+        GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 16, overlayQuad)
+        GLES20.glEnableVertexAttribArray(uv)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(overlayProgram, "sTex"), 0)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA) // bitmaps are premultiplied
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
+    private fun link(vs: String, fs: String): Int {
+        fun shader(type: Int, src: String) = GLES20.glCreateShader(type).also {
+            GLES20.glShaderSource(it, src)
+            GLES20.glCompileShader(it)
+        }
+        return GLES20.glCreateProgram().also {
+            GLES20.glAttachShader(it, shader(GLES20.GL_VERTEX_SHADER, vs))
+            GLES20.glAttachShader(it, shader(GLES20.GL_FRAGMENT_SHADER, fs))
+            GLES20.glLinkProgram(it)
         }
     }
 

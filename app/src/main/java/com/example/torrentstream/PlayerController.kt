@@ -175,7 +175,25 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             durationMs = player.duration.coerceAtLeast(0),
             stream = s,
             fileName = s.fileName,
+            subtitles = selectedSubtitles(),
         )
+    }
+
+    /** The subtitle track currently showing, if any. */
+    fun selectedSubtitles(): com.example.torrentstream.cast.CastManager.SubtitlePick? {
+        if (subtitlesDisabled) return null
+        var ordinal = 0
+        for (g in player.currentTracks.groups) {
+            if (g.type != C.TRACK_TYPE_TEXT) continue
+            for (i in 0 until g.length) {
+                if (g.isTrackSelected(i)) {
+                    val f = g.getTrackFormat(i)
+                    return com.example.torrentstream.cast.CastManager.SubtitlePick(f.id, f.language, f.label, ordinal)
+                }
+                ordinal++
+            }
+        }
+        return null
     }
 
     val fileName: String? get() = stream?.fileName

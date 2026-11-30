@@ -185,20 +185,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     setKeepContentOnPlayerReset(true)
                     keepScreenOn = true
                     // Subtitle look from Settings → Subtitles & audio.
-                    subtitleView?.apply {
-                        setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * prefs.subtitleScale)
-                        setApplyEmbeddedStyles(true)
-                        setStyle(
-                            CaptionStyleCompat(
-                                if (prefs.subtitleColor == "YELLOW") android.graphics.Color.rgb(255, 230, 80) else android.graphics.Color.WHITE,
-                                if (prefs.subtitleBackground) android.graphics.Color.argb(160, 0, 0, 0) else android.graphics.Color.TRANSPARENT,
-                                android.graphics.Color.TRANSPARENT,
-                                if (prefs.subtitleBackground) CaptionStyleCompat.EDGE_TYPE_NONE else CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                                android.graphics.Color.BLACK,
-                                null,
-                            )
-                        )
-                    }
+                    subtitleView?.applySubtitleSettings(prefs)
                 }
             },
             update = { it.resizeMode = c.resizeMode },
@@ -902,11 +889,13 @@ private fun CastPicker(c: PlayerController, onClose: () -> Unit) {
     }
     val name = c.fileName.orEmpty()
     val ext = name.substringAfterLast('.', "").uppercase()
-    val convertAirPlay = CastManager.needsConversion(CastManager.Type.AIRPLAY, name)
-    val convertCast = CastManager.needsConversion(CastManager.Type.CHROMECAST, name)
+    val subs = remember { c.selectedSubtitles() != null }
+    val convertAirPlay = CastManager.needsConversion(CastManager.Type.AIRPLAY, name, subs)
+    val convertCast = CastManager.needsConversion(CastManager.Type.CHROMECAST, name, subs)
     if (convertAirPlay || convertCast) {
         Text(
             if (Settings.current.castConvert == "ALWAYS") "Videos are converted on your phone as they play, so any TV can show them."
+            else if (subs && !CastManager.needsConversion(CastManager.Type.CHROMECAST, name)) "Your phone draws the subtitles into the picture as it plays, so they look just like they do here. Expect a few seconds' delay when starting or skipping ahead."
             else "TVs usually can't play ${ext.ifEmpty { "this" }} files, so your phone converts it as it plays. " +
                 "Expect a few seconds' delay when starting or skipping ahead, and keep the phone charging for long films.",
             color = Palette.Amber,

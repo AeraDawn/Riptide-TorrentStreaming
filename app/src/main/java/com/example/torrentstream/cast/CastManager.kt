@@ -53,7 +53,12 @@ object CastManager {
         /** Needed to convert on the fly for TVs that can't play the original file. */
         val stream: com.example.torrentstream.TorrentStream? = null,
         val fileName: String = "",
+        /** The subtitle track showing on the phone, burned into the TV picture; null = off. */
+        val subtitles: SubtitlePick? = null,
     )
+
+    /** Identifies a subtitle track so the converter can pick the same one. */
+    data class SubtitlePick(val id: String?, val language: String?, val label: String?, val ordinal: Int)
 
     // ---------- On-the-fly conversion (live HLS) ----------
 
@@ -66,12 +71,13 @@ object CastManager {
     private var lastMedia: Media? = null
 
     /** Whether this file has to be converted for this kind of TV. */
-    fun needsConversion(type: Type, fileName: String): Boolean {
+    fun needsConversion(type: Type, fileName: String, subtitles: Boolean = false): Boolean {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         return when (com.example.torrentstream.Settings.current.castConvert) {
             "ALWAYS" -> true
             "NEVER" -> false
-            else -> if (type == Type.AIRPLAY) ext !in setOf("mp4", "m4v", "mov") else ext !in setOf("mp4", "m4v", "webm", "mov")
+            // TVs can't show a file's built-in subtitles, so they're drawn into the picture.
+            else -> if (subtitles) true else if (type == Type.AIRPLAY) ext !in setOf("mp4", "m4v", "mov") else ext !in setOf("mp4", "m4v", "webm", "mov")
         }
     }
 
@@ -88,7 +94,7 @@ object CastManager {
         val id = java.util.UUID.randomUUID().toString().take(8)
         val dir = java.io.File(ctx.cacheDir, "hls/$id")
         val height = if (com.example.torrentstream.Settings.current.castQuality == "720") 720 else 1080
-        val t = com.example.torrentstream.transcode.HlsTranscoder(ctx, stream, fromMs, dir, height)
+        val t = com.example.torrentstream.transcode.HlsTranscoder(ctx, stream, fromMs, dir, height, media.subtitles)
         t.onStatus = { status.value = it }
         transcoder = t
         step("Converting for ${device.name} (${height}p) from ${fromMs / 1000}s")
@@ -313,7 +319,7 @@ object CastManager {
         appContext = context.applicationContext
         lastDevice = device
         lastMedia = media
-        if (media.stream != null && needsConversion(device.type, media.fileName)) {
+        if (media.stream != null && needsConversion(device.type, media.fileName, media.subtitles != null)) {
             air?.let { a -> main.launch(Dispatchers.IO) { a.stop() } }
             air = null
             startConverted(device, media, media.startMs)
