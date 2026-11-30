@@ -3,10 +3,15 @@ package com.example.torrentstream.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,26 +24,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Palette as PaletteIcon
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Nightlight
+import androidx.compose.material.icons.rounded.Palette as PaletteIcon
 import androidx.compose.material.icons.rounded.PlayCircleFilled
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -47,7 +53,9 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -62,54 +71,148 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.torrentstream.AppSettings
 import com.example.torrentstream.Encryption
 import com.example.torrentstream.Library
 import com.example.torrentstream.Settings
 import com.example.torrentstream.TorrentEngine
+import com.example.torrentstream.formatBytes
 
-/** Storage limit steps in GB; 0 = unlimited. */
-private val storageSteps = listOf(0, 2, 5, 10, 20, 30, 50, 75, 100, 200, 500)
+/** Settings categories, each with its own page. */
+enum class SettingsSection(val key: String, val title: String) {
+    APPEARANCE("appearance", "Appearance"),
+    PLAYER("player", "Player"),
+    SUBTITLES("subtitles", "Subtitles & audio"),
+    STREAMING("streaming", "Streaming & downloads"),
+    NETWORK("network", "Network & privacy"),
+    SEEDING("seeding", "Seeding"),
+    LIBRARY("library", "Library & artwork"),
+    STORAGE("storage", "Storage"),
+    ADVANCED("advanced", "Advanced");
+
+    val icon: ImageVector
+        get() = when (this) {
+            APPEARANCE -> Icons.Rounded.PaletteIcon
+            PLAYER -> Icons.Rounded.PlayCircleFilled
+            SUBTITLES -> Icons.Rounded.ClosedCaption
+            STREAMING -> Icons.Rounded.Speed
+            NETWORK -> Icons.Rounded.Security
+            SEEDING -> Icons.Rounded.CloudUpload
+            LIBRARY -> Icons.Rounded.Image
+            STORAGE -> Icons.Rounded.Storage
+            ADVANCED -> Icons.Rounded.BugReport
+        }
+
+    fun summary(s: AppSettings): String = when (this) {
+        APPEARANCE -> "${modeLabel(s.themeMode)} · ${s.accent.lowercase().replaceFirstChar { it.uppercase() }} accent"
+        PLAYER -> "${s.skipSeconds}s skip · ${speedLabel(s.defaultSpeed)} · ${if (s.autoPlayNext) "auto-play next" else "no auto-play"}"
+        SUBTITLES -> if (s.subtitlesOn) "Subtitles on${s.subtitleLanguage.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}" else "Subtitles off by default"
+        STREAMING -> "${s.readaheadMb} MB read-ahead · ${limitLabel(s.downloadLimitKBps)} down${if (s.wifiOnly) " · Wi-Fi only" else ""}"
+        NETWORK -> listOfNotNull(
+            if (s.privateOnlyMode) "Private-only" else null,
+            "encryption ${s.encryption.name.lowercase()}",
+            if (s.listenPort > 0) "port ${s.listenPort}" else "auto port",
+        ).joinToString(" · ")
+        SEEDING -> if (!s.keepSeeding) "Off" else "Until ${if (s.seedRatio > 0) "ratio ${s.seedRatio}" else "stopped"}${if (s.seedHours > 0) " or ${s.seedHours}h" else ""}"
+        LIBRARY -> listOfNotNull(if (s.autoMatch) "Auto-identify" else "Manual", if (s.omdbKey.isNotBlank()) "Rotten Tomatoes on" else null).joinToString(" · ")
+        STORAGE -> if (s.storageLimitGb == 0) "No limit" else "${s.storageLimitGb} GB limit"
+        ADVANCED -> if (s.showDiagnostics) "Diagnostics shown" else "Diagnostics hidden"
+    }
+
+    companion object {
+        fun of(key: String) = entries.firstOrNull { it.key == key } ?: APPEARANCE
+    }
+}
+
+private fun modeLabel(m: String) = when (m) { "LIGHT" -> "Light"; "BLACK" -> "Pure black"; else -> "Dark" }
+private fun speedLabel(v: Float) = if (v == 1f) "normal speed" else "${v}×"
+private fun limitLabel(kbps: Int) = when {
+    kbps == 0 -> "unlimited"
+    kbps >= 1024 -> "${kbps / 1024} MB/s"
+    else -> "$kbps KB/s"
+}
+
+// ---------------- Main menu ----------------
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () -> Unit) {
+fun SettingsHome(onBack: () -> Unit, onOpen: (SettingsSection) -> Unit) {
+    val s by Settings.flow.collectAsState()
+    Box(Modifier.fillMaxSize().background(Palette.Ink)) {
+        Aurora(Modifier.fillMaxWidth().height(280.dp), intensity = 0.6f)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(Modifier.padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                BackButton(onClick = onBack)
+                Spacer(Modifier.width(12.dp))
+                Text("Settings", style = MaterialTheme.typography.headlineMedium)
+            }
+            SettingsSection.entries.forEachIndexed { i, section ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .entrance(i)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Palette.Night)
+                        .border(1.dp, Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(20.dp))
+                        .bouncyClickable(pressedScale = 0.97f) { onOpen(section) }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(BrandGradient),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(section.icon, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(section.title, style = MaterialTheme.typography.titleMedium)
+                        Text(section.summary(s), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1)
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextFaint)
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+// ---------------- Section pages ----------------
+
+@Composable
+fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () -> Unit) {
     val context = LocalContext.current
     val original = remember { Settings.current }
     var s by remember { mutableStateOf(original) }
-    var port by remember { mutableStateOf(s.listenPort.takeIf { it > 0 }?.toString() ?: "") }
-    var ul by remember { mutableStateOf(s.uploadLimitKBps.toString()) }
-    var dl by remember { mutableStateOf(s.downloadLimitKBps.toString()) }
-    var ratio by remember { mutableStateOf(s.seedRatio.toString()) }
-    var hours by remember { mutableStateOf(s.seedHours.toString()) }
-
-    fun draft() = s.copy(
-        listenPort = port.toIntOrNull()?.coerceIn(0, 65535) ?: 0,
-        uploadLimitKBps = ul.toIntOrNull()?.coerceAtLeast(0) ?: 0,
-        downloadLimitKBps = dl.toIntOrNull()?.coerceAtLeast(0) ?: 0,
-        seedRatio = ratio.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f,
-        seedHours = hours.toIntOrNull()?.coerceAtLeast(0) ?: 0,
-    )
     var saved by remember { mutableStateOf(original) }
+    // Free-text fields keep raw text so half-typed values aren't rejected.
+    var port by remember { mutableStateOf(original.listenPort.takeIf { it > 0 }?.toString() ?: "") }
+
+    fun draft() = s.copy(listenPort = port.toIntOrNull()?.coerceIn(0, 65535) ?: 0)
     val dirty = draft() != saved
-    /** Where to go once the user has answered "save changes?". */
     var pendingExit by remember { mutableStateOf<(() -> Unit)?>(null) }
-    fun leave(action: () -> Unit) { if (dirty) pendingExit = action else action() }
-    BackHandler { leave(onBack) }
+    var confirmReset by remember { mutableStateOf(false) }
 
     fun save() {
         val next = draft()
         Settings.update(next)
+        if (next.omdbKey.isNotBlank() && next.omdbKey != saved.omdbKey) Library.refreshAll()
         saved = next
-        if (next.omdbKey.isNotBlank() && next.omdbKey != original.omdbKey) Library.refreshAll()
     }
-
-    fun discard() {
-        ThemeState.light = saved.lightTheme // undo the live theme preview
-    }
-
+    fun discard() = Settings.applyTheme(saved) // undo live previews
+    fun leave(action: () -> Unit) { if (dirty) pendingExit = action else action() }
+    fun preview(next: AppSettings) { s = next; Settings.applyTheme(next) }
     fun openUrl(url: String) = context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
 
+    BackHandler { leave(onBack) }
+
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
-        Aurora(Modifier.fillMaxWidth().height(260.dp), intensity = 0.6f)
+        Aurora(Modifier.fillMaxWidth().height(240.dp), intensity = 0.5f)
         Column(
             Modifier
                 .fillMaxSize()
@@ -118,106 +221,184 @@ fun SettingsScreen(onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () 
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 BackButton { leave(onBack) }
                 Spacer(Modifier.width(12.dp))
-                Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                Text(section.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f), maxLines = 1)
                 GradientButton("Save", enabled = dirty) { save(); onBack() }
             }
 
-            Section("Appearance", Icons.Rounded.PaletteIcon) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("Dark", selected = !s.lightTheme, icon = Icons.Rounded.DarkMode) {
-                        s = s.copy(lightTheme = false); ThemeState.light = false
+            when (section) {
+                SettingsSection.APPEARANCE -> {
+                    Group("Theme") {
+                        Choice(
+                            listOf("DARK" to "Dark", "BLACK" to "Pure black", "LIGHT" to "Light"),
+                            s.themeMode,
+                            icons = mapOf("DARK" to Icons.Rounded.DarkMode, "BLACK" to Icons.Rounded.Nightlight, "LIGHT" to Icons.Rounded.LightMode),
+                        ) { preview(s.copy(themeMode = it)) }
+                        Hint("Pure black saves battery on OLED screens. The app ignores the phone's own light/dark setting, and the player always stays dark.")
                     }
-                    Chip("Light", selected = s.lightTheme, icon = Icons.Rounded.LightMode) {
-                        s = s.copy(lightTheme = true); ThemeState.light = true
+                    Group("Accent colour") {
+                        AccentPicker(s.accent) { preview(s.copy(accent = it)) }
                     }
-                }
-                Hint("The player always stays dark. This doesn't follow your phone's light/dark setting.")
-            }
-
-            Section("Artwork & ratings", Icons.Rounded.Image) {
-                Hint("Posters, summaries, episodes, IMDb ratings and trailers work automatically, with nothing to set up.")
-                KeyField("OMDb key for Rotten Tomatoes & Metacritic (optional)", s.omdbKey) { s = s.copy(omdbKey = it) }
-                LinkText("Get a free OMDb key: just an email address") { openUrl("https://www.omdbapi.com/apikey.aspx") }
-                Toggle("Identify new torrents automatically", "Uses the torrent and file names.", s.autoMatch) { s = s.copy(autoMatch = it) }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GhostButton("Match unidentified", modifier = Modifier.weight(1f)) { save(); Library.matchAllPending() }
-                    GhostButton("Refresh all", modifier = Modifier.weight(1f)) { save(); Library.refreshAll() }
-                }
-            }
-
-            Section("Playback", Icons.Rounded.PlayCircleFilled) {
-                Toggle("Play next episode automatically", "Counts down at the end of an episode.", s.autoPlayNext) { s = s.copy(autoPlayNext = it) }
-            }
-
-            Section("Storage", Icons.Rounded.Storage) {
-                val idx = storageSteps.indexOf(s.storageLimitGb).takeIf { it >= 0 }
-                    ?: storageSteps.indexOfFirst { it >= s.storageLimitGb }.coerceAtLeast(0)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Download size limit", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            "When full, the least recently watched downloads are deleted (they stay in your library).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Palette.TextDim,
-                        )
+                    Group("Motion & effects") {
+                        Toggle("Reduce motion", "Turns off drifting backgrounds, slow zooms and fly-in animations.", s.reduceMotion) { preview(s.copy(reduceMotion = it)) }
+                        Toggle("Background glow", "The soft colour glow behind the library and settings.", s.auroraGlow) { preview(s.copy(auroraGlow = it)) }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        if (s.storageLimitGb == 0) "No limit" else "${s.storageLimitGb} GB",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Palette.Coral,
-                    )
-                }
-                Slider(
-                    value = idx.toFloat(),
-                    onValueChange = { s = s.copy(storageLimitGb = storageSteps[it.toInt().coerceIn(0, storageSteps.lastIndex)]) },
-                    valueRange = 0f..storageSteps.lastIndex.toFloat(),
-                    steps = storageSteps.size - 2,
-                    colors = SliderDefaults.colors(thumbColor = Palette.Coral, activeTrackColor = Palette.Coral, inactiveTrackColor = Palette.Haze),
-                )
-                NavRow("Manage downloads", "See what's using space and delete downloads") { leave(onStorage) }
-            }
-
-            Section("Private trackers", Icons.Rounded.Security) {
-                Hint("Private torrents never use DHT, peer exchange or local discovery, and no extra trackers are added.")
-                Toggle("Private-only mode", "Turn DHT and local discovery off for everything.", s.privateOnlyMode) { s = s.copy(privateOnlyMode = it) }
-                Field("Treat these tracker hosts as private", s.privateTrackerHosts, "iptorrents.com, empirehost.me") { s = s.copy(privateTrackerHosts = it) }
-                Hint("Client identity: ${TorrentEngine.clientIdentity}. Many private trackers only allow approved clients, so check your tracker's rules.")
-            }
-
-            Section("Seeding", Icons.Rounded.CloudUpload) {
-                Toggle("Keep seeding after watching", "Avoids hit-and-run warnings on private trackers.", s.keepSeeding) { s = s.copy(keepSeeding = it) }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Field("Stop at ratio", ratio, "0 = never", KeyboardType.Decimal, Modifier.weight(1f)) { ratio = it }
-                    Field("…or after hours", hours, "0 = never", KeyboardType.Number, Modifier.weight(1f)) { hours = it }
-                }
-            }
-
-            Section("Network", Icons.Rounded.Public) {
-                Toggle("DHT", "Find peers without a tracker (public torrents).", s.enableDht && !s.privateOnlyMode, enabled = !s.privateOnlyMode) { s = s.copy(enableDht = it) }
-                Toggle("Local peer discovery", "Find peers on your Wi-Fi network.", s.enableLsd && !s.privateOnlyMode, enabled = !s.privateOnlyMode) { s = s.copy(enableLsd = it) }
-                Toggle("UPnP / NAT-PMP", "Ask your router to open the port so peers can reach you.", s.enableUpnp) { s = s.copy(enableUpnp = it) }
-                Text("Encryption", style = MaterialTheme.typography.bodyLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Encryption.entries.forEach { e ->
-                        Chip(e.name.lowercase().replaceFirstChar { it.uppercase() }, s.encryption == e) { s = s.copy(encryption = e) }
+                    Group("Library") {
+                        Label("Poster size")
+                        Choice(listOf("SMALL" to "Small", "MEDIUM" to "Medium", "LARGE" to "Large"), s.gridSize) { s = s.copy(gridSize = it) }
+                        Toggle("Continue watching row", "Shows what you were in the middle of at the top.", s.showContinueWatching) { s = s.copy(showContinueWatching = it) }
+                        Toggle("Show rating badges", "IMDb, Rotten Tomatoes and Metacritic on title pages.", s.showRatings) { s = s.copy(showRatings = it) }
                     }
                 }
-                Field("Listen port", port, "Automatic", KeyboardType.Number) { port = it }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Field("Upload KB/s", ul, "0 = unlimited", KeyboardType.Number, Modifier.weight(1f)) { ul = it }
-                    Field("Download KB/s", dl, "0 = unlimited", KeyboardType.Number, Modifier.weight(1f)) { dl = it }
-                }
-            }
 
-            Section("Advanced", Icons.Rounded.BugReport) {
-                Toggle("Show diagnostics", "Adds a diagnostics button to the library for troubleshooting.", s.showDiagnostics) { s = s.copy(showDiagnostics = it) }
-                if (s.showDiagnostics) NavRow("Open diagnostics", "Live log of what the torrent engine is doing") { leave(onDiagnostics) }
+                SettingsSection.PLAYER -> {
+                    Group("Playback") {
+                        Toggle("Resume where you left off", "Otherwise videos always start from the beginning.", s.resumeMode != "NEVER") {
+                            s = s.copy(resumeMode = if (it) "ALWAYS" else "NEVER")
+                        }
+                        Toggle("Play next episode automatically", null, s.autoPlayNext) { s = s.copy(autoPlayNext = it) }
+                        if (s.autoPlayNext) {
+                            Steps("Countdown before next episode", listOf(3, 5, 8, 10, 15), s.upNextSeconds, { "${it}s" }) { s = s.copy(upNextSeconds = it) }
+                        }
+                        Steps("Default speed", listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f), s.defaultSpeed, { if (it == 1f) "Normal" else "${it}×" }) { s = s.copy(defaultSpeed = it) }
+                        Label("Default picture")
+                        Choice(listOf("FIT" to "Fit", "ZOOM" to "Zoom to fill", "STRETCH" to "Stretch"), s.defaultResize) { s = s.copy(defaultResize = it) }
+                        Label("Screen rotation")
+                        Choice(listOf("LANDSCAPE" to "Landscape", "AUTO" to "Auto-rotate", "DEVICE" to "Follow phone"), s.orientation) { s = s.copy(orientation = it) }
+                    }
+                    Group("Controls & gestures") {
+                        Label("Skip buttons and double-tap jump")
+                        Choice(listOf("5" to "5 s", "10" to "10 s", "30" to "30 s"), s.skipSeconds.toString()) { s = s.copy(skipSeconds = it.toInt()) }
+                        Toggle("Double-tap to skip", "Double-tap the left or right side of the video.", s.doubleTapSeek) { s = s.copy(doubleTapSeek = it) }
+                        Toggle("Swipe for brightness", "Swipe up and down on the left side.", s.gestureBrightness) { s = s.copy(gestureBrightness = it) }
+                        Toggle("Swipe for volume", "Swipe up and down on the right side.", s.gestureVolume) { s = s.copy(gestureVolume = it) }
+                        Steps("Hide controls after", listOf(2, 3, 4, 6, 8, 12), s.controlsTimeoutSec, { "${it}s" }) { s = s.copy(controlsTimeoutSec = it) }
+                        Toggle("Show download speed & peers", "The torrent info under the play button.", s.showPlayerStats) { s = s.copy(showPlayerStats = it) }
+                    }
+                    Group("Performance") {
+                        Steps("Video buffer", listOf(15, 30, 60, 120, 300), s.bufferSeconds, { if (it >= 60) "${it / 60} min" else "${it}s" }) { s = s.copy(bufferSeconds = it) }
+                        Hint("How far ahead the player tries to load. More smooths out slow torrents but uses more memory.")
+                        Toggle("Always decode audio with FFmpeg", "Try this if a file's audio is silent or crackles.", s.preferFfmpegAudio) { s = s.copy(preferFfmpegAudio = it) }
+                    }
+                }
+
+                SettingsSection.SUBTITLES -> {
+                    Group("Subtitles") {
+                        Toggle("Turn subtitles on by default", "Picks your language when the video has it.", s.subtitlesOn) { s = s.copy(subtitlesOn = it) }
+                        Label("Subtitle language")
+                        LanguagePicker(s.subtitleLanguage) { s = s.copy(subtitleLanguage = it) }
+                        Steps("Text size", listOf(0.75f, 0.9f, 1f, 1.2f, 1.4f, 1.7f), s.subtitleScale, { "${(it * 100).toInt()}%" }) { s = s.copy(subtitleScale = it) }
+                        Label("Text colour")
+                        Choice(listOf("WHITE" to "White", "YELLOW" to "Yellow"), s.subtitleColor) { s = s.copy(subtitleColor = it) }
+                        Toggle("Dark box behind text", "Easier to read over bright scenes.", s.subtitleBackground) { s = s.copy(subtitleBackground = it) }
+                        SubtitlePreview(s)
+                    }
+                    Group("Audio") {
+                        Label("Preferred audio language")
+                        LanguagePicker(s.audioLanguage) { s = s.copy(audioLanguage = it) }
+                        Hint("Used when a video has several audio tracks, e.g. original and dubbed.")
+                    }
+                }
+
+                SettingsSection.STREAMING -> {
+                    Group("Streaming") {
+                        Steps("Read-ahead", listOf(4, 8, 16, 32, 64, 128), s.readaheadMb, { "$it MB" }) { s = s.copy(readaheadMb = it) }
+                        Hint("How much of the video ahead of you is fetched urgently. Raise it if playback stutters on fast connections.")
+                        Toggle("Download in order", "Fetches the video from start to end, best for streaming.", s.sequential) { s = s.copy(sequential = it) }
+                        Toggle("Fetch the start and end first", "Most video files keep their index there, so playback starts faster.", s.prioritizeEdges) { s = s.copy(prioritizeEdges = it) }
+                        Toggle("Wi-Fi only", "Pauses downloading and seeding on mobile data.", s.wifiOnly) { s = s.copy(wifiOnly = it) }
+                    }
+                    Group("Speed limits") {
+                        val rates = listOf(0, 128, 256, 512, 1024, 2048, 5120, 10240, 20480)
+                        Steps("Download limit", rates, s.downloadLimitKBps, { if (it == 0) "Unlimited" else limitLabel(it) }) { s = s.copy(downloadLimitKBps = it) }
+                        Steps("Upload limit", rates, s.uploadLimitKBps, { if (it == 0) "Unlimited" else limitLabel(it) }) { s = s.copy(uploadLimitKBps = it) }
+                    }
+                    Group("Connections") {
+                        Steps("Total connections", listOf(50, 100, 200, 300, 500, 800), s.maxConnections, { "$it" }) { s = s.copy(maxConnections = it) }
+                        Steps("Per torrent", listOf(20, 40, 80, 150, 300, 0), s.maxConnectionsPerTorrent, { if (it == 0) "Unlimited" else "$it" }) { s = s.copy(maxConnectionsPerTorrent = it) }
+                        Hint("Fewer connections can help on slow phones or routers.")
+                    }
+                }
+
+                SettingsSection.NETWORK -> {
+                    Group("Private trackers") {
+                        Hint("Private torrents never use DHT, peer exchange or local discovery, and no extra trackers are added.")
+                        Toggle("Private-only mode", "Turn DHT and local discovery off for everything.", s.privateOnlyMode) { s = s.copy(privateOnlyMode = it) }
+                        Field("Treat these tracker hosts as private", s.privateTrackerHosts, "iptorrents.com, empirehost.me") { s = s.copy(privateTrackerHosts = it) }
+                        Hint("Client identity: ${TorrentEngine.clientIdentity}. Many private trackers only allow approved clients, so check your tracker's rules.")
+                    }
+                    Group("Finding peers") {
+                        Toggle("DHT", "Find peers without a tracker (public torrents).", s.enableDht && !s.privateOnlyMode, enabled = !s.privateOnlyMode) { s = s.copy(enableDht = it) }
+                        Toggle("Local peer discovery", "Find peers on your Wi-Fi network.", s.enableLsd && !s.privateOnlyMode, enabled = !s.privateOnlyMode) { s = s.copy(enableLsd = it) }
+                        Toggle("Announce to every tracker", "Contact all of a torrent's trackers instead of the first that works.", s.announceAllTrackers) { s = s.copy(announceAllTrackers = it) }
+                    }
+                    Group("Connectivity") {
+                        Toggle("UPnP / NAT-PMP", "Ask your router to open the port so peers can reach you.", s.enableUpnp) { s = s.copy(enableUpnp = it) }
+                        Toggle("µTP", "A congestion-friendly protocol; turn off if your network handles it badly.", s.enableUtp) { s = s.copy(enableUtp = it) }
+                        Field("Listen port", port, "Automatic", KeyboardType.Number) { port = it.filter(Char::isDigit).take(5) }
+                        Label("Encryption")
+                        Choice(Encryption.entries.map { it.name to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.encryption.name) {
+                            s = s.copy(encryption = Encryption.valueOf(it))
+                        }
+                        Hint("\"Require\" only connects to encrypted peers, which can mean fewer peers.")
+                    }
+                }
+
+                SettingsSection.SEEDING -> {
+                    Group("After you watch") {
+                        Toggle("Keep seeding", "Finishes the download and keeps uploading in the background. Avoids hit-and-run warnings on private trackers.", s.keepSeeding) { s = s.copy(keepSeeding = it) }
+                        if (s.keepSeeding) {
+                            Steps("Stop at ratio", listOf(0f, 0.5f, 1f, 1.5f, 2f, 3f, 5f), s.seedRatio, { if (it == 0f) "Never" else "$it" }) { s = s.copy(seedRatio = it) }
+                            Steps("…or after seeding for", listOf(0, 1, 6, 12, 24, 48, 72, 168), s.seedHours, {
+                                when { it == 0 -> "No limit"; it >= 24 -> "${it / 24} day${if (it >= 48) "s" else ""}"; else -> "${it}h" }
+                            }) { s = s.copy(seedHours = it) }
+                            Hint("Seeding stops when either target is reached. Private trackers usually ask for a ratio of 1 or a few days.")
+                            Toggle("Delete the download afterwards", "Frees space once seeding is done. It stays in your library.", s.deleteAfterSeeding) { s = s.copy(deleteAfterSeeding = it) }
+                        }
+                    }
+                }
+
+                SettingsSection.LIBRARY -> {
+                    Group("Artwork & details") {
+                        Hint("Posters, summaries, episodes, IMDb ratings and trailers work automatically, with nothing to set up.")
+                        Toggle("Identify new torrents automatically", "Uses the torrent and file names.", s.autoMatch) { s = s.copy(autoMatch = it) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            GhostButton("Identify unmatched", modifier = Modifier.weight(1f)) { Library.matchAllPending() }
+                            GhostButton("Refresh all", modifier = Modifier.weight(1f)) { Library.refreshAll() }
+                        }
+                    }
+                    Group("Rotten Tomatoes & Metacritic") {
+                        KeyField("OMDb key (optional)", s.omdbKey) { s = s.copy(omdbKey = it) }
+                        LinkText("Get a free OMDb key: just an email address") { openUrl("https://www.omdbapi.com/apikey.aspx") }
+                    }
+                }
+
+                SettingsSection.STORAGE -> {
+                    Group("Download size limit") {
+                        Steps("Limit", listOf(0, 2, 5, 10, 20, 30, 50, 75, 100, 200, 500), s.storageLimitGb, { if (it == 0) "No limit" else "$it GB" }) { s = s.copy(storageLimitGb = it) }
+                        Hint("When full, the least recently watched downloads are deleted. They stay in your library and download again when played.")
+                    }
+                    Group("Downloads") {
+                        val used = remember { TorrentEngine.diskUsage().values.sum() }
+                        Hint("Currently using ${formatBytes(used)}.")
+                        NavRow("Manage downloads", "See what's using space and delete downloads") { leave(onStorage) }
+                    }
+                }
+
+                SettingsSection.ADVANCED -> {
+                    Group("Troubleshooting") {
+                        Toggle("Show diagnostics", "Adds a diagnostics button to the library.", s.showDiagnostics) { s = s.copy(showDiagnostics = it) }
+                        NavRow("Open diagnostics", "Live log of what the torrent engine is doing") { leave(onDiagnostics) }
+                    }
+                    Group("Reset") {
+                        GhostButton("Reset all settings to defaults", modifier = Modifier.fillMaxWidth()) { confirmReset = true }
+                        Hint("Your library, downloads and OMDb key are kept.")
+                    }
+                }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -228,10 +409,8 @@ fun SettingsScreen(onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () 
             onDismissRequest = { pendingExit = null },
             containerColor = Palette.Dusk,
             title = { Text("Save your changes?") },
-            text = { Text("You changed some settings. Save them before leaving?") },
-            confirmButton = {
-                TextButton(onClick = { pendingExit = null; save(); exit() }) { Text("Save", color = Palette.Coral) }
-            },
+            text = { Text("You changed some settings on this page. Save them before leaving?") },
+            confirmButton = { TextButton(onClick = { pendingExit = null; save(); exit() }) { Text("Save", color = Palette.Coral) } },
             dismissButton = {
                 Row {
                     TextButton(onClick = { pendingExit = null }) { Text("Keep editing", color = Palette.TextDim) }
@@ -240,19 +419,32 @@ fun SettingsScreen(onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () 
             },
         )
     }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            containerColor = Palette.Dusk,
+            title = { Text("Reset all settings?") },
+            text = { Text("Every option goes back to its default. Your library and downloads aren't touched.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    Settings.reset()
+                    s = Settings.current
+                    saved = Settings.current
+                    port = ""
+                }) { Text("Reset", color = Palette.Coral) }
+            },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+        )
+    }
 }
 
+// ---------------- Building blocks ----------------
+
 @Composable
-private fun Section(title: String, icon: ImageVector, content: @Composable () -> Unit) {
+private fun Group(title: String, content: @Composable () -> Unit) {
     Panel(Modifier.entrance(0)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(BrandGradient),
-                contentAlignment = Alignment.Center,
-            ) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
-            Spacer(Modifier.width(12.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium)
-        }
+        SectionCaption(title)
         content()
     }
 }
@@ -261,15 +453,18 @@ private fun Section(title: String, icon: ImageVector, content: @Composable () ->
 private fun Hint(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
 
 @Composable
+private fun Label(text: String) = Text(text, style = MaterialTheme.typography.bodyLarge)
+
+@Composable
 private fun LinkText(text: String, onClick: () -> Unit) =
     Text(text, style = MaterialTheme.typography.labelMedium, color = Palette.Sky, modifier = Modifier.bouncyClickable(onClick = onClick))
 
 @Composable
-private fun Toggle(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+private fun Toggle(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) Palette.Text else Palette.TextFaint)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
         }
         Spacer(Modifier.width(12.dp))
         Switch(
@@ -279,9 +474,110 @@ private fun Toggle(title: String, subtitle: String, checked: Boolean, enabled: B
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = Palette.Coral,
+                uncheckedThumbColor = Palette.TextFaint,
                 uncheckedTrackColor = Palette.Haze,
                 uncheckedBorderColor = Palette.Haze,
             ),
+        )
+    }
+}
+
+/** A row of chips; one is selected. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Choice(
+    options: List<Pair<String, String>>,
+    selected: String,
+    icons: Map<String, ImageVector> = emptyMap(),
+    onSelect: (String) -> Unit,
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (key, label) -> Chip(label, selected = key == selected, icon = icons[key]) { onSelect(key) } }
+    }
+}
+
+/** A slider over fixed steps with the current value shown on the right. */
+@Composable
+private fun <T> Steps(title: String, values: List<T>, current: T, label: (T) -> String, onChange: (T) -> Unit) {
+    val index = values.indexOf(current).takeIf { it >= 0 } ?: 0
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(label(values[index]), style = MaterialTheme.typography.titleSmall, color = Palette.Coral)
+        }
+        Slider(
+            value = index.toFloat(),
+            onValueChange = { onChange(values[it.toInt().coerceIn(0, values.lastIndex)]) },
+            valueRange = 0f..values.lastIndex.toFloat(),
+            steps = (values.size - 2).coerceAtLeast(0),
+            colors = SliderDefaults.colors(
+                thumbColor = Palette.Coral,
+                activeTrackColor = Palette.Coral,
+                inactiveTrackColor = Palette.Haze,
+                activeTickColor = Color.White.copy(alpha = 0.5f),
+                inactiveTickColor = Palette.TextFaint.copy(alpha = 0.5f),
+            ),
+        )
+    }
+}
+
+@Composable
+private fun AccentPicker(selected: String, onSelect: (String) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        AccentChoices.forEach { (key, c1, c2) ->
+            val scale by animateFloatAsState(if (key == selected) 1.12f else 1f, spring(dampingRatio = 0.45f), label = "acc")
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .bouncyClickable { onSelect(key) }
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(c1, c2)))
+                    .border(if (key == selected) 3.dp else 0.dp, Palette.Text, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (key == selected) Icon(Icons.Rounded.Check, key, tint = Color.White, modifier = Modifier.size((20 * scale).dp))
+            }
+        }
+    }
+}
+
+private val commonLanguages = listOf(
+    "" to "Any", "en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German",
+    "it" to "Italian", "pt" to "Portuguese", "ja" to "Japanese", "ko" to "Korean",
+)
+
+@Composable
+private fun LanguagePicker(value: String, onChange: (String) -> Unit) {
+    var other by remember { mutableStateOf(commonLanguages.none { it.first == value }) }
+    Choice(commonLanguages + ("OTHER" to "Other…"), if (other) "OTHER" else value) { key ->
+        if (key == "OTHER") {
+            other = true
+        } else {
+            other = false
+            onChange(key)
+        }
+    }
+    if (other) Field("Language code", value, "e.g. nl, sv, zh") { onChange(it.trim().lowercase().take(8)) }
+}
+
+@Composable
+private fun SubtitlePreview(s: AppSettings) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(90.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF2B3A55), Color(0xFF6B4F3A)))),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Text(
+            "This is how subtitles will look.",
+            color = if (s.subtitleColor == "YELLOW") Color(0xFFFFE650) else Color.White,
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize * s.subtitleScale),
+            modifier = Modifier
+                .padding(10.dp)
+                .then(if (s.subtitleBackground) Modifier.background(Color.Black.copy(alpha = 0.63f)) else Modifier)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
 }
@@ -338,10 +634,11 @@ private fun KeyField(label: String, value: String, onChange: (String) -> Unit) {
         shape = RoundedCornerShape(14.dp),
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
         trailingIcon = {
-            Icon(
-                if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+            Text(
                 if (visible) "Hide" else "Show",
-                Modifier.bouncyClickable { visible = !visible },
+                color = Palette.Sky,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(end = 12.dp).bouncyClickable { visible = !visible },
             )
         },
         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze, cursorColor = Palette.Coral),

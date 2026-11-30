@@ -32,6 +32,7 @@ class SeedService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private val lastSessionUpload = mutableMapOf<String, Long>()
+    private var networkPaused = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -84,6 +85,7 @@ class SeedService : Service() {
                     if ((ratioMet || timeMet) && hash != streamingHash) {
                         th.pause()
                         TorrentStore.markDone(hash)
+                        if (s.deleteAfterSeeding) TorrentEngine.deleteData(hash)
                         continue
                     }
                     seeding++
@@ -94,6 +96,13 @@ class SeedService : Service() {
             }
 
             runCatching { TorrentEngine.enforceStorageLimit(keepHash = streamingHash) }
+
+            // Wi-Fi only: pause on mobile data, pick up again on Wi-Fi.
+            val blocked = s.wifiOnly && !TorrentEngine.onUnmeteredNetwork()
+            if (blocked != networkPaused) {
+                networkPaused = blocked
+                TorrentEngine.setNetworkPaused(blocked)
+            }
 
             if (active == 0 && streamingHash == null) {
                 stopSelf()

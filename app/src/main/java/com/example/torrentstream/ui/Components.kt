@@ -5,6 +5,7 @@ import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -87,7 +88,11 @@ fun Modifier.sharedBounds(key: String): Modifier {
         this@sharedBounds.sharedElement(
             state = rememberSharedContentState(key),
             animatedVisibilityScope = nav,
-            boundsTransform = BoundsTransform { _, _ -> spring<Rect>(dampingRatio = 0.82f, stiffness = 320f) },
+            // A short, non-bouncy glide: a slow spring kept the poster floating above the page
+            // (covering the ratings) if you scrolled straight away.
+            boundsTransform = BoundsTransform { _, _ ->
+                tween<Rect>(if (ThemeState.reduceMotion) 0 else 340, easing = FastOutSlowInEasing)
+            },
         )
     }
 }
@@ -110,9 +115,10 @@ fun Modifier.bouncyClickable(enabled: Boolean = true, pressedScale: Float = 0.94
 
 /** Fly-in for list/grid items, staggered by [index]. Skipped when [animate] is false. */
 fun Modifier.entrance(index: Int, animate: Boolean = true): Modifier = composed {
-    val progress = remember { Animatable(if (animate) 0f else 1f) }
+    val run = animate && !ThemeState.reduceMotion
+    val progress = remember { Animatable(if (run) 0f else 1f) }
     LaunchedEffect(Unit) {
-        if (animate) {
+        if (run) {
             delay((index % 12) * 40L)
             progress.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 180f))
         }
@@ -148,16 +154,23 @@ fun Modifier.shimmer(): Modifier = composed {
 /** Slowly drifting glow blobs: the app's signature background. */
 @Composable
 fun Aurora(modifier: Modifier = Modifier, intensity: Float = 1f) {
-    val t = rememberInfiniteTransition(label = "aurora")
-    val a by t.animateFloat(0f, 1f, infiniteRepeatable(tween(16000, easing = LinearEasing), RepeatMode.Reverse), label = "a")
-    val b by t.animateFloat(0f, 1f, infiniteRepeatable(tween(11000, easing = LinearEasing), RepeatMode.Reverse), label = "b")
-    val c by t.animateFloat(0f, 1f, infiniteRepeatable(tween(23000, easing = LinearEasing), RepeatMode.Restart), label = "c")
+    if (!ThemeState.aurora) return
+    var a = 0.35f
+    var b = 0.6f
+    var c = 0.2f
+    if (!ThemeState.reduceMotion) {
+        val t = rememberInfiniteTransition(label = "aurora")
+        a = t.animateFloat(0f, 1f, infiniteRepeatable(tween(16000, easing = LinearEasing), RepeatMode.Reverse), label = "a").value
+        b = t.animateFloat(0f, 1f, infiniteRepeatable(tween(11000, easing = LinearEasing), RepeatMode.Reverse), label = "b").value
+        c = t.animateFloat(0f, 1f, infiniteRepeatable(tween(23000, easing = LinearEasing), RepeatMode.Restart), label = "c").value
+    }
+    val glow = if (ThemeState.isLight) 0.55f else 1f
     Canvas(modifier) {
         val w = size.width
         val h = size.height
         fun blob(color: Color, x: Float, y: Float, r: Float, alpha: Float) {
             drawCircle(
-                Brush.radialGradient(listOf(color.copy(alpha = alpha * intensity), Color.Transparent), center = Offset(x, y), radius = r),
+                Brush.radialGradient(listOf(color.copy(alpha = alpha * intensity * glow), Color.Transparent), center = Offset(x, y), radius = r),
                 radius = r,
                 center = Offset(x, y),
             )

@@ -2,55 +2,105 @@ package com.example.torrentstream
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.torrentstream.ui.ThemeState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.swig.settings_pack
 import java.net.URI
 
 enum class Encryption { PREFER, REQUIRE, OFF }
 
+/** libtorrent alert categories: error, peer, port mapping, storage, tracker, status, performance, piece progress. */
+private const val ALERT_MASK = (1 shl 0) or (1 shl 1) or (1 shl 2) or (1 shl 3) or (1 shl 4) or
+    (1 shl 6) or (1 shl 9) or (1 shl 22)
+
 data class AppSettings(
-    /**
-     * Private-tracker mode: turns DHT and Local Peer Discovery off for the whole session,
-     * and applies "no DHT / LSD / PEX" to every torrent. Peers then come only from the
-     * torrent's own trackers.
-     */
+    // ---- Appearance ----
+    /** DARK, LIGHT or BLACK (pure black for OLED). Independent of the phone's setting. */
+    val themeMode: String = "DARK",
+    /** SUNSET, OCEAN, FOREST, EMBER, ORCHID. */
+    val accent: String = "SUNSET",
+    val reduceMotion: Boolean = false,
+    val auroraGlow: Boolean = true,
+    /** SMALL, MEDIUM, LARGE posters in the library. */
+    val gridSize: String = "MEDIUM",
+    val showContinueWatching: Boolean = true,
+    val showRatings: Boolean = true,
+
+    // ---- Player ----
+    val autoPlayNext: Boolean = true,
+    val upNextSeconds: Int = 8,
+    /** ALWAYS or NEVER resume from the last position. */
+    val resumeMode: String = "ALWAYS",
+    val skipSeconds: Int = 10,
+    val defaultSpeed: Float = 1f,
+    /** FIT, ZOOM, STRETCH. */
+    val defaultResize: String = "FIT",
+    /** LANDSCAPE, AUTO (any rotation), DEVICE (follow the phone's rotation lock). */
+    val orientation: String = "LANDSCAPE",
+    val gestureBrightness: Boolean = true,
+    val gestureVolume: Boolean = true,
+    val doubleTapSeek: Boolean = true,
+    val controlsTimeoutSec: Int = 4,
+    val showPlayerStats: Boolean = true,
+    val preferFfmpegAudio: Boolean = false,
+    val bufferSeconds: Int = 30,
+
+    // ---- Subtitles & audio ----
+    /** ISO 639 codes like "en"; empty = no preference. */
+    val audioLanguage: String = "",
+    val subtitleLanguage: String = "",
+    val subtitlesOn: Boolean = false,
+    val subtitleScale: Float = 1f,
+    val subtitleBackground: Boolean = false,
+    /** WHITE or YELLOW. */
+    val subtitleColor: String = "WHITE",
+
+    // ---- Streaming engine ----
+    val readaheadMb: Int = 16,
+    val sequential: Boolean = true,
+    val prioritizeEdges: Boolean = true,
+    val maxConnections: Int = 200,
+    val maxConnectionsPerTorrent: Int = 80,
+    val uploadLimitKBps: Int = 0,
+    val downloadLimitKBps: Int = 0,
+    val wifiOnly: Boolean = false,
+
+    // ---- Network & privacy ----
+    /** Private-only mode: DHT and LSD off for the whole session; peers only from trackers. */
     val privateOnlyMode: Boolean = false,
     val enableDht: Boolean = true,
     val enableLsd: Boolean = true,
     val enableUpnp: Boolean = true,
+    val enableUtp: Boolean = true,
+    val announceAllTrackers: Boolean = false,
     val encryption: Encryption = Encryption.PREFER,
-    /** 0 = let libtorrent pick. A fixed, port-forwarded port makes you "connectable". */
+    /** 0 = automatic. A fixed, port-forwarded port makes you "connectable". */
     val listenPort: Int = 0,
-    val uploadLimitKBps: Int = 0,   // 0 = unlimited
-    val downloadLimitKBps: Int = 0, // 0 = unlimited
-    /**
-     * Tracker hosts (e.g. "iptorrents.com, empirehost.me") whose torrents are treated as private
-     * even if the torrent file's private flag is missing. Subdomains match too.
-     */
+    /** Tracker hosts whose torrents are treated as private even without the private flag. */
     val privateTrackerHosts: String = "",
-    /** Keep the torrent running in the background after you stop watching. */
+
+    // ---- Seeding ----
     val keepSeeding: Boolean = true,
     /** Stop seeding once upload ÷ downloaded reaches this. 0 = no ratio target. */
     val seedRatio: Float = 1.0f,
-    /** Stop seeding after this many hours of seeding. 0 = no time target. */
+    /** Stop seeding after this many hours. 0 = no time target. */
     val seedHours: Int = 0,
-    /** TMDB API key (v3 key or v4 read access token): posters, summaries, episodes, trailers. */
-    val tmdbKey: String = "",
-    /** OMDb API key: IMDb, Rotten Tomatoes and Metacritic ratings. */
+    /** Delete the download once its seeding target is reached. */
+    val deleteAfterSeeding: Boolean = false,
+
+    // ---- Library ----
     val omdbKey: String = "",
-    /** Look up artwork and details automatically when a torrent is added. */
     val autoMatch: Boolean = true,
-    /** Cap on downloaded data, in GB. 0 = unlimited. Oldest-watched downloads are cleared first. */
+    /** Cap on downloaded data, in GB. 0 = unlimited. */
     val storageLimitGb: Int = 0,
-    val autoPlayNext: Boolean = true,
+
+    // ---- Advanced ----
     val showDiagnostics: Boolean = false,
-    /** App appearance; independent of the phone's own light/dark setting. */
-    val lightTheme: Boolean = false,
 ) {
     val storageLimitBytes: Long get() = storageLimitGb.toLong() * 1024 * 1024 * 1024
-
     val dhtOn get() = enableDht && !privateOnlyMode
     val lsdOn get() = enableLsd && !privateOnlyMode
 
@@ -64,17 +114,16 @@ data class AppSettings(
         return privateHostList().any { host == it || host.endsWith(".$it") }
     }
 
-    private companion object {
-        const val ALERT_MASK = (1 shl 0) or (1 shl 1) or (1 shl 2) or (1 shl 3) or (1 shl 4) or
-            (1 shl 6) or (1 shl 9) or (1 shl 22)
-    }
-
     fun toSettingsPack(): SettingsPack {
         val sp = SettingsPack()
         sp.setBoolean(settings_pack.bool_types.enable_dht.swigValue(), dhtOn)
         sp.setBoolean(settings_pack.bool_types.enable_lsd.swigValue(), lsdOn)
         sp.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), enableUpnp)
         sp.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), enableUpnp)
+        sp.setBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue(), enableUtp)
+        sp.setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), enableUtp)
+        sp.setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), announceAllTrackers)
+        sp.setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), announceAllTrackers)
 
         // Alert categories: error, peer, port mapping, storage, tracker, status,
         // performance warnings, piece progress (needed for tracker messages and PIECE_FINISHED).
@@ -82,6 +131,7 @@ data class AppSettings(
 
         sp.setInteger(settings_pack.int_types.upload_rate_limit.swigValue(), uploadLimitKBps * 1024)
         sp.setInteger(settings_pack.int_types.download_rate_limit.swigValue(), downloadLimitKBps * 1024)
+        sp.setInteger(settings_pack.int_types.connections_limit.swigValue(), maxConnections.coerceAtLeast(10))
 
         val policy = when (encryption) {
             Encryption.REQUIRE -> settings_pack.enc_policy.pe_forced
@@ -90,18 +140,96 @@ data class AppSettings(
         }.swigValue()
         sp.setInteger(settings_pack.int_types.out_enc_policy.swigValue(), policy)
         sp.setInteger(settings_pack.int_types.in_enc_policy.swigValue(), policy)
-        sp.setInteger(
-            settings_pack.int_types.allowed_enc_level.swigValue(),
-            settings_pack.enc_level.pe_both.swigValue(),
-        )
+        sp.setInteger(settings_pack.int_types.allowed_enc_level.swigValue(), settings_pack.enc_level.pe_both.swigValue())
 
         if (listenPort in 1..65535) {
-            sp.setString(
-                settings_pack.string_types.listen_interfaces.swigValue(),
-                "0.0.0.0:$listenPort,[::]:$listenPort",
-            )
+            sp.setString(settings_pack.string_types.listen_interfaces.swigValue(), "0.0.0.0:$listenPort,[::]:$listenPort")
         }
         return sp
+    }
+
+    fun toJson(): String = JSONObject().apply {
+        put("themeMode", themeMode); put("accent", accent); put("reduceMotion", reduceMotion)
+        put("auroraGlow", auroraGlow); put("gridSize", gridSize); put("showContinueWatching", showContinueWatching)
+        put("showRatings", showRatings)
+        put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("resumeMode", resumeMode)
+        put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize)
+        put("orientation", orientation); put("gestureBrightness", gestureBrightness); put("gestureVolume", gestureVolume)
+        put("doubleTapSeek", doubleTapSeek); put("controlsTimeoutSec", controlsTimeoutSec)
+        put("showPlayerStats", showPlayerStats); put("preferFfmpegAudio", preferFfmpegAudio); put("bufferSeconds", bufferSeconds)
+        put("audioLanguage", audioLanguage); put("subtitleLanguage", subtitleLanguage); put("subtitlesOn", subtitlesOn)
+        put("subtitleScale", subtitleScale.toDouble()); put("subtitleBackground", subtitleBackground); put("subtitleColor", subtitleColor)
+        put("readaheadMb", readaheadMb); put("sequential", sequential); put("prioritizeEdges", prioritizeEdges)
+        put("maxConnections", maxConnections); put("maxConnectionsPerTorrent", maxConnectionsPerTorrent)
+        put("uploadLimitKBps", uploadLimitKBps); put("downloadLimitKBps", downloadLimitKBps); put("wifiOnly", wifiOnly)
+        put("privateOnlyMode", privateOnlyMode); put("enableDht", enableDht); put("enableLsd", enableLsd)
+        put("enableUpnp", enableUpnp); put("enableUtp", enableUtp); put("announceAllTrackers", announceAllTrackers)
+        put("encryption", encryption.name); put("listenPort", listenPort); put("privateTrackerHosts", privateTrackerHosts)
+        put("keepSeeding", keepSeeding); put("seedRatio", seedRatio.toDouble()); put("seedHours", seedHours)
+        put("deleteAfterSeeding", deleteAfterSeeding)
+        put("omdbKey", omdbKey); put("autoMatch", autoMatch); put("storageLimitGb", storageLimitGb)
+        put("showDiagnostics", showDiagnostics)
+    }.toString()
+
+    companion object {
+        fun fromJson(text: String): AppSettings {
+            val j = JSONObject(text)
+            val d = AppSettings()
+            return AppSettings(
+                themeMode = j.optString("themeMode", d.themeMode),
+                accent = j.optString("accent", d.accent),
+                reduceMotion = j.optBoolean("reduceMotion", d.reduceMotion),
+                auroraGlow = j.optBoolean("auroraGlow", d.auroraGlow),
+                gridSize = j.optString("gridSize", d.gridSize),
+                showContinueWatching = j.optBoolean("showContinueWatching", d.showContinueWatching),
+                showRatings = j.optBoolean("showRatings", d.showRatings),
+                autoPlayNext = j.optBoolean("autoPlayNext", d.autoPlayNext),
+                upNextSeconds = j.optInt("upNextSeconds", d.upNextSeconds),
+                resumeMode = j.optString("resumeMode", d.resumeMode),
+                skipSeconds = j.optInt("skipSeconds", d.skipSeconds),
+                defaultSpeed = j.optDouble("defaultSpeed", d.defaultSpeed.toDouble()).toFloat(),
+                defaultResize = j.optString("defaultResize", d.defaultResize),
+                orientation = j.optString("orientation", d.orientation),
+                gestureBrightness = j.optBoolean("gestureBrightness", d.gestureBrightness),
+                gestureVolume = j.optBoolean("gestureVolume", d.gestureVolume),
+                doubleTapSeek = j.optBoolean("doubleTapSeek", d.doubleTapSeek),
+                controlsTimeoutSec = j.optInt("controlsTimeoutSec", d.controlsTimeoutSec),
+                showPlayerStats = j.optBoolean("showPlayerStats", d.showPlayerStats),
+                preferFfmpegAudio = j.optBoolean("preferFfmpegAudio", d.preferFfmpegAudio),
+                bufferSeconds = j.optInt("bufferSeconds", d.bufferSeconds),
+                audioLanguage = j.optString("audioLanguage", d.audioLanguage),
+                subtitleLanguage = j.optString("subtitleLanguage", d.subtitleLanguage),
+                subtitlesOn = j.optBoolean("subtitlesOn", d.subtitlesOn),
+                subtitleScale = j.optDouble("subtitleScale", d.subtitleScale.toDouble()).toFloat(),
+                subtitleBackground = j.optBoolean("subtitleBackground", d.subtitleBackground),
+                subtitleColor = j.optString("subtitleColor", d.subtitleColor),
+                readaheadMb = j.optInt("readaheadMb", d.readaheadMb),
+                sequential = j.optBoolean("sequential", d.sequential),
+                prioritizeEdges = j.optBoolean("prioritizeEdges", d.prioritizeEdges),
+                maxConnections = j.optInt("maxConnections", d.maxConnections),
+                maxConnectionsPerTorrent = j.optInt("maxConnectionsPerTorrent", d.maxConnectionsPerTorrent),
+                uploadLimitKBps = j.optInt("uploadLimitKBps", d.uploadLimitKBps),
+                downloadLimitKBps = j.optInt("downloadLimitKBps", d.downloadLimitKBps),
+                wifiOnly = j.optBoolean("wifiOnly", d.wifiOnly),
+                privateOnlyMode = j.optBoolean("privateOnlyMode", d.privateOnlyMode),
+                enableDht = j.optBoolean("enableDht", d.enableDht),
+                enableLsd = j.optBoolean("enableLsd", d.enableLsd),
+                enableUpnp = j.optBoolean("enableUpnp", d.enableUpnp),
+                enableUtp = j.optBoolean("enableUtp", d.enableUtp),
+                announceAllTrackers = j.optBoolean("announceAllTrackers", d.announceAllTrackers),
+                encryption = runCatching { Encryption.valueOf(j.optString("encryption")) }.getOrDefault(d.encryption),
+                listenPort = j.optInt("listenPort", d.listenPort),
+                privateTrackerHosts = j.optString("privateTrackerHosts", d.privateTrackerHosts),
+                keepSeeding = j.optBoolean("keepSeeding", d.keepSeeding),
+                seedRatio = j.optDouble("seedRatio", d.seedRatio.toDouble()).toFloat(),
+                seedHours = j.optInt("seedHours", d.seedHours),
+                deleteAfterSeeding = j.optBoolean("deleteAfterSeeding", d.deleteAfterSeeding),
+                omdbKey = j.optString("omdbKey", d.omdbKey),
+                autoMatch = j.optBoolean("autoMatch", d.autoMatch),
+                storageLimitGb = j.optInt("storageLimitGb", d.storageLimitGb),
+                showDiagnostics = j.optBoolean("showDiagnostics", d.showDiagnostics),
+            )
+        }
     }
 }
 
@@ -113,56 +241,51 @@ object Settings {
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val json = prefs.getString("all", null)
+        _flow.value = if (json != null) runCatching { AppSettings.fromJson(json) }.getOrDefault(AppSettings()) else legacy()
+        applyTheme(_flow.value)
+    }
+
+    /** Settings saved by earlier versions, one key per option. */
+    private fun legacy(): AppSettings {
         val d = AppSettings()
-        _flow.value = AppSettings(
+        return d.copy(
             privateOnlyMode = prefs.getBoolean("private_only", d.privateOnlyMode),
             enableDht = prefs.getBoolean("dht", d.enableDht),
             enableLsd = prefs.getBoolean("lsd", d.enableLsd),
             enableUpnp = prefs.getBoolean("upnp", d.enableUpnp),
-            encryption = runCatching { Encryption.valueOf(prefs.getString("enc", null)!!) }
-                .getOrDefault(d.encryption),
+            encryption = runCatching { Encryption.valueOf(prefs.getString("enc", null)!!) }.getOrDefault(d.encryption),
             listenPort = prefs.getInt("port", d.listenPort),
             uploadLimitKBps = prefs.getInt("ul", d.uploadLimitKBps),
             downloadLimitKBps = prefs.getInt("dl", d.downloadLimitKBps),
-            privateTrackerHosts = prefs.getString("private_hosts", d.privateTrackerHosts)!!,
+            privateTrackerHosts = prefs.getString("private_hosts", d.privateTrackerHosts) ?: "",
             keepSeeding = prefs.getBoolean("keep_seeding", d.keepSeeding),
             seedRatio = prefs.getFloat("seed_ratio", d.seedRatio),
             seedHours = prefs.getInt("seed_hours", d.seedHours),
-            tmdbKey = prefs.getString("tmdb_key", d.tmdbKey)!!,
-            omdbKey = prefs.getString("omdb_key", d.omdbKey)!!,
+            omdbKey = prefs.getString("omdb_key", d.omdbKey) ?: "",
             autoMatch = prefs.getBoolean("auto_match", d.autoMatch),
             storageLimitGb = prefs.getInt("storage_limit_gb", d.storageLimitGb),
             autoPlayNext = prefs.getBoolean("auto_play_next", d.autoPlayNext),
             showDiagnostics = prefs.getBoolean("show_diagnostics", d.showDiagnostics),
-            lightTheme = prefs.getBoolean("light_theme", d.lightTheme),
+            themeMode = if (prefs.getBoolean("light_theme", false)) "LIGHT" else "DARK",
         )
-        com.example.torrentstream.ui.ThemeState.light = _flow.value.lightTheme
     }
 
     fun update(s: AppSettings) {
-        prefs.edit()
-            .putBoolean("private_only", s.privateOnlyMode)
-            .putBoolean("dht", s.enableDht)
-            .putBoolean("lsd", s.enableLsd)
-            .putBoolean("upnp", s.enableUpnp)
-            .putString("enc", s.encryption.name)
-            .putInt("port", s.listenPort)
-            .putInt("ul", s.uploadLimitKBps)
-            .putInt("dl", s.downloadLimitKBps)
-            .putString("private_hosts", s.privateTrackerHosts)
-            .putBoolean("keep_seeding", s.keepSeeding)
-            .putFloat("seed_ratio", s.seedRatio)
-            .putInt("seed_hours", s.seedHours)
-            .putString("tmdb_key", s.tmdbKey.trim())
-            .putString("omdb_key", s.omdbKey.trim())
-            .putBoolean("auto_match", s.autoMatch)
-            .putInt("storage_limit_gb", s.storageLimitGb)
-            .putBoolean("auto_play_next", s.autoPlayNext)
-            .putBoolean("show_diagnostics", s.showDiagnostics)
-            .putBoolean("light_theme", s.lightTheme)
-            .apply()
-        _flow.value = s
-        com.example.torrentstream.ui.ThemeState.light = s.lightTheme
-        TorrentEngine.applySettings(s)
+        val clean = s.copy(omdbKey = s.omdbKey.trim())
+        prefs.edit().putString("all", clean.toJson()).apply()
+        _flow.value = clean
+        applyTheme(clean)
+        TorrentEngine.applySettings(clean)
+    }
+
+    fun reset() = update(AppSettings(omdbKey = current.omdbKey))
+
+    /** Push appearance options into the live theme (also used for previews while editing). */
+    fun applyTheme(s: AppSettings) {
+        ThemeState.mode = s.themeMode
+        ThemeState.accent = s.accent
+        ThemeState.reduceMotion = s.reduceMotion
+        ThemeState.aurora = s.auroraGlow
     }
 }

@@ -30,7 +30,7 @@ class TorrentStream(
 
     private val firstPiece = pieceAt(0)
     private val lastPiece = pieceAt(max(0, length - 1))
-    private val windowPieces = (READAHEAD_BYTES / pieceLength).toInt().coerceIn(4, 64)
+    private val windowPieces = (Settings.current.readaheadMb * 1024L * 1024 / pieceLength).toInt().coerceIn(2, 128)
 
     @Volatile private var windowStart = -1
     @Volatile private var released = false
@@ -41,8 +41,10 @@ class TorrentStream(
         // Containers keep their index at the start (and for many MP4s, the end), so the
         // player needs those pieces before it can begin playing.
         handle.setPieceDeadline(firstPiece, 0)
-        if (lastPiece != firstPiece) handle.setPieceDeadline(lastPiece, 500)
-        if (lastPiece - 1 > firstPiece) handle.setPieceDeadline(lastPiece - 1, 600)
+        if (Settings.current.prioritizeEdges) {
+            if (lastPiece != firstPiece) handle.setPieceDeadline(lastPiece, 500)
+            if (lastPiece - 1 > firstPiece) handle.setPieceDeadline(lastPiece - 1, 600)
+        }
     }
 
     private fun pieceAt(filePos: Long): Int = ((fileOffset + filePos) / pieceLength).toInt()
@@ -121,7 +123,4 @@ class TorrentStream(
         if (handle.isValid) handle.clearPieceDeadlines()
     }
 
-    companion object {
-        private const val READAHEAD_BYTES = 16L * 1024 * 1024
-    }
 }

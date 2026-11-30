@@ -120,6 +120,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         player.setMediaSource(ProgressiveMediaSource.Factory(TorrentDataSource.Factory(s)).createMediaSource(item))
         player.prepare()
         player.playWhenReady = true
+        applyPreferences()
         scope.launch {
             val v = Library.dao.video(hash, index)
             val m = v?.let { Library.dao.mediaNow(it.mediaId) }
@@ -128,11 +129,36 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             title = m?.title ?: s.fileName
             subtitle = v?.takeIf { it.episode != null }?.let { listOfNotNull(it.label, it.episodeTitle).joinToString("  ·  ") }
             next = v?.let { Library.nextAfter(it) }
-            if (v != null && v.positionMs > 10_000 && !v.watched) {
+            if (v != null && v.positionMs > 10_000 && !v.watched && Settings.current.resumeMode != "NEVER") {
                 player.seekTo(v.positionMs)
                 resumedFrom = v.positionMs
             }
         }
+    }
+
+    private var preferencesApplied = false
+
+    /** Default speed, zoom and language/subtitle preferences from Settings (once per screen). */
+    private fun applyPreferences() {
+        if (preferencesApplied) return
+        preferencesApplied = true
+        val p = Settings.current
+        changeSpeed(p.defaultSpeed)
+        resizeMode = when (p.defaultResize) {
+            "ZOOM" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            "STRETCH" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+        val b = player.trackSelectionParameters.buildUpon()
+        if (p.audioLanguage.isNotBlank()) b.setPreferredAudioLanguage(p.audioLanguage.trim())
+        if (p.subtitlesOn) {
+            b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            b.setPreferredTextLanguage(p.subtitleLanguage.trim().ifBlank { Locale.getDefault().language })
+            b.setSelectUndeterminedTextLanguage(true)
+        } else if (p.subtitleLanguage.isNotBlank()) {
+            b.setPreferredTextLanguage(p.subtitleLanguage.trim())
+        }
+        player.trackSelectionParameters = b.build()
     }
 
     /** What a TV needs to play the current video from this phone; null when not on Wi-Fi. */

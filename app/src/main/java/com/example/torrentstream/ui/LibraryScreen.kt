@@ -145,7 +145,9 @@ fun LibraryScreen(
         Aurora(Modifier.fillMaxWidth().height(380.dp))
 
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(112.dp),
+            columns = GridCells.Adaptive(
+                when (settings.gridSize) { "SMALL" -> 92.dp; "LARGE" -> 148.dp; else -> 112.dp }
+            ),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 128.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -179,7 +181,7 @@ fun LibraryScreen(
             if (all.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) { SearchField(query) { query = it } }
             }
-            if (continueWatching.isNotEmpty() && query.isBlank()) {
+            if (settings.showContinueWatching && continueWatching.isNotEmpty() && query.isBlank()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionCaption("Continue watching")

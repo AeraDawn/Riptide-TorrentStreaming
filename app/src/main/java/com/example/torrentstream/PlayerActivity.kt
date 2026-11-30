@@ -35,7 +35,12 @@ class PlayerActivity : ComponentActivity() {
         val hash = intent.getStringExtra(EXTRA_HASH) ?: stream.infoHash
         val index = intent.getIntExtra(EXTRA_INDEX, stream.fileIndex)
 
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val prefs = Settings.current
+        requestedOrientation = when (prefs.orientation) {
+            "AUTO" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            "DEVICE" -> ActivityInfo.SCREEN_ORIENTATION_USER
+            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {
@@ -50,11 +55,14 @@ class PlayerActivity : ComponentActivity() {
 
         // Torrent throughput is bursty, so buffer more than the default.
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
+            .setBufferDurationsMs(prefs.bufferSeconds * 1000, maxOf(prefs.bufferSeconds * 4, 120) * 1000, 2_500, 5_000)
             .build()
         // Hardware decoders first; FFmpeg for audio the phone can't decode (E-AC3, AC3, DTS, TrueHD).
         val renderers = DefaultRenderersFactory(this)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setExtensionRendererMode(
+                if (prefs.preferFfmpegAudio) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            )
             .setEnableDecoderFallback(true)
         val exo = ExoPlayer.Builder(this, renderers).setLoadControl(loadControl).build().also { player = it }
         val c = PlayerController(this, exo).also { controller = it }

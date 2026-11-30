@@ -62,7 +62,19 @@ object TorrentEngine {
 
     val clientIdentity: String get() = "libtorrent ${runCatching { LibTorrent.version() }.getOrDefault("2.x")}"
 
+    private lateinit var appContext: Context
+
+    /** True on Wi-Fi/Ethernet (or any unmetered network). */
+    fun onUnmeteredNetwork(): Boolean {
+        val cm = appContext.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
     fun init(context: Context) {
+        appContext = context.applicationContext
         // App-private internal storage: libtorrent 2.x memory-maps files while writing, and
         // mmap on Android's shared/external storage (FUSE) can crash the app with SIGBUS.
         saveDir = File(context.filesDir, "downloads")
@@ -161,6 +173,7 @@ object TorrentEngine {
     fun applySettings(s: AppSettings) {
         if (started.get()) session.applySettings(s.toSettingsPack())
         managed.filterValues { it.isValid }.forEach { (hash, th) ->
+            applyConnectionLimit(th)
             val ti = th.torrentFile() ?: return@forEach
             if (shouldRestrict(ti, trackersByHash[hash].orEmpty(), s)) restrict(th)
         }
@@ -236,6 +249,7 @@ object TorrentEngine {
         log("APP", "Added $added of ${t.trackers.size} trackers to ${hash.take(8)}")
         if (shouldRestrict(ti, t.trackers, Settings.current)) restrict(th)
         th.prioritizeFiles(Array(ti.numFiles()) { wanted[it] ?: Priority.IGNORE })
+        applyConnectionLimit(th)
         th.resume()
         runCatching { th.forceReannounce() }
         managed[hash] = th
@@ -253,6 +267,9 @@ object TorrentEngine {
             val ti = t.info
             val hash = TorrentStore.hashOf(ti)
 
+            if (Settings.current.wifiOnly && !onUnmeteredNetwork()) {
+                throw IOException("Wi-Fi only is on (Settings → Streaming). Connect to Wi-Fi to stream.")
+            }
             val limit = Settings.current.storageLimitBytes
             val fileSize = ti.files().fileSize(fileIndex)
             if (limit > 0 && fileSize > limit) {
@@ -269,7 +286,7 @@ object TorrentEngine {
                 .associateWith { Priority.DEFAULT } + (fileIndex to Priority.TOP_PRIORITY)
 
             val th = addOrFind(t, wanted)
-            th.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+            if (Settings.current.sequential) th.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
             TorrentStream(th, ti, fileIndex, hash, torrentDir(hash)).also { currentStream = it }
         }
 
@@ -278,6 +295,22 @@ object TorrentEngine {
         for (e in TorrentStore.all()) {
             if (e.done || managed[e.hash]?.isValid == true || e.files.isEmpty()) continue
             runCatching { addOrFind(e.torrent, e.files.associateWith { Priority.DEFAULT }) }
+        }
+    }
+
+    /** Per-torrent peer limit (looked up by name so the build doesn't depend on the exact API). */
+    private fun applyConnectionLimit(th: TorrentHandle) {
+        val limit = Settings.current.maxConnectionsPerTorrent.takeIf { it > 0 } ?: -1
+        runCatching {
+            th.javaClass.methods.firstOrNull { it.name == "setMaxConnections" && it.parameterCount == 1 }?.invoke(th, limit)
+        }
+    }
+
+    /** Pause everything (Wi-Fi only, off Wi-Fi) or resume torrents that still have work to do. */
+    fun setNetworkPaused(paused: Boolean) {
+        managed.forEach { (hash, th) ->
+            if (!th.isValid) return@forEach
+            if (paused) th.pause() else if (!TorrentStore.isDone(hash)) th.resume()
         }
     }
 

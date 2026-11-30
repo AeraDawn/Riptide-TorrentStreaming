@@ -58,12 +58,18 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Forward30
+import androidx.compose.material.icons.rounded.Forward5
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Replay30
+import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
@@ -103,7 +109,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import com.example.torrentstream.PlayerController
 import com.example.torrentstream.cast.CastManager
 import androidx.compose.ui.platform.LocalContext
@@ -128,9 +136,14 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
     var panel by remember { mutableStateOf<SidePanel?>(null) }
     fun poke() { controls = true; poked = System.nanoTime() }
 
+    val prefs = Settings.current
+    val skipMs = prefs.skipSeconds * 1000L
+    val replayIcon = when (prefs.skipSeconds) { 5 -> Icons.Rounded.Replay5; 30 -> Icons.Rounded.Replay30; else -> Icons.Rounded.Replay10 }
+    val forwardIcon = when (prefs.skipSeconds) { 5 -> Icons.Rounded.Forward5; 30 -> Icons.Rounded.Forward30; else -> Icons.Rounded.Forward10 }
+
     LaunchedEffect(controls, poked, c.isPlaying, panel) {
         if (controls && c.isPlaying && panel == null) {
-            delay(3500)
+            delay(prefs.controlsTimeoutSec * 1000L)
             controls = false
         }
     }
@@ -171,6 +184,21 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     setKeepContentOnPlayerReset(true)
                     keepScreenOn = true
+                    // Subtitle look from Settings → Subtitles & audio.
+                    subtitleView?.apply {
+                        setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * prefs.subtitleScale)
+                        setApplyEmbeddedStyles(true)
+                        setStyle(
+                            CaptionStyleCompat(
+                                if (prefs.subtitleColor == "YELLOW") android.graphics.Color.rgb(255, 230, 80) else android.graphics.Color.WHITE,
+                                if (prefs.subtitleBackground) android.graphics.Color.argb(160, 0, 0, 0) else android.graphics.Color.TRANSPARENT,
+                                android.graphics.Color.TRANSPARENT,
+                                if (prefs.subtitleBackground) CaptionStyleCompat.EDGE_TYPE_NONE else CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                                android.graphics.Color.BLACK,
+                                null,
+                            )
+                        )
+                    }
                 }
             },
             update = { it.resizeMode = c.resizeMode },
@@ -185,13 +213,13 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     detectTapGestures(
                         onTap = { if (controls) controls = false else poke() },
                         onDoubleTap = { o ->
-                            if (c.locked) return@detectTapGestures
+                            if (c.locked || !prefs.doubleTapSeek) return@detectTapGestures
                             val forward = o.x > size.width / 2
-                            c.seekBy(if (forward) 10_000 else -10_000)
+                            c.seekBy(if (forward) skipMs else -skipMs)
                             val prev = seekFx
                             seekFx = SeekFx(
                                 forward,
-                                if (prev != null && prev.forward == forward) prev.seconds + 10 else 10,
+                                if (prev != null && prev.forward == forward) prev.seconds + prefs.skipSeconds else prefs.skipSeconds,
                                 System.nanoTime(),
                             )
                         },
@@ -203,6 +231,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     detectVerticalDragGestures(
                         onDragStart = { o -> volume = o.x > size.width / 2 },
                         onVerticalDrag = { _, dy ->
+                            if (if (volume) !prefs.gestureVolume else !prefs.gestureBrightness) return@detectVerticalDragGestures
                             val delta = -dy / (size.height * 0.7f)
                             level = volume to (if (volume) c.adjustVolume(delta) else c.adjustBrightness(delta))
                         },
@@ -242,11 +271,11 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(44.dp)) {
-                    SpinButton(Icons.Rounded.Replay10, "Back 10 seconds", -1f) { c.seekBy(-10_000); poke() }
+                    SpinButton(replayIcon, "Back ${prefs.skipSeconds} seconds", -1f) { c.seekBy(-skipMs); poke() }
                     PlayPauseButton(c.isPlaying, buffering, ended = c.playbackState == Player.STATE_ENDED) { c.togglePlay(); poke() }
-                    SpinButton(Icons.Rounded.Forward10, "Forward 10 seconds", 1f) { c.seekBy(10_000); poke() }
+                    SpinButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds", 1f) { c.seekBy(skipMs); poke() }
                 }
-                StatsPill(c.stats)
+                if (prefs.showPlayerStats) StatsPill(c.stats)
             }
         }
 
@@ -274,7 +303,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
         AnimatedVisibility(buffering && !showUi && c.error == null, Modifier.align(Alignment.Center), enter = fadeIn(), exit = fadeOut()) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 LoadingRing(Modifier.size(64.dp))
-                StatsPill(c.stats)
+                if (prefs.showPlayerStats) StatsPill(c.stats)
             }
         }
 
@@ -695,7 +724,7 @@ private fun SeekBubble(fx: SeekFx, modifier: Modifier = Modifier) {
             drawCircle(Color.White.copy(alpha = 0.22f * (1f - ripple.value)), radius = size.minDimension / 2 * (0.4f + 0.6f * ripple.value))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(if (fx.forward) Icons.Rounded.Forward10 else Icons.Rounded.Replay10, null, tint = Color.White, modifier = Modifier.size(36.dp))
+            Icon(if (fx.forward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind, null, tint = Color.White, modifier = Modifier.size(36.dp))
             Text(
                 "${if (fx.forward) "+" else "−"}${fx.seconds}s",
                 color = Color.White,
@@ -749,7 +778,7 @@ private fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
     var cancelled by remember(n) { mutableStateOf(false) }
     val countdown = remember(n) { Animatable(0f) }
     LaunchedEffect(n) {
-        countdown.animateTo(1f, tween(8000, easing = LinearEasing))
+        countdown.animateTo(1f, tween(Settings.current.upNextSeconds * 1000, easing = LinearEasing))
         if (!cancelled) c.playNext()
     }
     if (cancelled) return
@@ -990,9 +1019,9 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
                 overflow = TextOverflow.Ellipsis,
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-                SpinButton(Icons.Rounded.Replay10, "Back 10 seconds", -1f) { CastManager.seekBy(-10_000) }
+                SpinButton(Icons.Rounded.Replay10, "Back 10 seconds", -1f) { CastManager.seekBy(-Settings.current.skipSeconds * 1000L) }
                 PlayPauseButton(playing, buffering = connecting, ended = false) { CastManager.togglePlay() }
-                SpinButton(Icons.Rounded.Forward10, "Forward 10 seconds", 1f) { CastManager.seekBy(10_000) }
+                SpinButton(Icons.Rounded.Forward10, "Forward 10 seconds", 1f) { CastManager.seekBy(Settings.current.skipSeconds * 1000L) }
             }
             Column(Modifier.fillMaxWidth()) {
                 Row {

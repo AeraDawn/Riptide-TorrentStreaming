@@ -60,7 +60,9 @@ import com.example.torrentstream.ui.LocalNavScope
 import com.example.torrentstream.ui.LocalSharedScope
 import com.example.torrentstream.ui.MatchScreen
 import com.example.torrentstream.ui.Palette
-import com.example.torrentstream.ui.SettingsScreen
+import com.example.torrentstream.ui.SettingsHome
+import com.example.torrentstream.ui.SettingsPage
+import com.example.torrentstream.ui.SettingsSection
 import com.example.torrentstream.ui.StorageScreen
 import com.example.torrentstream.ui.ThemeState
 
@@ -182,7 +184,14 @@ private fun StreamApp() {
                         )
                     }
                     composable("settings") {
-                        SettingsScreen(
+                        SettingsHome(
+                            onBack = { nav.popBackStack() },
+                            onOpen = { nav.navigate("settings/${it.key}") },
+                        )
+                    }
+                    composable("settings/{section}") { entry ->
+                        SettingsPage(
+                            section = SettingsSection.of(entry.arguments?.getString("section").orEmpty()),
                             onBack = { nav.popBackStack() },
                             onStorage = { nav.navigate("storage") },
                             onDiagnostics = { nav.navigate("diagnostics") },

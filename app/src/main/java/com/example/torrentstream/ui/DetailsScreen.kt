@@ -129,7 +129,7 @@ fun DetailsScreen(
 
             item {
                 Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    RatingBadges(m)
+                    if (com.example.torrentstream.Settings.current.showRatings) RatingBadges(m)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val v = upNext
                         val label = when {
@@ -315,9 +315,13 @@ private fun pickUpNext(m: MediaEntity, videos: List<VideoEntity>): VideoEntity? 
 
 @Composable
 private fun Hero(m: MediaEntity, scroll: Int) {
-    val t = rememberInfiniteTransition(label = "kenburns")
-    val zoom by t.animateFloat(1.04f, 1.18f, infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Reverse), label = "z")
-    val pan by t.animateFloat(-1f, 1f, infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Reverse), label = "p")
+    var zoom = 1.08f
+    var pan = 0f
+    if (!ThemeState.reduceMotion) {
+        val t = rememberInfiniteTransition(label = "kenburns")
+        zoom = t.animateFloat(1.04f, 1.18f, infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Reverse), label = "z").value
+        pan = t.animateFloat(-1f, 1f, infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Reverse), label = "p").value
+    }
     // clipToBounds: the zoom and parallax must never push the artwork below the header.
     Box(Modifier.fillMaxWidth().height(470.dp).clipToBounds()) {
         Box(

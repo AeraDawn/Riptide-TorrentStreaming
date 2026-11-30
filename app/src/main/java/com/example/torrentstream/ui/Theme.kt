@@ -24,33 +24,54 @@ import androidx.compose.ui.unit.sp
  * [forceDark] is set while the player is open: video always plays on dark.
  */
 object ThemeState {
-    var light by mutableStateOf(false)
+    var mode by mutableStateOf("DARK")
+    var accent by mutableStateOf("SUNSET")
+    var reduceMotion by mutableStateOf(false)
+    var aurora by mutableStateOf(true)
     var forceDark by mutableStateOf(false)
-    val isLight: Boolean get() = light && !forceDark
+    val isLight: Boolean get() = mode == "LIGHT" && !forceDark
+    val isBlack: Boolean get() = mode == "BLACK" && !forceDark
 }
 
+/** Accent pairs: (primary, secondary) for dark themes and darker versions for light. */
+private class Accent(val dark1: Long, val dark2: Long, val light1: Long, val light2: Long)
+
+private val accents = mapOf(
+    "SUNSET" to Accent(0xFFFF5C7A, 0xFF8B5CFF, 0xFFE0315A, 0xFF6A3DE8),
+    "OCEAN" to Accent(0xFF3FA9F5, 0xFF5B5BF0, 0xFF1170C4, 0xFF3D3DD1),
+    "FOREST" to Accent(0xFF2DD4A3, 0xFF1B9AAA, 0xFF0B8A63, 0xFF0F6F7C),
+    "EMBER" to Accent(0xFFFF8A3D, 0xFFE8364E, 0xFFC4520A, 0xFFC21F38),
+    "ORCHID" to Accent(0xFFF25FC0, 0xFF9B5DE5, 0xFFC21C8E, 0xFF7536C9),
+)
+
+/** Names and preview colours for the accent picker. */
+val AccentChoices: List<Triple<String, Color, Color>> =
+    accents.map { (k, a) -> Triple(k, Color(a.dark1), Color(a.dark2)) }
+
 /**
- * Colours. Neutrals swap between light and dark; accents darken slightly in light mode so
- * small text in them stays readable on white.
+ * Colours. Neutrals swap between light, dark and pure black; accents follow the chosen
+ * accent and darken in light mode so small text in them stays readable on white.
  */
 object Palette {
     private val l get() = ThemeState.isLight
+    private val b get() = ThemeState.isBlack
+    private val a get() = accents[ThemeState.accent] ?: accents.getValue("SUNSET")
 
-    val Ink get() = if (l) Color(0xFFF5F3FA) else Color(0xFF09090F)        // background
-    val Night get() = if (l) Color(0xFFFFFFFF) else Color(0xFF14141F)      // cards
-    val Dusk get() = if (l) Color(0xFFECE9F5) else Color(0xFF1D1D2C)       // raised / menus
-    val Haze get() = if (l) Color(0xFFD9D5E6) else Color(0xFF2E2E43)       // borders, tracks
+    val Ink get() = when { l -> Color(0xFFF5F3FA); b -> Color(0xFF000000); else -> Color(0xFF09090F) }   // background
+    val Night get() = when { l -> Color(0xFFFFFFFF); b -> Color(0xFF0D0D12); else -> Color(0xFF14141F) } // cards
+    val Dusk get() = when { l -> Color(0xFFECE9F5); b -> Color(0xFF17171E); else -> Color(0xFF1D1D2C) }  // raised / menus
+    val Haze get() = when { l -> Color(0xFFD9D5E6); b -> Color(0xFF2A2A33); else -> Color(0xFF2E2E43) }  // borders, tracks
     val Text get() = if (l) Color(0xFF14121E) else Color(0xFFFFFFFF)
     val TextDim get() = if (l) Color(0xFF4E4A63) else Color(0xFFC9C8DC)
     val TextFaint get() = if (l) Color(0xFF6E6A85) else Color(0xFF9A99B3)
 
-    val Coral get() = if (l) Color(0xFFE0315A) else Color(0xFFFF5C7A)
-    val Violet get() = if (l) Color(0xFF6A3DE8) else Color(0xFF8B5CFF)
+    val Coral get() = Color(if (l) a.light1 else a.dark1)   // primary accent
+    val Violet get() = Color(if (l) a.light2 else a.dark2)  // secondary accent
     val Mint get() = if (l) Color(0xFF0E9F63) else Color(0xFF3DDC97)
     val Amber get() = if (l) Color(0xFFA86400) else Color(0xFFFFC857)
     val Sky get() = if (l) Color(0xFF1279A8) else Color(0xFF4CC9F0)
 
-    /** For scrims and badges drawn over artwork: the same in both themes. */
+    /** For scrims and badges drawn over artwork: the same in every theme. */
     val Scrim = Color(0xFF09090F)
 }
 
