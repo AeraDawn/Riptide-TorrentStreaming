@@ -117,6 +117,7 @@ object SiteSearch {
     suspend fun search(site: Site, query: String): List<TorrentSearch.Result> = withContext(Dispatchers.IO) {
         when (site.type) {
             "ARCHIVE" -> archive(query)
+            "JSON" -> json(site, query)
             "RSS" -> rss(site, query)
             "DETAILS" -> details(site, query)
             else -> pageMagnets(site, query)
@@ -164,11 +165,54 @@ object SiteSearch {
         }
     }
 
+    /**
+     * A JSON search API (many modern sites build their pages from one). Finds the list of
+     * results anywhere in the reply and reads common field names; a bare info-hash becomes
+     * a magnet link.
+     */
+    private fun json(site: Site, query: String): List<TorrentSearch.Result> {
+        val (code, body) = fetch(url(site, query), site.cookie)
+        if (code >= 400) throw IllegalStateException("answered with code $code")
+        val root: Any = org.json.JSONTokener(body.decodeToString().trim()).nextValue()
+        fun objects(a: JSONArray) = (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+        fun looksLikeResults(l: List<JSONObject>) = l.isNotEmpty() && l.any { o -> TITLE_KEYS.any { o.has(it) } }
+        fun findList(x: Any?, depth: Int = 0): List<JSONObject>? = when {
+            depth > 4 -> null
+            x is JSONArray -> objects(x).takeIf(::looksLikeResults)
+            x is JSONObject -> x.keys().asSequence().mapNotNull { findList(x.opt(it), depth + 1) }.maxByOrNull { it.size }
+            else -> null
+        }
+        val list = findList(root) ?: return emptyList()
+        fun JSONObject.pick(keys: List<String>): String? = keys.firstNotNullOfOrNull { k -> optString(k).takeIf { has(k) && it.isNotBlank() && it != "null" } }
+        return list.mapNotNull { o ->
+            val title = o.pick(TITLE_KEYS) ?: return@mapNotNull null
+            val hash = o.pick(listOf("info_hash", "infohash", "infoHash", "hash", "btih"))?.takeIf { Regex("^[0-9a-fA-F]{40}$|^[A-Z2-7]{32}$").matches(it) }
+            if (hash != null && hash.trim('0').isEmpty()) return@mapNotNull null // "no results" placeholder rows
+            val magnet = o.pick(listOf("magnet", "magnet_uri", "magnetUri", "magnetUrl", "magnet_link", "magnetLink"))?.takeIf { it.startsWith("magnet:") }
+                ?: hash?.let { "magnet:?xt=urn:btih:$it&dn=" + URLEncoder.encode(title, "UTF-8") }
+            val torrent = o.pick(listOf("torrent", "torrent_url", "torrentUrl", "download", "download_url", "downloadUrl", "link", "url"))
+                ?.takeIf { it.startsWith("http") }?.let { URL(URL(url(site, query)), it).toString() }
+            if (magnet == null && torrent == null) return@mapNotNull null
+            TorrentSearch.Result(
+                title = title, indexer = site.name,
+                size = o.pick(listOf("size", "size_bytes", "sizeBytes", "length", "bytes"))?.toLongOrNull() ?: sizeIn(o.pick(listOf("size", "size_text")).orEmpty()),
+                seeders = o.pick(listOf("seeders", "seeds", "seed", "complete"))?.toIntOrNull() ?: 0,
+                leechers = o.pick(listOf("leechers", "leeches", "peers", "incomplete"))?.toIntOrNull() ?: 0,
+                published = o.pick(listOf("added", "date", "created", "pubDate", "uploaded", "time"))?.let { d ->
+                    d.toLongOrNull()?.takeIf { it > 100_000_000 }?.let { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(if (it < 10_000_000_000) it * 1000 else it)) } ?: d
+                },
+                category = o.pick(listOf("category", "cat", "type")), downloadUrl = torrent, magnet = magnet, cookie = site.cookie,
+            )
+        }
+    }
+
+    private val TITLE_KEYS = listOf("name", "title", "torrent_name", "filename", "release")
+
     private fun pageMagnets(site: Site, query: String): List<TorrentSearch.Result> {
         val html = page(url(site, query), site.cookie)
-        val found = Regex("href\\s*=\\s*[\"'](magnet:\\?[^\"']+)[\"']", RegexOption.IGNORE_CASE).findAll(html).toList()
+        val found = Regex("magnet:\\?xt=urn:btih:[^\"'<>\\s]+", RegexOption.IGNORE_CASE).findAll(html).toList()
         return found.mapNotNull { m ->
-            val magnet = unescape(m.groupValues[1])
+            val magnet = unescape(m.value).replace("\\u0026", "&").replace("\\/", "/")
             // The text around the link (its table row) usually holds size and seeders.
             val around = html.substring((m.range.first - 1500).coerceAtLeast(0), (m.range.last + 1500).coerceAtMost(html.length))
                 .replace(Regex("<[^>]+>"), " ")
@@ -281,24 +325,37 @@ object SiteSearch {
             candidates += Site(id, name, "PAGE", action + (if ('?' in action) "&" else "?") + attr(field, "name") + "={query}" + hidden)
             log += "Found a search box."
         }
-        if (candidates.isEmpty()) {
-            // 4. Last try: common search addresses.
-            listOf("/search?q={query}", "/search/{query}", "/?s={query}", "/search.php?q={query}", "/rss?q={query}").forEach {
-                candidates += Site(id, name, "PAGE", URL(URL(home), it).toString())
-            }
-            log += "No search found on the page; trying common search addresses."
+        // 4. Pages built by JavaScript: look in the site's scripts for search-API addresses.
+        val scripts = Regex("<script\\b[^>]*\\bsrc\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).findAll(html)
+            .map { URL(URL(home), unescape(it.groupValues[1])).toString() }.take(8).toList()
+        val code = buildString {
+            append(html)
+            scripts.forEach { src -> runCatching { append('\n').append(page(src, cookie).take(800_000)) } }
+        }
+        val apiUrls = Regex("[\"'`]((?:https?:)?//[^\"'`\\s]+|/[A-Za-z0-9_./-]*)\\?([A-Za-z_]+)=[\"'`]?\\s*\\+?", RegexOption.IGNORE_CASE).findAll(code)
+            .filter { it.groupValues[2].lowercase() in setOf("q", "query", "search", "s", "term", "keyword", "keywords", "name", "f") }
+            .map { m ->
+                val base = m.groupValues[1].let { if (it.startsWith("//")) "https:$it" else it }
+                URL(URL(home), base).toString() + "?" + m.groupValues[2] + "={query}"
+            }.distinct().take(6).toList()
+        apiUrls.forEach { candidates += Site(id, name, "JSON", it); candidates += Site(id, name, "PAGE", it) }
+        if (apiUrls.isNotEmpty()) log += "Found ${apiUrls.size} search address${if (apiUrls.size == 1) "" else "es"} in the site's scripts."
+
+        // 5. Common search addresses, as a fallback.
+        listOf("/search?q={query}", "/search/{query}", "/search/{query}/1/", "/?s={query}", "/search.php?q={query}", "/s/?q={query}", "/?q={query}", "/rss?q={query}").forEach {
+            candidates += Site(id, name, "PAGE", URL(URL(home), it).toString())
         }
 
         // Test each candidate with a real search; pick the first that returns results.
         for (c in candidates.distinctBy { it.url }) {
             val site = c.copy(cookie = cookie)
-            val tries = if (site.type == "RSS") listOf(site) else listOf(site, site.copy(type = "DETAILS"))
+            val tries = if (site.type == "RSS" || site.type == "JSON") listOf(site) else listOf(site, site.copy(type = "DETAILS"))
             for (t0 in tries) {
                 val t = if (t0.type == "DETAILS") t0.copy(detailPattern = guessDetailPattern(t0, testWord) ?: continue) else t0
                 val n = runCatching { withTimeoutOrNull(40_000) { search(t, testWord).size } ?: 0 }.getOrElse { log += "${t.url}: ${it.message}"; 0 }
                 if (n > 0) {
                     log += "Test search for “$testWord” found $n result${if (n == 1) "" else "s"}" + when (t.type) {
-                        "RSS" -> " in the feed."; "DETAILS" -> " (via result pages)."; else -> " on the results page."
+                        "RSS" -> " in the feed."; "JSON" -> " through the site's search API."; "DETAILS" -> " (via result pages)."; else -> " on the results page."
                     }
                     return@withContext Detection(t, log, n)
                 }

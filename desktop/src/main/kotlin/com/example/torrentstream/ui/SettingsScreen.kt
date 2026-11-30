@@ -867,6 +867,7 @@ private fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
                 Toggle(site.name, when (site.type) {
                     "ARCHIVE" -> "Built in · public-domain films and shows"
                     "RSS" -> "RSS feed"
+                    "JSON" -> "Search API"
                     "DETAILS" -> "Search page + detail pages"
                     else -> "Search page with magnet links"
                 } + if (site.cookie.isNotBlank()) " · logged in" else "", site.enabled) { on ->
@@ -947,10 +948,11 @@ private fun SiteEditor(
                 }
                 Label(if (found != null && found!! > 0) "Found: check and save" else "Site details")
                 androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                Choice(listOf("RSS" to "RSS feed", "PAGE" to "Search page", "DETAILS" to "Page + details"), type) { type = it }
+                Choice(listOf("RSS" to "RSS feed", "JSON" to "Search API", "PAGE" to "Search page", "DETAILS" to "Page + details"), type) { type = it }
                 Hint(
                     when (type) {
                         "RSS" -> "The site's RSS search feed. Put {query} where the search words go. Private trackers usually include your key in the feed address (copy it from the site's RSS page)."
+                        "JSON" -> "A search address that answers with JSON (what many modern sites use behind the scenes), with {query} for the words. Titles, sizes, seeders and magnets or info-hashes are picked up automatically."
                         "DETAILS" -> "The search results page, with {query} for the words, plus a pattern that links to each result's page (for example /torrent/\\d+/). The app opens those pages to find the magnet or .torrent."
                         else -> "The search results page, with {query} where the words go. Results need magnet links on that page."
                     }
