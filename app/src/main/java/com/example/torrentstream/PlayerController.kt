@@ -264,7 +264,16 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             notes.forEach { TorrentEngine.note("PLAYER", "Subtitle search · $it") }
             onlineHits = hits.take(30)
             searchingOnline = false
-            subtitleStatus = if (hits.isEmpty()) "No subtitles found. ${notes.filter { "result" !in it }.joinToString(" ")}".trim() else null
+            subtitleStatus = if (hits.isEmpty()) {
+                val q = lastQuery
+                val problems = notes.filter { "result" !in it }.distinct()
+                buildString {
+                    append("No subtitles found")
+                    if (q?.imdbId == null) append(" (this video isn't matched to a show or film in your library, so only a name search was possible)")
+                    append(".")
+                    if (problems.isNotEmpty()) append(" ").append(problems.joinToString(" · "))
+                }
+            } else null
         }
     }
 

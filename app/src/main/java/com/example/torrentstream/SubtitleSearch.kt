@@ -66,11 +66,13 @@ object SubtitleSearch {
     suspend fun search(q: Query, onNote: (String) -> Unit = {}): List<Hit> = coroutineScope {
         val s = Settings.current
         val jobs = buildList {
+            // Needs no account: the OpenSubtitles catalogue as served to Stremio, by IMDb id.
+            if (q.imdbId != null) add("OpenSubtitles" to async(Dispatchers.IO) { stremioSubs(q) })
             add("Podnapisi" to async(Dispatchers.IO) { podnapisi(q) })
-            if (s.openSubtitlesKey.isNotBlank()) add("OpenSubtitles" to async(Dispatchers.IO) { openSubtitles(q) })
+            if (s.openSubtitlesKey.isNotBlank()) add("OpenSubtitles account" to async(Dispatchers.IO) { openSubtitles(q) })
         }
         val hits = jobs.flatMap { (name, job) ->
-            runCatching { job.await() }.onFailure { onNote("$name: ${it.message}") }.getOrElse { emptyList() }
+            runCatching { job.await() }.onFailure { onNote("$name: ${friendly(it)}") }.getOrElse { emptyList() }
                 .also { onNote("$name: ${it.size} result${if (it.size == 1) "" else "s"}") }
         }
         hits.filter { h ->
@@ -99,6 +101,41 @@ object SubtitleSearch {
     private fun tokens(name: String): List<String> =
         name.lowercase().substringBeforeLast(".mkv").substringBeforeLast(".mp4")
             .split(Regex("[^a-z0-9]+")).filter { it.length > 1 && it !in NOISE }.distinct()
+
+    private fun friendly(e: Throwable): String = when (e) {
+        is java.net.UnknownHostException -> "couldn't reach the site (no internet, or it's blocked or down)"
+        is java.net.SocketTimeoutException -> "the site didn't answer in time"
+        else -> e.message ?: e.javaClass.simpleName
+    }
+
+    // ---- OpenSubtitles via Stremio's public add-on (no key) ----
+
+    private fun stremioSubs(q: Query): List<Hit> {
+        val imdb = q.imdbId!!.let { if (it.startsWith("tt")) it else "tt$it" }
+        val id = if (q.isEpisode) "series/$imdb:${q.season}:${q.episode}" else "movie/$imdb"
+        // The file's hash (when known) lets the service flag subtitles timed for this exact file.
+        val extra = q.hash?.let { "/videoHash=$it" }.orEmpty()
+        val j = JSONObject(String(http("https://opensubtitles-v3.strem.io/subtitles/$id$extra.json", accept = "application/json")))
+        val arr = j.optJSONArray("subtitles") ?: return emptyList()
+        val want3 = runCatching { Locale(q.language).isO3Language }.getOrDefault(q.language)
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val url = o.optString("url").takeIf { it.startsWith("http") } ?: return@mapNotNull null
+            val lang = o.optString("lang")
+            // Only the user's language (Brazilian Portuguese is "pob").
+            if (lang != want3 && !(want3 == "por" && lang == "pob")) return@mapNotNull null
+            Hit(
+                provider = "OpenSubtitles",
+                release = o.optString("movieReleaseName").ifBlank { o.optString("subtitleFileName").substringBeforeLast('.') },
+                language = q.language,
+                downloads = 0,
+                hashMatch = o.optString("m") == "h",
+                hearingImpaired = o.optString("subtitleFileName").contains(Regex("(?i)\\b(sdh|hi|cc)\\b")),
+                season = o.optInt("season", -1).takeIf { it > 0 },
+                episode = o.optInt("episode", -1).takeIf { it > 0 },
+            ) { http(url) }
+        }
+    }
 
     // ---- Podnapisi (no key) ----
 
