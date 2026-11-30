@@ -141,8 +141,24 @@ object SiteSearch {
         return (n * mult).toLong()
     }
 
+    /** Working replacements found for addresses with a '#' (see [pageResults]), by site id. */
+    val fixedUrls = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Search pages used by common tracker software, relative to the site. */
+    val TRACKER_PATHS = listOf(
+        "/t?q={query}", "/browse.php?search={query}", "/torrents.php?searchstr={query}", "/torrents.php?search={query}",
+        "/torrents/?search={query}", "/browse?search={query}", "/torrents?search={query}", "/search?q={query}",
+    )
+
+    private fun dehashed(template: String): List<String> {
+        val base = template.substringBefore('#').trimEnd('/')
+        val origin = runCatching { URL(base).let { "${it.protocol}://${it.authority}" } }.getOrDefault(base)
+        val frag = template.substringAfter('#').trimStart('!', '/')
+        return (listOf("$origin/$frag") + TRACKER_PATHS.map { origin + it }).distinct()
+    }
+
     private fun url(site: Site, query: String) =
-        site.url.replace("{query}", URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20"))
+        (fixedUrls[site.id] ?: site.url).replace("{query}", URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20"))
 
     suspend fun search(site: Site, query: String): List<TorrentSearch.Result> = withContext(Dispatchers.IO) {
         when (site.type) {
@@ -265,9 +281,21 @@ object SiteSearch {
      * page get their magnet / .torrent from there; seeders and sizes come from the list.
      */
     private suspend fun pageResults(site: Site, query: String): List<TorrentSearch.Result> = coroutineScope {
-        val searchUrl = url(site, query)
-        val html = page(searchUrl, site.cookie)
-        val rows = ResultParser.parse(html, searchUrl, if (site.type == "DETAILS") site.detailPattern else "", query)
+        var searchUrl = url(site, query)
+        var html = page(searchUrl, site.cookie)
+        var rows = ResultParser.parse(html, searchUrl, if (site.type == "DETAILS") site.detailPattern else "", query)
+        if (rows.isEmpty() && site.url.contains('#') && site.url.substringAfter('#').contains("{query}")) {
+            // An address like https://site/#torrents?q={query}: everything after '#' stays in the
+            // browser and never reaches the site, so it always returns its home page. Try the
+            // same search as a real address, and the usual tracker search pages.
+            for (alt in dehashed(site.url)) {
+                val u = alt.replace("{query}", java.net.URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20"))
+                val h = runCatching { page(u, site.cookie) }.getOrNull() ?: continue
+                val r = ResultParser.parse(h, u, "", query)
+                note("Tried $alt instead (the address had a '#'): ${r.size} result${if (r.size == 1) "" else "s"}")
+                if (r.isNotEmpty()) { searchUrl = u; html = h; rows = r; fixedUrls[site.id] = alt; break }
+            }
+        }
         note("Read ${rows.size} result${if (rows.size == 1) "" else "s"} from the page" +
             " (${rows.count { it.magnet != null }} magnets, ${rows.count { it.torrentUrl != null }} torrent files, ${rows.count { it.seeders != null }} with seeders)")
         val gate = Semaphore(6)
@@ -347,10 +375,14 @@ object SiteSearch {
 
     private suspend fun detectInner(address: String, testWord: String, cookie: String = ""): Detection = withContext(Dispatchers.IO) {
         val log = mutableListOf<String>()
-        val home = address.trim().let { if (it.startsWith("http")) it else "https://$it" }
+        val home = address.trim().substringBefore('#').let { if (it.startsWith("http")) it else "https://$it" }
         val name = runCatching { URL(home).host.removePrefix("www.").substringBefore('.').replaceFirstChar { it.uppercase() } }.getOrDefault("Site")
         val html = try { page(home, cookie) } catch (e: Exception) {
             return@withContext Detection(null, listOf("Couldn't open $home: ${e.message}"), 0)
+        }
+        if (Regex("(?i)<input[^>]+type=[\"']?password").containsMatchIn(html)) {
+            log += if (cookie.isBlank()) "The site shows a login page. Add your cookie (or use “Log in here”) and try again."
+            else "The site still shows a login page, so the cookie may have expired. Get a fresh one and try again."
         }
         val heads = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html).map { it.value }.toList()
         val candidates = mutableListOf<Site>()
@@ -383,7 +415,7 @@ object SiteSearch {
             if (attr(tag, "method")?.equals("post", true) == true) return@forEach
             val inputs = Regex("<input\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(f.groupValues[1]).map { it.value }.toList()
             val field = inputs.firstOrNull { (attr(it, "type") ?: "text").lowercase() in setOf("search", "text") && attr(it, "name") != null } ?: return@forEach
-            val action = URL(URL(home), attr(tag, "action")?.ifBlank { null } ?: home).toString()
+            val action = URL(URL(home), attr(tag, "action")?.ifBlank { null } ?: home).toString().substringBefore('#')
             val hidden = inputs.filter { attr(it, "type")?.lowercase() == "hidden" && attr(it, "name") != null }
                 .joinToString("") { "&" + attr(it, "name") + "=" + URLEncoder.encode(attr(it, "value").orEmpty(), "UTF-8") }
             candidates += Site(id, name, "PAGE", action + (if ('?' in action) "&" else "?") + attr(field, "name") + "={query}" + hidden)
@@ -435,7 +467,7 @@ object SiteSearch {
         apiUrls.take(6).forEach { candidates += Site(id, name, "PAGE", it) }
 
         // 5. Common search addresses, as a fallback.
-        listOf("/search?q={query}", "/search/{query}", "/search/{query}/1/", "/?s={query}", "/search.php?q={query}", "/s/?q={query}", "/?q={query}", "/rss?q={query}").forEach {
+        (listOf("/search?q={query}", "/search/{query}", "/search/{query}/1/", "/?s={query}", "/search.php?q={query}", "/s/?q={query}", "/?q={query}", "/rss?q={query}") + TRACKER_PATHS).forEach {
             candidates += Site(id, name, "PAGE", URL(URL(home), it).toString())
         }
 
