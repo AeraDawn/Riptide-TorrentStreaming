@@ -58,7 +58,7 @@ val extractNatives by tasks.registering {
         }
     }
 }
-tasks.named("prepareAppResources") { dependsOn(extractNatives) }
+tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(extractNatives) }
 
 compose.desktop {
     application {
