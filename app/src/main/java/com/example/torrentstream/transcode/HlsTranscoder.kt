@@ -256,13 +256,12 @@ class HlsTranscoder(
                 setUpVideo(format.width, format.height, p)
             }
             override fun onPlaybackStateChanged(state: Int) {
-                if (state != Player.STATE_READY || skipUntilUs > 0 || startMs < 3_000) return
-                // Drop anything before the start point (normally nothing: the seek lands there).
-                skipUntilUs = (startMs - 300) * 1000
+                if (state != Player.STATE_READY || startMs < 3_000 || seekChecked) return
+                seekChecked = true
                 if (!p.isCurrentMediaItemSeekable) {
                     boosted = true
                     status("This file has no seek index, so the converter runs through from the start to ${startMs / 1000}s first (fast)…")
-                    p.setPlaybackSpeed(8f)
+                    p.setPlaybackSpeed(4f)
                 }
             }
             override fun onPlayerError(error: PlaybackException) = fail("Couldn't convert this video: ${error.errorCodeName}")
@@ -360,8 +359,9 @@ class HlsTranscoder(
      * Files without a seek index (some MKVs) always start at 0. Then everything before the
      * start point is dropped while the converter races through at high speed.
      */
-    @Volatile private var skipUntilUs = 0L
+    @Volatile private var skipUntilUs = if (startMs >= 3_000) (startMs - 300) * 1000 else 0L
     @Volatile private var boosted = false
+    private var seekChecked = false
 
     private fun relative(ptsUs: Long, what: String): Long? {
         if (ptsUs < skipUntilUs) return null
@@ -395,6 +395,7 @@ class HlsTranscoder(
             ?: frameTimes.keys.minByOrNull { kotlin.math.abs(it - releaseTimeNs) }
                 ?.takeIf { kotlin.math.abs(it - releaseTimeNs) < 4_000_000 }?.let { frameTimes.remove(it) }
         if (pts == null) {
+            if (baseUs.get() == Long.MIN_VALUE) return null // still before the start point
             // No metadata for this frame: fall back to the wall clock (playback runs in real time).
             if (wallBaseNs < 0) wallBaseNs = releaseTimeNs
             return (releaseTimeNs - wallBaseNs) / 1000

@@ -25,22 +25,26 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
     private var position = 0L
     private var bytesRemaining = 0L
     @Volatile private var closed = false
+    /** Seek index added on the fly for MKVs that lack one (see [MkvCues]). */
+    private var patch: MkvCues.Patch? = null
+    private val virtualLength get() = stream.length + (patch?.extra ?: 0L)
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
         closed = false
         transferInitializing(dataSpec)
 
+        patch = MkvCues.patchFor(stream.file, stream.isComplete())
         position = dataSpec.position
-        if (position > stream.length) {
+        if (position > virtualLength) {
             throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
         }
         bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
             dataSpec.length
         } else {
-            stream.length - position
+            virtualLength - position
         }
-        stream.seekTo(position)
+        stream.seekTo(realOffset(position))
 
         transferStarted(dataSpec)
         return bytesRemaining
@@ -51,17 +55,40 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
         if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
 
         val want = min(length.toLong(), bytesRemaining).toInt()
-        val available = stream.awaitData(position, want) { closed }
-
-        val file = raf ?: RandomAccessFile(stream.file, "r").also { raf = it }
-        file.seek(position)
-        val read = file.read(buffer, offset, available)
-        if (read <= 0) throw IOException("Unexpected end of file at $position")
+        val p = patch
+        val read: Int
+        if (p != null && position >= p.insertAt && position < p.insertAt + p.extra) {
+            // Inside the added index.
+            val from = (position - p.insertAt).toInt()
+            read = min(want, p.cues.size - from)
+            System.arraycopy(p.cues, from, buffer, offset, read)
+        } else {
+            val real = realOffset(position)
+            // Don't read across the point where the index is inserted.
+            val cap = if (p != null && position < p.insertAt) min(want.toLong(), p.insertAt - position).toInt() else want
+            val available = stream.awaitData(real, cap) { closed }
+            val file = raf ?: RandomAccessFile(stream.file, "r").also { raf = it }
+            file.seek(real)
+            read = file.read(buffer, offset, available)
+            if (read <= 0) throw IOException("Unexpected end of file at $real")
+            // The Segment size in the header grows by the inserted bytes.
+            if (p != null && p.headerPatch.isNotEmpty()) {
+                for (i in p.headerPatch.indices) {
+                    val at = p.headerPatchAt + i - real
+                    if (at in 0 until read) buffer[offset + at.toInt()] = p.headerPatch[i]
+                }
+            }
+        }
 
         position += read
         bytesRemaining -= read
         bytesTransferred(read)
         return read
+    }
+
+    private fun realOffset(virtual: Long): Long {
+        val p = patch ?: return virtual
+        return if (virtual < p.insertAt) virtual else virtual - p.extra
     }
 
     override fun getUri(): Uri? = uri

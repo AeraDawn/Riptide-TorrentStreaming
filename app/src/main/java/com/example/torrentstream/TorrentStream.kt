@@ -147,6 +147,9 @@ class TorrentStream(
         private const val TAIL_BYTES = 2L * 1024 * 1024
     }
 
+    /** True once every piece of this file is downloaded. */
+    fun isComplete(): Boolean = !released && handle.isValid && (firstPiece..lastPiece).all { handle.havePiece(it) }
+
     fun release() {
         released = true
         if (handle.isValid) handle.clearPieceDeadlines()
