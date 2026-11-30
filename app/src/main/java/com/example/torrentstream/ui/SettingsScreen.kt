@@ -316,6 +316,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                                 s.backgroundStyle,
                             ) { preview(s.copy(backgroundStyle = it)) }
                         }
+                        Toggle("App icon follows the theme", "The home-screen icon takes the theme's colours after you leave the app. Some launchers move or remove a home-screen shortcut when it changes.", s.iconFollowsTheme) { s = s.copy(iconFollowsTheme = it) }
                         Toggle("Opaque buttons", "Solid backgrounds for buttons, chips and search bars, so busy or bright themes don't show through and clash.", s.opaqueButtons) { preview(s.copy(opaqueButtons = it)) }
                         if (s.auroraGlow) {
                             Steps("Effect strength", listOf(0.4f, 0.7f, 1f, 1.3f, 1.6f), s.glowLevel, {

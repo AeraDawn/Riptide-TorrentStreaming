@@ -17,7 +17,7 @@ private const val ALERT_MASK = (1 shl 0) or (1 shl 1) or (1 shl 2) or (1 shl 3) 
 data class AppSettings(
     // ---- Appearance ----
     /** DARK, LIGHT or BLACK (pure black for OLED). Independent of the phone's setting. */
-    val themeMode: String = "DARK",
+    val themeMode: String = "AERO_DARK",
     /** SUNSET, OCEAN, FOREST, EMBER, ORCHID. */
     val accent: String = "SUNSET",
     val reduceMotion: Boolean = false,

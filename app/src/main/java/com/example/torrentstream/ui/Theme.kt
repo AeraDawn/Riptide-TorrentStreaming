@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.sp
  * [forceDark] can force a dark look (unused by the player now: it follows the theme).
  */
 object ThemeState {
-    var mode by mutableStateOf("DARK")
+    var mode by mutableStateOf("AERO_DARK")
     var accent by mutableStateOf("SUNSET")
     /** Hue (0–360) of the "Custom" accent. */
     var customHue by mutableIntStateOf(200)

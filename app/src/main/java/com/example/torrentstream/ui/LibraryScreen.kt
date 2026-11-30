@@ -107,6 +107,22 @@ fun LibraryScreen(
     /** Space kept free at the bottom for the tab bar. */
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalPosterGroup provides mode.name) {
+        LibraryScreenContent(onOpen = onOpen, onAdd = onAdd, onDiagnostics = onDiagnostics, mode = mode, onFind = onFind, bottomInset = bottomInset)
+    }
+}
+
+@Composable
+private fun LibraryScreenContent(
+    onOpen: (Long) -> Unit,
+    onAdd: () -> Unit,
+    onDiagnostics: () -> Unit,
+    mode: LibraryMode,
+    /** Open torrent search (Jackett/Prowlarr) for a query. */
+    onFind: (String) -> Unit,
+    /** Space kept free at the bottom for the tab bar. */
+    bottomInset: androidx.compose.ui.unit.Dp,
+) {
     val context = LocalContext.current
     val media by remember { Library.dao.allMedia() }.collectAsState(initial = null)
     val videos by remember { Library.dao.allVideos() }.collectAsState(initial = emptyList())
@@ -442,12 +458,13 @@ private fun PosterTile(
     val inProgress = videos.filter { it.positionMs > 0 && !it.watched }.maxByOrNull { it.lastPlayedAt }
     val unwatchedEpisodes = if (media.kind == Kind.SHOW) videos.count { !it.watched && it.episode != null } else 0
     val allWatched = videos.isNotEmpty() && videos.all { it.watched }
-    Column(modifier.bouncyClickable(onClick = onClick)) {
+    val group = LocalPosterGroup.current
+    Column(modifier.bouncyClickable { PosterFlight.from = group; onClick() }) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .sharedBounds("poster-${media.id}", durationMs = 170) // the trip back home: quick
+                .sharedBounds(if (LocalPosterGroup.current == PosterFlight.from) "poster-${media.id}" else "poster-${LocalPosterGroup.current}-${media.id}", durationMs = 170) // the trip back home: quick
                 .clip(RoundedCornerShape(r(16)))
                 .then(if (loading) Modifier.shimmer() else Modifier)
         ) {

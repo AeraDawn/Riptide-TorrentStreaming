@@ -79,6 +79,14 @@ import kotlin.math.sin
 val LocalSharedScope = compositionLocalOf<SharedTransitionScope?> { null }
 val LocalNavScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
 
+/**
+ * Which library grid a poster was opened from. Only that grid's posters share keys with the
+ * details page, so switching between tabs (Home, Shows, Movies) doesn't send every poster
+ * flying across the screen; only the one you opened glides back.
+ */
+object PosterFlight { var from by androidx.compose.runtime.mutableStateOf("") }
+val LocalPosterGroup = compositionLocalOf { "" }
+
 /** Lets a poster fly between the library grid and the details page. */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable

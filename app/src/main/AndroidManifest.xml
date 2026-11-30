@@ -31,12 +31,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <!-- Shows on the Android TV / Google TV home screen too -->
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
+            <!-- The launcher entry is one of the Icon_* aliases below, so the icon can follow the theme. -->
 
             <!-- Tapping a magnet: link anywhere opens the app -->
             <intent-filter>
@@ -55,6 +50,400 @@
                 <data android:mimeType="application/x-bittorrent" />
             </intent-filter>
         </activity>
+
+        <!-- Launcher icons in each theme's colours; the app enables the one matching the theme (generated). -->
+        <activity-alias
+            android:name=".Icon_p_nord"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_nord"
+            android:roundIcon="@mipmap/ic_launcher_p_nord"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_dracula"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_dracula"
+            android:roundIcon="@mipmap/ic_launcher_p_dracula"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_catppuccin"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_catppuccin"
+            android:roundIcon="@mipmap/ic_launcher_p_catppuccin"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_rosepine"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_rosepine"
+            android:roundIcon="@mipmap/ic_launcher_p_rosepine"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_gruvbox"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_gruvbox"
+            android:roundIcon="@mipmap/ic_launcher_p_gruvbox"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_forest"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_forest"
+            android:roundIcon="@mipmap/ic_launcher_p_forest"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_cyberpunk"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_cyberpunk"
+            android:roundIcon="@mipmap/ic_launcher_p_cyberpunk"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_vapor"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_vapor"
+            android:roundIcon="@mipmap/ic_launcher_p_vapor"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_borealis"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_borealis"
+            android:roundIcon="@mipmap/ic_launcher_p_borealis"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_abyss"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_abyss"
+            android:roundIcon="@mipmap/ic_launcher_p_abyss"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_monsoon"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_monsoon"
+            android:roundIcon="@mipmap/ic_launcher_p_monsoon"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_lava"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_lava"
+            android:roundIcon="@mipmap/ic_launcher_p_lava"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_aero_dark"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_aero_dark"
+            android:roundIcon="@mipmap/ic_launcher_p_aero_dark"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_aero"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_aero"
+            android:roundIcon="@mipmap/ic_launcher_p_aero"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_solarized"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_solarized"
+            android:roundIcon="@mipmap/ic_launcher_p_solarized"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_sepia"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_sepia"
+            android:roundIcon="@mipmap/ic_launcher_p_sepia"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_p_sakura"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_p_sakura"
+            android:roundIcon="@mipmap/ic_launcher_p_sakura"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_a_sunset"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_a_sunset"
+            android:roundIcon="@mipmap/ic_launcher_a_sunset"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_a_ocean"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_a_ocean"
+            android:roundIcon="@mipmap/ic_launcher_a_ocean"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_a_forest"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_a_forest"
+            android:roundIcon="@mipmap/ic_launcher_a_forest"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_a_ember"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_a_ember"
+            android:roundIcon="@mipmap/ic_launcher_a_ember"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_a_orchid"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_a_orchid"
+            android:roundIcon="@mipmap/ic_launcher_a_orchid"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_a_gold"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_a_gold"
+            android:roundIcon="@mipmap/ic_launcher_a_gold"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_a_lime"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_a_lime"
+            android:roundIcon="@mipmap/ic_launcher_a_lime"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_a_crimson"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_a_crimson"
+            android:roundIcon="@mipmap/ic_launcher_a_crimson"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_a_aqua"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_a_aqua"
+            android:roundIcon="@mipmap/ic_launcher_a_aqua"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_a_lavender"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_a_lavender"
+            android:roundIcon="@mipmap/ic_launcher_a_lavender"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".Icon_a_mono"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_a_mono"
+            android:roundIcon="@mipmap/ic_launcher_a_mono"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
 
         <activity
             android:name=".PlayerActivity"

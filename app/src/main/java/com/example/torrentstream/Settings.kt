@@ -19,7 +19,7 @@ private const val ALERT_MASK = (1 shl 0) or (1 shl 1) or (1 shl 2) or (1 shl 3) 
 data class AppSettings(
     // ---- Appearance ----
     /** DARK, LIGHT or BLACK (pure black for OLED). Independent of the phone's setting. */
-    val themeMode: String = "DARK",
+    val themeMode: String = "AERO_DARK",
     /** SUNSET, OCEAN, FOREST, EMBER, ORCHID. */
     val accent: String = "SUNSET",
     val reduceMotion: Boolean = false,
@@ -32,6 +32,8 @@ data class AppSettings(
     val cornerScale: Float = 1f,
     val headingStyle: String = "BOLD",
     val opaqueButtons: Boolean = true,
+    /** Launcher icon in the theme's colours. */
+    val iconFollowsTheme: Boolean = true,
     /** Animated background: AUTO (the theme's own) or a Backdrop name. */
     val backgroundStyle: String = "AUTO",
     /** CLASSIC, WAVE, SHIMMER, NEON or DOTS. */
@@ -195,7 +197,7 @@ data class AppSettings(
     fun toJson(): String = JSONObject().apply {
         put("themeMode", themeMode); put("accent", accent); put("reduceMotion", reduceMotion)
         put("auroraGlow", auroraGlow); put("customHue", customHue); put("glowLevel", glowLevel.toDouble())
-        put("fontStyle", fontStyle); put("textScale", textScale.toDouble()); put("cornerScale", cornerScale.toDouble()); put("headingStyle", headingStyle); put("opaqueButtons", opaqueButtons); put("backgroundStyle", backgroundStyle); put("seekBarStyle", seekBarStyle); put("castDimSeconds", castDimSeconds)
+        put("fontStyle", fontStyle); put("textScale", textScale.toDouble()); put("cornerScale", cornerScale.toDouble()); put("headingStyle", headingStyle); put("opaqueButtons", opaqueButtons); put("iconFollowsTheme", iconFollowsTheme); put("backgroundStyle", backgroundStyle); put("seekBarStyle", seekBarStyle); put("castDimSeconds", castDimSeconds)
         put("searchBackend", searchBackend); put("searchUrl", searchUrl); put("searchApiKey", searchApiKey)
         put("searchDisabled", searchDisabled); put("searchVideoOnly", searchVideoOnly); put("searchMinSeeders", searchMinSeeders)
         put("searchSites", searchSites)
@@ -241,6 +243,7 @@ data class AppSettings(
                 cornerScale = j.optDouble("cornerScale", d.cornerScale.toDouble()).toFloat(),
                 headingStyle = j.optString("headingStyle", d.headingStyle),
                 opaqueButtons = j.optBoolean("opaqueButtons", d.opaqueButtons),
+                iconFollowsTheme = j.optBoolean("iconFollowsTheme", d.iconFollowsTheme),
                 backgroundStyle = j.optString("backgroundStyle", d.backgroundStyle),
                 seekBarStyle = j.optString("seekBarStyle", d.seekBarStyle),
                 castDimSeconds = j.optInt("castDimSeconds", d.castDimSeconds),

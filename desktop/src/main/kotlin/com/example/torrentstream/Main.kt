@@ -148,7 +148,7 @@ fun main(args: Array<String>) {
             },
             state = state,
             title = "Riptide",
-            icon = icon,
+            icon = com.example.torrentstream.ui.themedAppIcon(),
             onPreviewKeyEvent = { e ->
                 val playing = Playback.nowPlaying.value != null
                 when {
