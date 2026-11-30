@@ -211,7 +211,7 @@ fun DetailsScreen(
                                     Text("Season $open", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                                     Text("${list.count { it.watched }}/${list.size} watched", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
                                 }
-                                SeasonWatchedButton(list) { all -> scope.launch { Library.setSeasonWatched(m.id, open, all) } }
+                                SeasonWatchedButton(episodes.filter { it.season == open }) { all -> scope.launch { Library.setSeasonWatched(m.id, open, all) } }
                                 episodes.filter { it.season == open }.sortedBy { it.episode }.forEachIndexed { i, v ->
                                     EpisodeRow(
                                         v, m,
