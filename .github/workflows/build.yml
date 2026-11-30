@@ -62,7 +62,8 @@ jobs:
           ./gradlew assembleRelease --stacktrace
 
       - name: Rename APK
-        run: cp "${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/app-release.apk" Riptide.apk
+        run: |
+          cp "${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/app-release.apk" Riptide.apk
           echo "APP_VERSION=$(cat VERSION).${{ github.run_number }}" >> $GITHUB_ENV
 
       # Publishes the APK as a release so you can download it straight to your phone
