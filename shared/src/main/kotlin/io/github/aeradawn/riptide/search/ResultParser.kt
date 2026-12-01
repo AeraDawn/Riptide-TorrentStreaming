@@ -397,7 +397,9 @@ object ResultParser {
         val keyNodes = keys.map { it.node }.toSet()
         // A magnet / .torrent link whose text is the release name (not "Magnet", an icon, …)
         // counts as the title link too: some sites (aggregators) put the name right on it.
-        fun namedLink(a: Node) = a.text().trim().let { t -> t.length >= 10 && !Regex("(?i)^(magnet|download|torrent|get|dl)\\b").containsMatchIn(t) }
+        fun namedLink(a: Node) = a.text().trim().let { t ->
+            t.length >= 10 && !Regex("(?i)^\\W*(magnet|download|torrent|get|dl)\\b|torrent file|magnet link|\\bdownload\\b").containsMatchIn(t)
+        }
         val titleLink = keys.firstOrNull { it.kind == 2 }?.node ?: links
             .filter { (it !in keyNodes || namedLink(it)) && hrefOf(it).let { h -> h.isNotEmpty() && !h.startsWith("#") && ((!isMagnet(h) && !isTorrentLink(it, h)) || namedLink(it)) } }
             .filter { a -> !Regex("""(?i)(user|profile|member|uploader|cat(egory)?[=/]|browse|genre|tag[s=/]|comment|imdb\.com|tmdb|search\?|sort=|order=|page=)""").containsMatchIn(hrefOf(a)) }

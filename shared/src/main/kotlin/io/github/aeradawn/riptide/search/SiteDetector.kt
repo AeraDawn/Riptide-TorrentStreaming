@@ -277,7 +277,7 @@ internal object SiteDetector {
         var tested = 0
         suspend fun test(s: Site): Outcome {
             val r = runCatching { withTimeoutOrNull(if (s.type == "JS") 50_000 else 35_000) { SiteSearch.search(s, testWord) } ?: emptyList() }
-            return r.fold({ list -> Outcome(list.size, list.count { relevant(it.title, words) }, null) }, { Outcome(0, 0, it) })
+            return r.fold({ list -> Outcome(list.size, list.count { relevant(it.title, words) || (s.type == "LIST") }, null) }, { Outcome(0, 0, it) })
         }
         /** A real search gives different results for nonsense; a feed or page that ignores the words doesn't. */
         suspend fun reallySearches(s: Site, o: Outcome): Boolean {

@@ -75,4 +75,12 @@ class ResultParserTest {
         assertEquals(5, rows.size)
         assertTrue(rows.all { it.title.startsWith("Some.Show.S01.1080p.WEB-GROUP") && !it.title.endsWith("...") }, rows.map { it.title }.toString())
     }
+
+    @Test fun linkLabelsAreNotTitles() {
+        val html = """<table>${(1..5).joinToString("") { i -> """
+            <tr><td>Film $i</td><td><a href="magnet:?xt=urn:btih:${"%040d".format(i)}&dn=Film+$i">(magnet link)</a></td>
+            <td><a href="/torrents/film-$i.torrent">(torrent file)</a></td></tr>""" }}</table>"""
+        val rows = ResultParser.parse(html, "https://example.org/free")
+        assertTrue(rows.isNotEmpty() && rows.none { it.title.contains("torrent file") || it.title.contains("magnet link") }, rows.map { it.title }.toString())
+    }
 }
