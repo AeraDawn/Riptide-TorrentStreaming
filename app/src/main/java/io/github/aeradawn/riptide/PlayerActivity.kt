@@ -16,7 +16,6 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import io.github.aeradawn.riptide.ui.AppTheme
 import io.github.aeradawn.riptide.ui.PlayerScreen
-import io.github.aeradawn.riptide.ui.ThemeState
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {

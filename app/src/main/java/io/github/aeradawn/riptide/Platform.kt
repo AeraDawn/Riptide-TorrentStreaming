@@ -65,6 +65,13 @@ object Platform {
         )
     }
 
+    /** Puts text on the clipboard and says so. */
+    fun copy(text: String) {
+        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Riptide", text))
+        android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
     /** Offers a log file to another app (email, chat, files). */
     fun shareLog(file: File) {
         runCatching {

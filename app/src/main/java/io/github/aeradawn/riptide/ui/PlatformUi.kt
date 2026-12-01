@@ -5,7 +5,23 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -22,6 +38,10 @@ import io.github.aeradawn.riptide.addFile
  * Android versions of the few UI pieces that differ by platform (the Windows app has the same
  * functions in its own PlatformUi.kt), so the screens using them can be shared.
  */
+
+/** The system back gesture/button (same signature as the Windows app's own BackHandler). */
+@Composable
+fun BackHandler(enabled: Boolean = true, onBack: () -> Unit) = androidx.activity.compose.BackHandler(enabled, onBack)
 
 /** A sheet over the current screen: slides up from the bottom on a phone. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -46,4 +66,58 @@ fun rememberTorrentPicker(): () -> Unit {
         if (uri != null) AddController.addFile(context, uri)
     }
     return { pick.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*")) }
+}
+
+/** Android can show a log-in page in the app and read its cookies (Windows can't). */
+const val LoginBrowserAvailable = true
+
+/**
+ * A small in-app browser: log in to a site, then hand its cookies back. Phones' own browsers
+ * don't show cookies, so this is the easy way to get one on Android.
+ */
+@Composable
+internal fun LoginBrowser(start: String, onDone: (String) -> Unit, onCancel: () -> Unit) {
+    var current by remember { mutableStateOf(start) }
+    var loading by remember { mutableStateOf(true) }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onCancel,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(Modifier.fillMaxSize().background(Palette.Sheet)) {
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircleIconButton(androidx.compose.material.icons.Icons.Rounded.Close, "Cancel", onClick = onCancel)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Log in, then tap Use this login", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Text(current, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 1)
+                }
+                GradientButton("Use this login", loading = false) {
+                    val cm = android.webkit.CookieManager.getInstance()
+                    cm.flush()
+                    onDone(cm.getCookie(current) ?: cm.getCookie(start) ?: "")
+                }
+            }
+            if (loading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth(), color = Palette.Coral, trackColor = Palette.Haze)
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    android.webkit.WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        webViewClient = object : android.webkit.WebViewClient() {
+                            override fun onPageStarted(view: android.webkit.WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                loading = true; url?.let { current = it }
+                            }
+                            override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                loading = false; url?.let { current = it }
+                            }
+                        }
+                        loadUrl(start)
+                    }
+                },
+                modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding(),
+            )
+        }
+    }
 }

@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,7 +56,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Theaters
-import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -90,7 +88,6 @@ import io.github.aeradawn.riptide.Kind
 import io.github.aeradawn.riptide.Library
 import io.github.aeradawn.riptide.MatchState
 import io.github.aeradawn.riptide.MediaEntity
-import io.github.aeradawn.riptide.Metadata
 import io.github.aeradawn.riptide.Playback
 import io.github.aeradawn.riptide.TorrentEntity
 import io.github.aeradawn.riptide.VideoEntity

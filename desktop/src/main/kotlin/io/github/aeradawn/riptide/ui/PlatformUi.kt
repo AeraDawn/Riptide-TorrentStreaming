@@ -27,6 +27,13 @@ import io.github.aeradawn.riptide.addFile
 @Composable
 fun SheetSurface(onDismiss: () -> Unit, content: @Composable () -> Unit) = ModalCard(onDismiss = onDismiss, content = content)
 
+/** Android can show a log-in page in the app and read its cookies; Windows can't. */
+const val LoginBrowserAvailable = false
+
+/** Not available on Windows (see [LoginBrowserAvailable]). */
+@Composable
+internal fun LoginBrowser(start: String, onDone: (String) -> Unit, onCancel: () -> Unit) = Unit
+
 /** Opens the Windows file picker for .torrent files and adds what's chosen. */
 @Composable
 fun rememberTorrentPicker(): () -> Unit = { pickTorrentFiles().forEach { AddController.addFile(it) } }
