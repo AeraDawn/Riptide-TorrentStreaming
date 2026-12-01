@@ -238,8 +238,8 @@ internal object SiteDetector {
         // without them isn't sent requests for pages that don't exist.
         val mentioned = (html + "\n" + first.text)
         (listOf("/search?q={query}", "/?s={query}", "/search/{query}") + SiteSearch.TRACKER_PATHS)
-            .filter { p -> val page = p.substringBefore('?').substringBefore("{").trimEnd('/'); page.isEmpty() || Regex("[\"'/]" + Regex.escape(page.trimStart('/')) + "(?:[\"'?/]|$)").containsMatchIn(mentioned) }
-            .filter { p -> !p.startsWith("/?") || Regex("(?i)wp-content|wordpress|[?&]s=").containsMatchIn(mentioned) }
+            // The page and its search parameter as written on the site ("/search?q=", "browse.php?search=").
+            .filter { p -> val stem = p.substringBefore("{query}").trimStart('/'); stem.length > 2 && mentioned.contains(stem) }
             .forEach { leads += Lead(Site(id, name, "PAGE", origin + it), 10, "a search address the site links to") }
 
         // Test the leads, best first, only those on this site (not a share link to a social
