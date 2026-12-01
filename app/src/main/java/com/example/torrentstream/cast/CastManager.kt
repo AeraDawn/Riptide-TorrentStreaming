@@ -97,6 +97,8 @@ object CastManager {
         val t = com.example.torrentstream.transcode.HlsTranscoder(ctx, stream, fromMs, dir, height, media.subtitles)
         t.onStatus = { status.value = it }
         transcoder = t
+        holdAwake(true)
+        lastProduced = -1L; lastProgressAt = System.currentTimeMillis(); lastReportAt = 0L
         step("Converting for ${device.name} (${height}p) from ${fromMs / 1000}s")
         t.start()
         main.launch {
@@ -130,7 +132,31 @@ object CastManager {
         }
     }
 
+    // While converting, keep the CPU and Wi-Fi awake: with the phone locked or the screen off,
+    // Android would otherwise slow the converter down until the TV runs out of video.
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+
+    @Suppress("DEPRECATION")
+    private fun holdAwake(on: Boolean) {
+        val ctx = appContext ?: return
+        if (on) {
+            if (wakeLock?.isHeld != true) wakeLock = (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Riptide:cast").apply { setReferenceCounted(false); acquire(6 * 60 * 60_000L) }
+            if (wifiLock?.isHeld != true) wifiLock = (ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
+                .createWifiLock(
+                    if (android.os.Build.VERSION.SDK_INT >= 29) android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY else android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                    "Riptide:cast",
+                ).apply { setReferenceCounted(false); acquire() }
+        } else {
+            runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+            runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
+            wakeLock = null; wifiLock = null
+        }
+    }
+
     private fun stopTranscoder() {
+        holdAwake(false)
         transcoder?.let { t ->
             t.stop()
             val dir = t.dir
@@ -521,8 +547,40 @@ object CastManager {
                 transcoder?.let { t ->
                     val ahead = t.producedMs - (positionMs.value - offsetMs)
                     if (ahead > 180_000) t.setThrottled(true) else if (ahead < 60_000) t.setThrottled(false)
+                    watchConverter(t, ahead)
                 }
                 delay(1000)
+            }
+        }
+    }
+
+    private var lastProduced = -1L
+    private var lastProgressAt = 0L
+    private var lastReportAt = 0L
+    private var restarts = 0
+
+    /** Logs how far ahead the converter is, and restarts it if it has stopped making progress. */
+    private fun watchConverter(t: com.example.torrentstream.transcode.HlsTranscoder, aheadMs: Long) {
+        val now = System.currentTimeMillis()
+        val produced = t.producedMs
+        if (produced != lastProduced) { lastProduced = produced; lastProgressAt = now }
+        if (now - lastReportAt > 30_000) {
+            lastReportAt = now
+            fun mmss(ms: Long) = "%d:%02d".format(ms / 60_000, ms / 1000 % 60)
+            com.example.torrentstream.TorrentEngine.note("CAST", "TV at ${mmss(positionMs.value)}, converted to ${mmss(offsetMs + produced)} (${aheadMs / 1000}s ahead)" +
+                if (t.isThrottled) ", converter resting" else "")
+        }
+        // Not paused, not resting, nothing new for 25 s and the TV is close to the end of what's ready:
+        // the converter is stuck. Start it again from where the TV is.
+        val stuck = !t.isThrottled && !t.isUserPaused && now - lastProgressAt > 25_000 && aheadMs < 45_000
+        if (stuck && !t.isFinished) {
+            val media = lastMedia
+            val s = _state.value
+            if (media != null && s is State.Casting && restarts < 5) {
+                restarts++
+                com.example.torrentstream.TorrentEngine.note("CAST", "Converter stopped making progress at ${(offsetMs + produced) / 1000}s; restarting it from the TV's position")
+                lastProgressAt = now
+                startConverted(s.device, media, (positionMs.value - 2_000).coerceAtLeast(0))
             }
         }
     }

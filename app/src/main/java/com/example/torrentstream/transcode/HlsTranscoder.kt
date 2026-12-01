@@ -141,6 +141,12 @@ class HlsTranscoder(
         main.post { if (videoEncoder != null) player?.playWhenReady = !(userPaused || throttled) }
     }
 
+    val isThrottled get() = throttled
+    val isUserPaused get() = userPaused
+    /** True once the whole file has been converted. */
+    @Volatile var isFinished = false
+        private set
+
     /** Converted video ready so far, in ms from where the conversion started. */
     val producedMs: Long get() = muxer.producedUs / 1000
 
@@ -259,6 +265,8 @@ class HlsTranscoder(
                 setUpVideo(format.width, format.height, p)
             }
             override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) { isFinished = true; status("Converted to the end") }
+                if (state == Player.STATE_BUFFERING && framesDrawn > 0) status("Converter waiting for data from the torrent…")
                 if (state != Player.STATE_READY || startMs < 3_000 || seekChecked) return
                 seekChecked = true
                 if (!p.isCurrentMediaItemSeekable) {

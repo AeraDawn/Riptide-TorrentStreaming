@@ -95,7 +95,8 @@ object TorrentEngine {
                 if (type.name.startsWith("BLOCK_") || type.name.startsWith("PEER_LOG") ||
                     type == AlertType.UNWANTED_BLOCK || type == AlertType.PEER_SNUBBED || type == AlertType.PEER_UNSNUBBED ||
                     type == AlertType.INCOMING_CONNECTION || type == AlertType.PEER_CONNECT ||
-                    type == AlertType.PEER_DISCONNECTED ||
+                    type == AlertType.PEER_DISCONNECTED || type == AlertType.INCOMING_REQUEST ||
+                    type == AlertType.PIECE_FINISHED || type == AlertType.READ_PIECE || type == AlertType.CACHE_FLUSHED ||
                     type == AlertType.STATE_UPDATE || type == AlertType.SESSION_STATS
                 ) return
                 log(type.name, runCatching { alert.message() }.getOrDefault(""))
