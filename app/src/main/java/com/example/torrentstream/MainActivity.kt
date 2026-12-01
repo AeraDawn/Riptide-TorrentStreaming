@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
         }
 
         // Downloads you asked for carry on in the background after a restart.
-        runCatching { if (DownloadPins.hashes().isNotEmpty()) SeedService.start(this) }
+        runCatching { if (DownloadPins.hashes().isNotEmpty() || Settings.current.passiveSeeding) SeedService.start(this) }
         com.example.torrentstream.ui.AppVersion.name = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
         setContent {
             // Status/navigation bar icons follow the app theme, not the phone's.
@@ -158,6 +158,13 @@ private fun StreamApp() {
         AddController.state.collect { if (it !is AddController.State.Idle) showAdd = true }
     }
     LaunchedEffect(Unit) { Playback.errors.collect { snackbar.showSnackbar(it) } }
+    // Turning on "Seed everything cached" starts sharing straight away.
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    LaunchedEffect(Unit) {
+        Settings.flow.collect { st ->
+            if (st.passiveSeeding) runCatching { SeedService.start(appContext); TorrentEngine.seedCached() }
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         SharedTransitionLayout {

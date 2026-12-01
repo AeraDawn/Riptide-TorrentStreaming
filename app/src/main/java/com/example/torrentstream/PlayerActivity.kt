@@ -106,7 +106,7 @@ class PlayerActivity : ComponentActivity() {
             com.example.torrentstream.cast.StreamServer.stream = null
             val stream = TorrentEngine.currentStream
             TorrentEngine.clearCurrentStream()
-            if (stream != null && !Settings.current.keepSeeding) TorrentEngine.stopSharing(stream.infoHash)
+            if (stream != null && !Settings.current.keepSeeding && !Settings.current.passiveSeeding) TorrentEngine.stopSharing(stream.infoHash)
         }
     }
 }

@@ -33,6 +33,7 @@ class SeedService : Service() {
     private var job: Job? = null
     private val lastSessionUpload = mutableMapOf<String, Long>()
     private var networkPaused = false
+    private var passiveTick = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -50,7 +51,7 @@ class SeedService : Service() {
             job = scope.launch {
                 // After a crash, don't automatically resume torrents: if resuming is what
                 // crashes, that would crash the app again on every launch.
-                if (!CrashLog.previousRunCrashed) TorrentEngine.restoreSaved()
+                if (!CrashLog.previousRunCrashed) { TorrentEngine.restoreSaved(); TorrentEngine.seedCached() }
                 loop()
             }
         }
@@ -68,7 +69,8 @@ class SeedService : Service() {
             var down = 0L
 
             for ((hash, th) in TorrentEngine.managedTorrents()) {
-                if (TorrentStore.isDone(hash)) continue
+                val passive = s.passiveSeeding
+                if (TorrentStore.isDone(hash) && !passive) continue
                 val st = runCatching { th.status() }.getOrNull() ?: continue
 
                 // Persist upload across restarts (status totals reset when re-added).
@@ -82,7 +84,7 @@ class SeedService : Service() {
                     val ratio = TorrentStore.uploaded(hash).toDouble() / max(1L, st.totalWantedDone())
                     val ratioMet = s.seedRatio > 0 && ratio >= s.seedRatio
                     val timeMet = s.seedHours > 0 && now - start >= s.seedHours * 3_600_000L
-                    if ((ratioMet || timeMet) && hash != streamingHash) {
+                    if ((ratioMet || timeMet) && hash != streamingHash && !passive) {
                         th.pause()
                         TorrentStore.markDone(hash)
                         if (s.deleteAfterSeeding && !(s.keepDownloads && DownloadPins.isPinnedTorrent(hash))) TorrentEngine.deleteData(hash)
@@ -96,6 +98,8 @@ class SeedService : Service() {
             }
 
             runCatching { TorrentEngine.enforceStorageLimit(keepHash = streamingHash) }
+            // Passive seeding: pick up anything newly cached every few minutes.
+            if (s.passiveSeeding && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
 
             // Wi-Fi only: pause on mobile data, pick up again on Wi-Fi.
             val blocked = s.wifiOnly && !TorrentEngine.onUnmeteredNetwork()

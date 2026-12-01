@@ -16,6 +16,7 @@ import kotlin.math.max
  * On Windows this runs while the app is open (the window can be minimised to the tray).
  */
 object SeedService {
+    private var passiveTick = 0
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private val lastSessionUpload = mutableMapOf<String, Long>()
@@ -27,7 +28,7 @@ object SeedService {
     fun start() {
         if (job?.isActive == true) return
         job = scope.launch {
-            if (!CrashLog.previousRunCrashed) TorrentEngine.restoreSaved()
+            if (!CrashLog.previousRunCrashed) { TorrentEngine.restoreSaved(); TorrentEngine.seedCached() }
             loop()
         }
     }
@@ -50,7 +51,8 @@ object SeedService {
             var down = 0L
 
             for ((hash, th) in TorrentEngine.managedTorrents()) {
-                if (TorrentStore.isDone(hash)) continue
+                val passive = s.passiveSeeding
+                if (TorrentStore.isDone(hash) && !passive) continue
                 val st = runCatching { th.status() }.getOrNull() ?: continue
                 val sessionUp = st.totalUpload()
                 val prev = lastSessionUpload[hash] ?: 0L
@@ -62,7 +64,7 @@ object SeedService {
                     val ratio = TorrentStore.uploaded(hash).toDouble() / max(1L, st.totalWantedDone())
                     val ratioMet = s.seedRatio > 0 && ratio >= s.seedRatio
                     val timeMet = s.seedHours > 0 && now - start >= s.seedHours * 3_600_000L
-                    if ((ratioMet || timeMet) && hash != streamingHash) {
+                    if ((ratioMet || timeMet) && hash != streamingHash && !passive) {
                         th.pause()
                         TorrentStore.markDone(hash)
                         if (s.deleteAfterSeeding && !(s.keepDownloads && DownloadPins.isPinnedTorrent(hash))) TorrentEngine.deleteData(hash)
@@ -75,6 +77,8 @@ object SeedService {
                 down += st.downloadRate()
             }
             runCatching { TorrentEngine.enforceStorageLimit(keepHash = streamingHash) }
+            // Passive seeding: pick up anything newly cached every few minutes.
+            if (s.passiveSeeding && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
 
             if (active == 0 && streamingHash == null) {
                 status.value = null

@@ -330,6 +330,24 @@ object TorrentEngine {
         return runCatching { th.fileProgress()[index].toFloat() / size }.getOrNull()
     }
 
+    /**
+     * Passive seeding: share everything cached from streaming, without downloading anything
+     * more. Each cached torrent is added with its files switched off (so nothing new is
+     * fetched); libtorrent still uploads the pieces already on disk. Kept downloads and the
+     * video playing keep their normal priorities.
+     */
+    suspend fun seedCached() = withContext(Dispatchers.IO) {
+        if (!Settings.current.passiveSeeding) return@withContext
+        var added = 0
+        for (hash in diskUsage().filterValues { it > 0 }.keys) {
+            if (managed[hash]?.isValid == true) continue
+            val t = TorrentStore.load(hash) ?: continue
+            val keep = if (DownloadPins.isPinnedTorrent(hash)) TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }.associateWith { Priority.DEFAULT } else emptyMap()
+            if (runCatching { addOrFind(t, keep) }.isSuccess) added++
+        }
+        if (added > 0) log("APP", "Passive seeding: sharing $added cached torrent${if (added == 1) "" else "s"}")
+    }
+
     /** Re-add torrents from previous runs that haven't reached their seeding target. */
     suspend fun restoreSaved() = withContext(Dispatchers.IO) {
         for (e in TorrentStore.all()) {
@@ -350,7 +368,7 @@ object TorrentEngine {
     fun setNetworkPaused(paused: Boolean) {
         managed.forEach { (hash, th) ->
             if (!th.isValid) return@forEach
-            if (paused) th.pause() else if (!TorrentStore.isDone(hash)) th.resume()
+            if (paused) th.pause() else if (!TorrentStore.isDone(hash) || Settings.current.passiveSeeding) th.resume()
         }
     }
 
