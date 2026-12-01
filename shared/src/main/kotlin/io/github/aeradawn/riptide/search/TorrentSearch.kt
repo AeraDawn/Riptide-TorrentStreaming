@@ -91,6 +91,7 @@ object TorrentSearch {
         lastProblems = problems.toList()
         all.filter { it.seeders < 0 || it.seeders >= s.searchMinSeeders || it.seeders == 0 && s.searchMinSeeders <= 1 }
             .filter { !s.searchVideoOnly || it.isVideo != false }
+            .filter { !s.hideAdult || !AdultFilter.isAdult(it) }
             .distinctBy { (it.magnet?.let { m -> Regex("btih:([^&]+)", RegexOption.IGNORE_CASE).find(m)?.groupValues?.get(1)?.lowercase() }) ?: (it.indexer + it.title) }
             .sortedByDescending { it.seeders }
     }

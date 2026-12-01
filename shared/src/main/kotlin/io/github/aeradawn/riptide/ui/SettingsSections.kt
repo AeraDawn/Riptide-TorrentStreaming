@@ -411,6 +411,7 @@ internal fun SearchSettings(d: SettingsDraft) {
     }
     Group("Results") {
         Toggle("Movies and TV only", "Skip music, games, software and so on.", s.searchVideoOnly) { s = s.copy(searchVideoOnly = it) }
+        Toggle("Hide porn", "Leaves out results from adult categories and with explicit names. Films and shows with adult ratings (R, M, 18) aren't affected.", s.hideAdult) { s = s.copy(hideAdult = it) }
         Steps("Minimum seeders", listOf(0, 1, 3, 5, 10, 25), s.searchMinSeeders, { if (it == 0) "Any" else "$it+" }) { s = s.copy(searchMinSeeders = it) }
     }
 }
