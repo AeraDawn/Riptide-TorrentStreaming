@@ -36,7 +36,7 @@ object UpdateCheck {
 
     /** The newest release that has [asset] attached, or null if none is newer than [current]. */
     fun newest(asset: String, current: Int): Release? {
-        val r = Http.request("GET", "https://api.github.com/repos/$REPO/releases?per_page=15",
+        val r = Http.request("GET", "https://api.github.com/repos/$REPO/releases?per_page=100",
             mapOf("Accept" to "application/vnd.github+json", "User-Agent" to "Riptide-updater"))
         if (r.code == 404) throw IOException("Releases aren't public")
         if (!r.ok) throw IOException("GitHub answered ${r.code}")
