@@ -35,6 +35,22 @@ class SiteCheckTest {
         }
         val summary = mutableListOf<String>()
         for ((address, word) in (sites + extra).filter { only.isBlank() || only in it.first }) {
+            // "def:<id>": a community site definition instead of automatic setup.
+            if (address.startsWith("def:")) {
+                val id = address.removePrefix("def:")
+                println("\n================ definition $id  (test “$word”) ================")
+                val entry = runCatching { io.github.aeradawn.riptide.search.Definitions.all().firstOrNull { it.id == id } }
+                    .onFailure { println("LIST FAILED: $it"); it.printStackTrace(System.out) }.getOrNull()
+                if (entry == null) { summary += "%-50s no such definition".format(address); continue }
+                val site = SiteSearch.Site("t", entry.name, "DEF", entry.links.first(), definition = id)
+                val hits = runCatching { runBlocking { SiteSearch.search(site, word) } }
+                hits.onFailure { println("FAILED: $it"); it.printStackTrace(System.out) }
+                hits.getOrNull()?.take(8)?.forEach {
+                    println("  HIT  ${it.title} | ${it.size}B | S${it.seeders} | ${if (it.magnet != null) "magnet" else if (it.downloadUrl != null) "torrent" else "-"}")
+                }
+                summary += "%-50s %4s results  DEF".format(address, hits.getOrNull()?.size?.toString() ?: "ERR")
+                continue
+            }
             println("\n================ $address  (test “$word”) ================")
             val t0 = System.currentTimeMillis()
             val d = runCatching { runBlocking { SiteSearch.detect(address, word) } }
