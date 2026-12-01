@@ -85,14 +85,68 @@ fun SyncScreen(onBack: () -> Unit) {
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 BackButton(onClick = onBack)
                 Spacer(Modifier.width(12.dp))
-                Text("Watch sync", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                Text("Sync", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 if (SyncManager.anySignedIn) CircleIconButton(Icons.Rounded.Sync, "Sync now") { SyncManager.syncAllNow() }
             }
             Hint(
-                "Keep what you've watched the same on every device. Shows and movies sync once they're identified " +
-                    "(matched to IMDb). You can use more than one service at once."
+                "Google Drive is the main way to sync: your library's torrents, your settings and what you've watched " +
+                    "carry over to every device running Riptide. Simkl and Trakt are optional, for keeping a watch history " +
+                    "with other apps too."
             )
 
+            // ---------------- Google Drive ----------------
+            ServiceGroup(Service.DRIVE, status[Service.DRIVE]) {
+                if (status[Service.DRIVE]?.signedIn != true) {
+                    Hint(
+                        "Stores a small file in a hidden folder of your Google Drive that only this app can see. " +
+                            "Also syncs where you stopped, the torrents in your library and your settings, so everything carries over to your other devices. Only syncs between copies of this app."
+                    )
+                    val sha1 = remember { signingSha1(context) }
+                    SetupSteps(
+                        "One-time setup in Google Cloud (free):",
+                        listOf(
+                            "Create a project at console.cloud.google.com, then enable the Google Drive API for it.",
+                            "Set up the OAuth consent screen (External). Add your Google account as a test user.",
+                            "Create credentials → OAuth client ID → Android. Package name: ${context.packageName}. SHA-1: the value below.",
+                            "Come back and tap Sign in. Nothing needs pasting into this app.",
+                        ),
+                        linkLabel = "Open Google Cloud console",
+                        link = "https://console.cloud.google.com/apis/credentials",
+                    )
+                    CopyRow("Package name", context.packageName)
+                    CopyRow("SHA-1", sha1 ?: "Unavailable")
+                    GradientButton("Sign in with Google", Modifier.fillMaxWidth(), icon = Icons.Rounded.CloudSync) {
+                        scope.launch {
+                            try {
+                                val pi = com.example.torrentstream.sync.DriveAccess.authorize(context)
+                                if (pi == null) SyncManager.driveSignedIn()
+                                else consent.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                            } catch (e: Exception) {
+                                val msg = (e as? com.google.android.gms.common.api.ApiException)?.let {
+                                    if (it.statusCode == 10) "Google says the app isn't set up: check the package name and SHA-1 in your OAuth client."
+                                    else "Google sign-in failed (code ${it.statusCode})."
+                                } ?: (e.message ?: "Google sign-in failed.")
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                } else {
+                    var torrents by remember { mutableStateOf(SyncManager.syncTorrents) }
+                    Toggle(
+                        "Sync library torrents",
+                        "Torrents you add or remove here are added or removed on your other devices too (stored privately in your Drive, passkeys included).",
+                        torrents,
+                    ) { torrents = it; SyncManager.syncTorrents = it }
+                    var settingsOn by remember { mutableStateOf(SyncManager.syncSettings) }
+                    Toggle(
+                        "Sync settings",
+                        "Theme, player, subtitle, search and seeding settings follow you; the most recent change wins. Storage, network and text-size options stay per device.",
+                        settingsOn,
+                    ) { settingsOn = it; SyncManager.syncSettings = it }
+                    SignedInActions(Service.DRIVE)
+                }
+            }
+            SectionCaption("Watch history with other apps (optional)", Modifier.padding(top = 10.dp))
             // ---------------- Simkl ----------------
             ServiceGroup(Service.SIMKL, status[Service.SIMKL]) {
                 var id by remember { mutableStateOf(SyncManager.clientId(Service.SIMKL)) }
@@ -140,52 +194,6 @@ fun SyncScreen(onBack: () -> Unit) {
                 } else SignedInActions(Service.TRAKT)
             }
 
-            // ---------------- Google Drive ----------------
-            ServiceGroup(Service.DRIVE, status[Service.DRIVE]) {
-                if (status[Service.DRIVE]?.signedIn != true) {
-                    Hint(
-                        "Stores a small file in a hidden folder of your Google Drive that only this app can see. " +
-                            "Also syncs where you stopped and the torrents in your library, so everything carries over to your other devices. Only syncs between copies of this app."
-                    )
-                    val sha1 = remember { signingSha1(context) }
-                    SetupSteps(
-                        "One-time setup in Google Cloud (free):",
-                        listOf(
-                            "Create a project at console.cloud.google.com, then enable the Google Drive API for it.",
-                            "Set up the OAuth consent screen (External). Add your Google account as a test user.",
-                            "Create credentials → OAuth client ID → Android. Package name: ${context.packageName}. SHA-1: the value below.",
-                            "Come back and tap Sign in. Nothing needs pasting into this app.",
-                        ),
-                        linkLabel = "Open Google Cloud console",
-                        link = "https://console.cloud.google.com/apis/credentials",
-                    )
-                    CopyRow("Package name", context.packageName)
-                    CopyRow("SHA-1", sha1 ?: "Unavailable")
-                    GradientButton("Sign in with Google", Modifier.fillMaxWidth(), icon = Icons.Rounded.CloudSync) {
-                        scope.launch {
-                            try {
-                                val pi = com.example.torrentstream.sync.DriveAccess.authorize(context)
-                                if (pi == null) SyncManager.driveSignedIn()
-                                else consent.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                            } catch (e: Exception) {
-                                val msg = (e as? com.google.android.gms.common.api.ApiException)?.let {
-                                    if (it.statusCode == 10) "Google says the app isn't set up: check the package name and SHA-1 in your OAuth client."
-                                    else "Google sign-in failed (code ${it.statusCode})."
-                                } ?: (e.message ?: "Google sign-in failed.")
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    }
-                } else {
-                    var torrents by remember { mutableStateOf(SyncManager.syncTorrents) }
-                    Toggle(
-                        "Sync library torrents",
-                        "Torrents you add or remove here are added or removed on your other devices too (stored privately in your Drive, passkeys included).",
-                        torrents,
-                    ) { torrents = it; SyncManager.syncTorrents = it }
-                    SignedInActions(Service.DRIVE)
-                }
-            }
             Spacer(Modifier.height(24.dp))
         }
     }

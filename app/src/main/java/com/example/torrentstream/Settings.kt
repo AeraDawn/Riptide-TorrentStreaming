@@ -376,6 +376,7 @@ object Settings {
         _flow.value = clean
         applyTheme(clean)
         TorrentEngine.applySettings(clean)
+        com.example.torrentstream.sync.SettingsSync.noteLocalChange()
     }
 
     fun reset() = update(AppSettings(

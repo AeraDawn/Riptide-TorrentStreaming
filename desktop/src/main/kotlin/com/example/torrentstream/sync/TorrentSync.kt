@@ -69,8 +69,12 @@ internal class TorrentSync(private val token: suspend () -> String) {
     }
 
     /** Runs one sync; returns a short summary, or null if nothing changed. */
-    suspend fun run(): String? {
+    suspend fun run(torrents: Boolean = true, settings: Boolean = true): String? {
         auth = token()
+        val settingsNote = if (settings) runCatching { syncSettings() }.onFailure {
+            com.example.torrentstream.TorrentEngine.note("SYNC", "Settings sync failed: ${it.message}")
+        }.getOrNull() else null
+        if (!torrents) return settingsNote
         val files = list("torrent-")
         val indexId = list("library-index.json")["library-index.json"]
         val index = indexId?.let { runCatching { JSONObject(download(it).decodeToString()) }.getOrNull() } ?: JSONObject()
@@ -147,7 +151,19 @@ internal class TorrentSync(private val token: suspend () -> String) {
             got.takeIf { it > 0 }?.let { "added $it from other devices" },
             gone.takeIf { it > 0 }?.let { "removed $it" },
         )
-        return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
+        return (parts + listOfNotNull(settingsNote)).takeIf { it.isNotEmpty() }?.joinToString(", ")
+    }
+
+    /** settings.json in the app folder; see [SettingsSync]. */
+    private fun syncSettings(): String? {
+        val id = list("settings.json")["settings.json"]
+        val remote = id?.let { runCatching { JSONObject(download(it).decodeToString()) }.getOrNull() }
+        val (upload, note) = SettingsSync.merge(remote)
+        if (upload != null) {
+            val bytes = upload.toString().toByteArray()
+            if (id == null) create("settings.json", bytes, "application/json") else update(id, bytes, "application/json")
+        }
+        return note
     }
 
     private suspend fun entryFor(hash: String, name: String, added: Long): JSONObject {

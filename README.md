@@ -17,7 +17,7 @@ Downloads: [latest release](../../releases/latest) (`.apk` for Android, `.msi` o
 
 - **Library:** torrents are organised into shows and films with posters, episode lists, watched state and resume points.
 - **Torrent search:** searches sites and private trackers you add yourself, no Jackett or Prowlarr needed.
-- **Google Drive sync:** library torrents are stored in your Drive, so the library carries over to other devices.
+- **Google Drive sync:** library torrents and settings are stored in your Drive, so everything carries over to other devices.
 - **Watch sync:** Trakt, Simkl or Google Drive.
 - **Built-in player:** plays while downloading, with seeking, wide audio format support (AC-3, DTS, TrueHD) and subtitles.
 - **Subtitles:** embedded, from the torrent, from a file, or searched online.

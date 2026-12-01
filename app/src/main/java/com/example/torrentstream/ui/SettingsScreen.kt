@@ -113,7 +113,7 @@ enum class SettingsSection(val key: String, val title: String) {
     TRANSFERS("transfers", "Transfers"),
     SEEDING("seeding", "Seeding"),
     LIBRARY("library", "Library & artwork"),
-    SYNC("sync", "Watch sync"),
+    SYNC("sync", "Sync"),
     SEARCH("search", "Torrent search"),
     STORAGE("storage", "Storage"),
     ADVANCED("advanced", "Advanced");
