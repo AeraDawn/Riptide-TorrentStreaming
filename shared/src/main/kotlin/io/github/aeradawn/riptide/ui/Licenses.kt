@@ -35,7 +35,7 @@ fun LicensesInfo() {
             style = MaterialTheme.typography.titleMedium,
         )
         Text(
-            "Free and open-source software under the GNU General Public License v3.0. All of its code was written by Claude, Anthropic's AI model. Source code: github.com/AeraDawn/TorrentStreamApk",
+            "Free and open-source software under the GNU General Public License v3.0. All of its code was written by Claude, Anthropic's AI model. Source code: github.com/AeraDawn/Riptide-TorrentStreaming",
             style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
         )
         Text("Includes", style = MaterialTheme.typography.labelLarge, color = Palette.Coral)

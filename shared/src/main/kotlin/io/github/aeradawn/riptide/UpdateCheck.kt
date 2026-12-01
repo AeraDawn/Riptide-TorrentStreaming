@@ -12,7 +12,7 @@ import java.io.IOException
  * downloads them. The platform half ([Updater]) decides when to check and how to install.
  */
 object UpdateCheck {
-    const val REPO = "AeraDawn/TorrentStreamApk"
+    const val REPO = "AeraDawn/Riptide-TorrentStreaming"
     const val RELEASES_PAGE = "https://github.com/$REPO/releases"
 
     /** A file attached to a release. */

@@ -11,7 +11,7 @@
 > owner directed the work, tested the builds and reported issues; Claude wrote and revised the
 > code, build scripts and this README.
 
-Downloads: [latest release](../../releases/latest) (`.apk` for Android, `.msi` or portable `.zip` for Windows).
+Downloads: [latest release](https://github.com/AeraDawn/Riptide-TorrentStreaming/releases/latest) (`.apk` for Android, `.msi` or portable `.zip` for Windows).
 
 ## Features
 
