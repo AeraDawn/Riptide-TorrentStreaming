@@ -39,6 +39,9 @@ object Platform {
         Platform::class.java.`package`?.implementationVersion ?: System.getProperty("jpackage.app-version") ?: "1.0"
     }
 
+    /** PCs are treated as always on an unmetered connection. */
+    fun onUnmeteredNetwork(): Boolean = true
+
     /** A plain-language message for errors only this platform produces (none on Windows). */
     fun describeError(e: Throwable): String? = null
 
@@ -50,6 +53,9 @@ object Platform {
     fun openFolder(dir: File) {
         runCatching { Desktop.getDesktop().open(dir) }
     }
+
+    /** Shows the player for a file that's ready to stream (the window swaps to the player). */
+    fun openPlayer(hash: String, fileIndex: Int) { Playback.nowPlaying.value = hash to fileIndex }
 
     /** Shows a log file in Explorer. */
     fun shareLog(file: File) = openFolder(file.parentFile ?: file)
@@ -65,3 +71,6 @@ object Toasts {
     val current = kotlinx.coroutines.flow.MutableStateFlow<Pair<Long, String>?>(null)
     fun show(message: String) { current.value = System.nanoTime() to message }
 }
+
+/** A .torrent file from disk (picked, dropped or passed on the command line). */
+fun AddController.addFile(file: File) = addFile(file.name) { file.readBytes() }

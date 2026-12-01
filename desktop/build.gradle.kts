@@ -17,6 +17,13 @@ kotlin {
     jvmToolchain(17)
     // Code shared with the Android app.
     sourceSets["main"].kotlin.srcDir("../shared/src/main/kotlin")
+    // Tests for the shared code run here, on a plain JVM (CI runs them on every push).
+    sourceSets["test"].kotlin.srcDir("../shared/src/test/kotlin")
+}
+
+tasks.test {
+    useJUnitPlatform()
+    testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
 val libtorrent4j = "2.1.0-39"
@@ -44,6 +51,8 @@ dependencies {
     implementation("org.json:json:20240303")
     implementation("net.java.dev.jna:jna:5.14.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
+
+    testImplementation(kotlin("test"))
 }
 
 // Pull libtorrent's Windows DLL out of its jar so the app can load it from its install folder.

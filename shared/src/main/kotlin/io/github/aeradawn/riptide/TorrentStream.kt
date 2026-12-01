@@ -34,10 +34,10 @@ class TorrentStream(
 
     @Volatile private var windowStart = -1
     @Volatile private var windowEnd = -1
+    /** Once the whole file is on disk there's nothing to prioritise; reads skip all of it. */
     @Volatile private var completeCached = false
     @Volatile private var lastResume = 0L
     private fun complete(): Boolean = completeCached || isComplete().also { if (it) completeCached = true }
-    fun isComplete(): Boolean = completeCached || (!released && handle.isValid && (firstPiece..lastPiece).all { handle.havePiece(it) })
     @Volatile private var released = false
     @Volatile var readPosition = 0L
         private set
@@ -52,7 +52,7 @@ class TorrentStream(
             prioritizeHead()
             prioritizeTail()
         }
-        TorrentEngine.debug("STREAM") { "opened ${fileName}: ${length}B, pieces $firstPiece..$lastPiece of ${pieceLength}B, window $windowPieces pieces, complete=${completeCached}, file=${file.absolutePath} exists=${file.exists()}" }
+        TorrentEngine.debug("STREAM") { "opened $fileName: ${length}B, pieces $firstPiece..$lastPiece of ${pieceLength}B, window $windowPieces pieces, complete=$completeCached, file=${file.absolutePath} exists=${file.exists()}" }
     }
 
     /** Containers keep their index at the start; the first frames follow right after. */
@@ -81,13 +81,13 @@ class TorrentStream(
         readPosition = position
         TorrentEngine.debug("STREAM") { "seek to $position (piece ${pieceAt(position)}), window $windowStart..$windowEnd" }
         if (complete()) return
-        // Already reading from here (the player reopens at the same place, or a second
-        // connection reads nearby): keep the deadlines that are set.
+        // Already reading from here (the player reopens at the same place, e.g. after reading
+        // a header): keep the deadlines that are set.
         val piece = pieceAt(position)
         if (windowStart >= 0 && piece in windowStart..windowEnd) { moveWindow(piece); return }
         handle.clearPieceDeadlines()
         windowStart = -1
-        moveWindow(pieceAt(position))
+        moveWindow(piece)
         // Opening (or re-reading the header) still needs the file's ends; keep them queued.
         if (pieceAt(position) <= firstPiece + headPieces) prioritizeHead()
         prioritizeTail()
@@ -146,7 +146,7 @@ class TorrentStream(
         // havePiece() is bounds-safe; the raw piece bitfield can be empty and crash natively.
         var ahead = pieceAt(readPosition)
         val limit = min(lastPiece, ahead + 256)
-        while (ahead <= limit && handle.havePiece(ahead)) ahead++
+        if (completeCached) ahead = lastPiece + 1 else while (ahead <= limit && handle.havePiece(ahead)) ahead++
         val bufferedEnd = min(length, ahead.toLong() * pieceLength - fileOffset)
         val wanted = st.totalWanted()
         return Stats(
@@ -163,6 +163,7 @@ class TorrentStream(
     /** Which parts of the file are downloaded, sampled into [segments] slots (for the seek bar). */
     fun pieceMap(segments: Int = 120): BooleanArray {
         if (released || !handle.isValid || length <= 0) return BooleanArray(segments)
+        if (completeCached) return BooleanArray(segments) { true }
         return BooleanArray(segments) { i ->
             val pos = ((i + 0.5) / segments * length).toLong().coerceIn(0, length - 1)
             runCatching { handle.havePiece(pieceAt(pos)) }.getOrDefault(false)
@@ -174,17 +175,62 @@ class TorrentStream(
         private const val TAIL_BYTES = 2L * 1024 * 1024
     }
 
+    private var cuesDecided = false
+    private var cuesPatch: MkvCues.Patch? = null
+
+    /**
+     * The seek index added for MKVs that lack one, decided once for this stream so every read
+     * sees the same file layout. (Deciding per read went wrong: a first read while the torrent
+     * was still being checked saw "incomplete" and no index, later reads saw the index, and the
+     * player got a file whose layout changed under it, so resuming and skipping broke.)
+     */
+    fun seekIndexPatch(): MkvCues.Patch? = synchronized(this) {
+        if (!cuesDecided) {
+            // Right after the app starts the torrent is re-checked, and until that finishes
+            // libtorrent reports no pieces at all. Wait for the check (it takes a few seconds).
+            val deadline = System.currentTimeMillis() + 15_000
+            while (!released && handle.isValid && System.currentTimeMillis() < deadline && isChecking()) Thread.sleep(100)
+            cuesPatch = MkvCues.patchFor(file, isComplete())
+            cuesDecided = true
+        }
+        cuesPatch
+    }
+
+    private fun isChecking(): Boolean = runCatching {
+        val st = handle.status().state()
+        st == org.libtorrent4j.TorrentStatus.State.CHECKING_FILES || st == org.libtorrent4j.TorrentStatus.State.CHECKING_RESUME_DATA
+    }.getOrDefault(false)
+
+    /** True once every piece of this file is downloaded. */
     /** One line for the verbose log: where reading is, and what's downloaded around it. */
     fun debugState(): String {
-        if (released || !handle.isValid) return "stream ${fileName}: released"
+        if (released || !handle.isValid) return "stream $fileName: released"
         val p = pieceAt(readPosition)
         var have = 0
         var firstMissing = -1
         for (i in p..min(lastPiece, p + windowPieces - 1)) {
             if (handle.havePiece(i)) have++ else if (firstMissing < 0) firstMissing = i
         }
-        return "stream ${fileName}: read=$readPosition/$length piece=$p window=$windowStart..$windowEnd have=$have/$windowPieces firstMissing=$firstMissing " +
+        return "stream $fileName: read=$readPosition/$length piece=$p window=$windowStart..$windowEnd have=$have/$windowPieces firstMissing=$firstMissing " +
             "head=${(firstPiece..min(lastPiece, firstPiece + headPieces - 1)).count { handle.havePiece(it) }}/$headPieces tail=${handle.havePiece(lastPiece)} complete=$completeCached"
+    }
+
+    fun isComplete(): Boolean = completeCached || (!released && handle.isValid && (firstPiece..lastPiece).all { handle.havePiece(it) })
+
+    /**
+     * Get the start of another file in this torrent ready (the next episode), quietly, so
+     * playing it next starts at once. Does nothing for files already downloaded.
+     */
+    fun prefetchOther(index: Int) {
+        if (released || !handle.isValid) return
+        runCatching {
+            val f = handle.torrentFile()?.files() ?: return
+            if (index !in 0 until f.numFiles() || index == fileIndex) return
+            if (handle.filePriority(index) == org.libtorrent4j.Priority.IGNORE) handle.filePriority(index, org.libtorrent4j.Priority.LOW)
+            val first = ((f.fileOffset(index)) / pieceLength).toInt()
+            val last = ((f.fileOffset(index) + minOf(f.fileSize(index), HEAD_BYTES) - 1) / pieceLength).toInt()
+            for (p in first..last) if (!handle.havePiece(p)) handle.setPieceDeadline(p, 60_000 + (p - first) * 2_000)
+        }
     }
 
     fun release() {

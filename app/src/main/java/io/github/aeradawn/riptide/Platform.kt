@@ -34,10 +34,35 @@ object Platform {
     }
 
     val dataDir: File get() = context.filesDir
+
+    /**
+     * App-private internal storage: libtorrent 2.x memory-maps files while writing, and mmap on
+     * Android's shared/external storage (FUSE) can crash the app with SIGBUS.
+     */
+    val downloadsRoot: File get() = File(context.filesDir, "downloads").apply { mkdirs() }
+
+    /** True on Wi-Fi/Ethernet (or any unmetered network). */
+    fun onUnmeteredNetwork(): Boolean {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
     val cacheDir: File get() = context.cacheDir
 
     fun openUrl(url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    /** Opens the player activity for a file that's ready to stream. */
+    fun openPlayer(hash: String, fileIndex: Int) {
+        context.startActivity(
+            Intent(context, PlayerActivity::class.java)
+                .putExtra(PlayerActivity.EXTRA_HASH, hash)
+                .putExtra(PlayerActivity.EXTRA_INDEX, fileIndex)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     /** Offers a log file to another app (email, chat, files). */
@@ -56,3 +81,7 @@ object Platform {
 
 /** A named key/value store: SharedPreferences here, a JSON file on Windows. */
 class Prefs(name: String) : SharedPreferences by Platform.context.getSharedPreferences(name, Context.MODE_PRIVATE)
+
+/** A .torrent file opened from another app or picked in the add sheet. */
+fun AddController.addFile(context: Context, uri: Uri) =
+    addFile("torrent file") { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }

@@ -106,7 +106,7 @@ object Backup {
     }
 
     /** Base64 without platform APIs (works on Android 7 and on the desktop). */
-    private object B64 {
+    internal object B64 {
         private const val A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
         fun encode(b: ByteArray): String {
             val sb = StringBuilder((b.size + 2) / 3 * 4)

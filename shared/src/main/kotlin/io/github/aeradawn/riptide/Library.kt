@@ -22,7 +22,7 @@ object Library {
     val matching = MutableStateFlow<Set<Long>>(emptySet())
 
     fun init() {
-        dao = LibraryDao(java.io.File(Platform.dataDir, "library.json"))
+        dao = openLibraryDao()
     }
 
     private const val MIN_EPISODE_BYTES = 30L * 1024 * 1024
@@ -270,10 +270,11 @@ object AddController {
         run("Finding the torrent on the network…") { TorrentEngine.fetchMetadata(magnet) }
     }
 
-    fun addFile(file: java.io.File) {
-        run("Reading ${file.name}…") {
+    /** A .torrent file picked or dropped by the user; [read] loads it (platform file APIs). */
+    fun addFile(name: String, read: () -> ByteArray?) {
+        run("Reading $name…") {
             withContext(Dispatchers.IO) {
-                val bytes = runCatching { file.readBytes() }.getOrElse { throw IOException("Couldn't open ${file.name}.") }
+                val bytes = runCatching { read() }.getOrNull() ?: throw IOException("Couldn't open $name.")
                 TorrentEngine.parseTorrentFile(bytes)
             }
         }
@@ -328,7 +329,7 @@ object Playback {
     val errors = MutableSharedFlow<String>(extraBufferCapacity = 4)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    /** The video showing in the player (hash, file index), or null when the player is closed. */
+    /** The video showing in the player (hash, file index), or null when it's closed (Windows; Android uses an activity). */
     val nowPlaying = MutableStateFlow<Pair<String, Int>?>(null)
 
     fun close() { nowPlaying.value = null }
@@ -343,7 +344,7 @@ object Playback {
                     ?: throw IOException("The .torrent file for this item is missing. Remove it and add it again.")
                 TorrentEngine.openStream(t, video.fileIndex)
                 if (Settings.current.keepSeeding) SeedService.start()
-                nowPlaying.value = video.infoHash to video.fileIndex
+                Platform.openPlayer(video.infoHash, video.fileIndex)
             } catch (e: Exception) {
                 errors.emit(e.message ?: e.toString())
             } finally {

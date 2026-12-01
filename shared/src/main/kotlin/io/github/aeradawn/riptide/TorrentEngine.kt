@@ -1,6 +1,5 @@
 package io.github.aeradawn.riptide
 
-import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -62,25 +61,14 @@ object TorrentEngine {
 
     val clientIdentity: String get() = "libtorrent ${runCatching { LibTorrent.version() }.getOrDefault("2.x")}"
 
-    private lateinit var appContext: Context
 
-    /** True on Wi-Fi/Ethernet (or any unmetered network). */
-    fun onUnmeteredNetwork(): Boolean {
-        val cm = appContext.getSystemService(android.net.ConnectivityManager::class.java)
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
-            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
-            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
-    }
+    /** True on Wi-Fi/Ethernet or any unmetered network (always on a PC). */
+    fun onUnmeteredNetwork(): Boolean = Platform.onUnmeteredNetwork()
 
-    fun init(context: Context) {
-        appContext = context.applicationContext
-        VerboseLog.dir = File(context.filesDir, "logs")
+    fun init() {
+        VerboseLog.dir = File(Platform.dataDir, "logs")
         startHeartbeat()
-        // App-private internal storage: libtorrent 2.x memory-maps files while writing, and
-        // mmap on Android's shared/external storage (FUSE) can crash the app with SIGBUS.
-        saveDir = File(context.filesDir, "downloads")
-            .apply { mkdirs() }
+        saveDir = Platform.downloadsRoot
         LifetimeStats.start(File(saveDir.absoluteFile.parentFile ?: saveDir, "lifetime-stats.json")) {
             runCatching { session.totalDownload() to session.totalUpload() }.getOrDefault(0L to 0L)
         }
@@ -377,7 +365,7 @@ object TorrentEngine {
         currentStream?.takeIf { it.infoHash == hash }?.let { wanted[it.fileIndex] = Priority.TOP_PRIORITY }
         addOrFind(t, wanted)
         log("APP", "Downloading ${files.size} file${if (files.size == 1) "" else "s"} of ${hash.take(8)}")
-        SeedService.start(appContext)
+        SeedService.start()
     }
 
     /** How much of a file is downloaded (0..1), or null when its torrent isn't loaded. */

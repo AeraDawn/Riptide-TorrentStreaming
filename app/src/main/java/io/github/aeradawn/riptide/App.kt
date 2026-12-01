@@ -13,7 +13,7 @@ class App : Application() {
         io.github.aeradawn.riptide.sync.SyncManager.init()
         // Identify anything added before metadata worked without setup.
         if (Settings.current.autoMatch) Library.matchAllPending(onlyNew = true)
-        TorrentEngine.init(this)
+        TorrentEngine.init()
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         VerboseLog.watchUiThread({ main.post(it) }) { android.os.Looper.getMainLooper().thread }
     }

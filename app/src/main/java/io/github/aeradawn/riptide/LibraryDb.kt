@@ -205,3 +205,10 @@ val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
         db.execSQL("ALTER TABLE media ADD COLUMN awards TEXT")
     }
 }
+
+/** The library store on Android: a Room database. */
+internal fun openLibraryDao(): LibraryDao = androidx.room.Room.databaseBuilder(Platform.context, LibraryDb::class.java, "library.db")
+    .addMigrations(MIGRATION_1_2)
+    .fallbackToDestructiveMigration()
+    .build()
+    .dao()

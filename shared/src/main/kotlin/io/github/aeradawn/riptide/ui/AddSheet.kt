@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.unit.dp
 import io.github.aeradawn.riptide.AddController
+import io.github.aeradawn.riptide.Platform
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,7 +62,9 @@ fun AddSheet(onDismiss: () -> Unit, onFind: () -> Unit = {}) {
     val state by AddController.state.collectAsState()
     var magnet by remember { mutableStateOf("") }
 
-    ModalCard(onDismiss = { AddController.reset(); onDismiss() }) {
+    val pickTorrents = rememberTorrentPicker()
+
+    SheetSurface(onDismiss = { AddController.reset(); onDismiss() }) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -71,7 +74,7 @@ fun AddSheet(onDismiss: () -> Unit, onFind: () -> Unit = {}) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("Add to library", style = MaterialTheme.typography.headlineSmall)
-            Text("Tip: you can also drop .torrent files anywhere on the window.", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
+            if (Platform.isDesktop) Text("Tip: you can also drop .torrent files anywhere on the window.", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
             Text(
                 "Private tracker? Use the .torrent file from the site: it carries your passkey.",
                 style = MaterialTheme.typography.bodySmall,
@@ -112,7 +115,7 @@ fun AddSheet(onDismiss: () -> Unit, onFind: () -> Unit = {}) {
                             }
                         }
                         GradientButton("Choose a .torrent file", Modifier.fillMaxWidth(), icon = Icons.Rounded.Description) {
-                            pickTorrentFiles().forEach { AddController.addFile(it) }
+                            pickTorrents()
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
@@ -154,38 +157,3 @@ fun AddSheet(onDismiss: () -> Unit, onFind: () -> Unit = {}) {
     }
 }
 
-
-/** Windows file picker for .torrent files (several at once). */
-fun pickTorrentFiles(): List<java.io.File> {
-    val d = java.awt.FileDialog(null as java.awt.Frame?, "Choose .torrent files", java.awt.FileDialog.LOAD)
-    d.isMultipleMode = true
-    d.file = "*.torrent"
-    d.setFilenameFilter { _, name -> name.endsWith(".torrent", ignoreCase = true) }
-    d.isVisible = true
-    return d.files.toList()
-}
-
-/** A centred dialog card over a dimmed window (Esc or clicking outside closes it). */
-@Composable
-fun ModalCard(onDismiss: () -> Unit, width: androidx.compose.ui.unit.Dp = 520.dp, content: @Composable () -> Unit) {
-    BackHandler { onDismiss() }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Palette.Scrim.copy(alpha = 0.6f))
-            .pointerInput(Unit) { detectTapGestures { onDismiss() } },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .widthIn(max = width)
-                .fillMaxWidth()
-                .padding(24.dp)
-                .clip(RoundedCornerShape(r(28)))
-                .background(Palette.Sheet)
-                .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(28)))
-                .pointerInput(Unit) { detectTapGestures { } }
-                .padding(top = 8.dp)
-        ) { content() }
-    }
-}

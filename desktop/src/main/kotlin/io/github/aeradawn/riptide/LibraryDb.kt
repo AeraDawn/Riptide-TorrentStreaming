@@ -237,3 +237,6 @@ private fun torrentFrom(j: JSONObject) = TorrentEntity(
     infoHash = j.getString("infoHash"), name = j.getString("name"), totalSize = j.optLong("totalSize"),
     isPrivate = j.optBoolean("isPrivate"), addedAt = j.optLong("addedAt"), lastPlayedAt = j.optLong("lastPlayedAt"),
 )
+
+/** The library store on Windows: a JSON file in the app's data folder. */
+internal fun openLibraryDao(): LibraryDao = LibraryDao(java.io.File(Platform.dataDir, "library.json"))

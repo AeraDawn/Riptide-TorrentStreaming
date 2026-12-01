@@ -162,6 +162,8 @@ class SeedService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "stop"
 
+        fun start() = start(Platform.context)
+
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, SeedService::class.java))
         }
