@@ -39,6 +39,17 @@ class SiteCheckTest {
             d.onFailure { println("CRASHED: $it"); it.printStackTrace(System.out) }
             d.getOrNull()?.let { r ->
                 r.log.forEach { println("  LOG  $it") }
+                // SITE_CHECK_DUMP=1: the HTML of the first result row, to see why a field reads wrong.
+                if (System.getenv("SITE_CHECK_DUMP") == "1") r.site?.let { site ->
+                    runCatching {
+                        val html = SiteSearch.fetchFull(site.url.replace("{query}", java.net.URLEncoder.encode(word, "UTF-8").replace("+", "%20")), site.cookie).text
+                        val i = html.indexOf("magnet:?").takeIf { it >= 0 } ?: html.indexOf(".torrent")
+                        if (i >= 0) {
+                            val start = html.lastIndexOf("<tr", i).takeIf { it >= 0 && i - it < 4000 } ?: (i - 1500).coerceAtLeast(0)
+                            println("  DUMP " + html.substring(start, minOf(html.length, start + 3500)).replace("\n", " "))
+                        }
+                    }
+                }
                 r.site?.let { site ->
                     runCatching { runBlocking { SiteSearch.search(site, word) } }.getOrNull()?.take(8)?.forEach {
                         println("  HIT  ${it.title} | ${it.size}B | S${it.seeders} | ${if (it.magnet != null) "magnet" else if (it.downloadUrl != null) "torrent" else "-"}")

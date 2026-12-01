@@ -11,6 +11,9 @@ on:
       extra:
         description: Extra sites for this run, "address|word;address|word"
         required: false
+      dump:
+        description: Print the HTML of the first result row (1 = yes)
+        required: false
   push:
     branches: [site-check]
 
@@ -29,6 +32,7 @@ jobs:
           SITE_CHECK: "1"
           SITE_CHECK_ONLY: ${{ github.event.inputs.only }}
           SITE_CHECK_EXTRA: ${{ github.event.inputs.extra }}
+          SITE_CHECK_DUMP: ${{ github.event.inputs.dump }}
         run: |
           chmod +x gradlew
           which google-chrome || true

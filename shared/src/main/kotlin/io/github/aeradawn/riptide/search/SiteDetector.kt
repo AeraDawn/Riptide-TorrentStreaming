@@ -83,6 +83,7 @@ internal object SiteDetector {
     private suspend fun inner(address: String, testWord: String, cookie: String): Detection = withContext(Dispatchers.IO) {
         val log = mutableListOf<String>()
         val leads = mutableListOf<Lead>()
+        SiteSearch.lastRenderRequests.clear()
         val id = java.util.UUID.randomUUID().toString().take(8)
         val raw = address.trim().let { if (it.startsWith("http")) it else "https://$it" }.substringBefore('#')
         val words = testWord.lowercase().split(Regex("\\W+")).filter { it.length >= 2 }.ifEmpty { listOf(testWord.lowercase()) }
@@ -222,17 +223,46 @@ internal object SiteDetector {
             apiUrls.take(4).forEach { leads += Lead(Site(id, name, "PAGE", it), 30, "a search address in the site's scripts") }
         }
 
-        // 5. The usual addresses of common site and tracker software, last.
-        (listOf("/search?q={query}", "/search/{query}", "/search/{query}/1/", "/?s={query}", "/search.php?q={query}", "/?q={query}", "/rss?q={query}") + SiteSearch.TRACKER_PATHS)
+
+        // Last resorts. Pages that simply list torrents (no search at all): search them by
+        // keeping the entries whose names match. Then the usual search addresses of common
+        // site and tracker software (only reached when nothing better worked).
+        for ((pageUrl, pageHtml) in listOf(raw to first.text, base to html).distinctBy { it.first }) {
+            val rows = ResultParser.parse(pageHtml, pageUrl).count { it.magnet != null || it.torrentUrl != null }
+            if (rows >= 3) leads += Lead(Site(id, name, "LIST", pageUrl), 20, "a page listing $rows torrents")
+        }
+        (listOf("/search?q={query}", "/?s={query}", "/search/{query}") + SiteSearch.TRACKER_PATHS.take(3))
             .forEach { leads += Lead(Site(id, name, "PAGE", origin + it), 10, "a common search address") }
 
         // Test the leads, best first, only those on this site (not a share link to a social
         // network or a "search with Google" box).
         val site0 = domainOf(base)
-        val ordered = leads.filter { domainOf(it.site.url) == site0 || domainOf(it.site.url) == domainOf(raw) }
-            .distinctBy { it.site.type + it.site.url }.sortedByDescending { it.score }
-        log += "Found ${ordered.count { it.score > 10 }} lead${if (ordered.count { it.score > 10 } == 1) "" else "s"} on the site" +
-            (if (ordered.any { it.score > 10 }) " (${ordered.filter { it.score > 10 }.map { it.why }.distinct().joinToString(", ")})" else "") + "; testing…"
+        fun onSite(u: String) = domainOf(u) == site0 || domainOf(u) == domainOf(raw)
+        val queue = leads.filter { onSite(it.site.url) }.distinctBy { it.site.type + it.site.url }.sortedByDescending { it.score }.toMutableList()
+        val seen = queue.map { it.site.type + it.site.url }.toMutableSet()
+        val good = queue.filter { it.score > 10 }
+        log += "Found ${good.size} lead${if (good.size == 1) "" else "s"} on the site" +
+            (if (good.isNotEmpty()) " (${good.map { it.why }.distinct().joinToString(", ")})" else "") + "; testing…"
+
+        /** Addresses the site's own scripts fetched with the test word in them: its real search. */
+        fun harvest() {
+            val enc = listOf(URLEncoder.encode(testWord, "UTF-8"), URLEncoder.encode(testWord, "UTF-8").replace("+", "%20"), testWord)
+            while (true) {
+                val u = SiteSearch.lastRenderRequests.poll() ?: break
+                if (!onSite(u) || enc.none { it in u }) continue
+                val tpl = templated(u, testWord) ?: continue
+                val type = when {
+                    Regex("(?i)rss|feed|\\.xml|torznab").containsMatchIn(tpl.substringBefore('?')) -> "RSS"
+                    Regex("(?i)/api/|json|ajax|graphql|/v\\d/").containsMatchIn(tpl) -> "JSON"
+                    else -> "JSON"
+                }
+                for (t in listOf(type, "PAGE")) if (seen.add(t + tpl)) {
+                    queue.add(0, Lead(Site(id, name, t, tpl), 95, "a request the site's page makes when searching"))
+                }
+            }
+        }
+        harvest()
+
         val dead = mutableSetOf<String>()
         var best: Pair<Site, Outcome>? = null
         var jsTries = 0
@@ -241,9 +271,21 @@ internal object SiteDetector {
             val r = runCatching { withTimeoutOrNull(if (s.type == "JS") 50_000 else 35_000) { SiteSearch.search(s, testWord) } ?: emptyList() }
             return r.fold({ list -> Outcome(list.size, list.count { relevant(it.title, words) }, null) }, { Outcome(0, 0, it) })
         }
-        for (lead in ordered) {
+        /** A real search gives different results for nonsense; a feed or page that ignores the words doesn't. */
+        suspend fun reallySearches(s: Site, o: Outcome): Boolean {
+            if (s.type == "LIST") return true
+            val junk = "zq" + java.util.UUID.randomUUID().toString().filter { it.isLetter() }.take(7)
+            val other = runCatching { withTimeoutOrNull(35_000) { SiteSearch.search(s, junk) } }.getOrNull() ?: return true
+            val same = other.size >= o.results && other.isNotEmpty() && other.count { relevant(it.title, words) } >= o.relevant
+            if (same) SiteSearch.note("${s.url} gives the same results for nonsense, so it isn't really searching")
+            return !same
+        }
+        while (queue.isNotEmpty()) {
+            val lead = queue.removeAt(0)
+            // The common addresses only when nothing the site offered has worked.
+            if (lead.score <= 10 && best != null) break
             val s = lead.site.copy(name = name, cookie = cookie)
-            if (path(s.url) in dead) continue
+            if (path(s.url) in dead && s.type != "LIST") continue
             if (tested++ > 0) delay(350) // gently: one request after another
             var o = test(s)
             when (o.error) {
@@ -260,9 +302,10 @@ internal object SiteDetector {
                 jsTries++
                 val js = s.copy(type = "JS")
                 val oj = test(js)
+                harvest() // the rendered page may have shown how it really searches
                 if (oj.relevant > o.relevant) { o = oj; site = js }
             }
-            if (o.relevant > 0 && (best == null || o.relevant > best.second.relevant)) best = site to o
+            if (o.relevant > 0 && (best == null || o.relevant > best.second.relevant) && reallySearches(site, o)) best = site to o
             if (best != null && best.second.relevant >= 3) break
         }
         val found = best
@@ -270,14 +313,14 @@ internal object SiteDetector {
             val (site, o) = found
             log += "Test search for “$testWord” found ${o.results} result${if (o.results == 1) "" else "s"}" +
                 (if (o.relevant < o.results) " (${o.relevant} matching)" else "") + when (site.type) {
-                    "RSS" -> " in the feed."; "JSON" -> " through the site's search API."; "JS" -> " (page read with a browser engine)."; else -> " on the results page."
+                    "RSS" -> " in the feed."; "JSON" -> " through the site's search API."; "JS" -> " (page read with a browser engine)."
+                    "LIST" -> ". The site has no search, so its list of torrents is searched by name."
+                    else -> " on the results page."
                 }
             return@withContext Detection(site, log, o.results)
         }
-        log += when {
-            tested > 4 && dead.size >= tested / 2 -> "Most search addresses don't exist on this site. Paste the address of a search results page from your browser instead (search for something there, then copy the address)."
-            else -> "None of the search options returned results for “$testWord”. Try another test word, paste a search results address from your browser, or set the site up by hand."
-        }
-        Detection(ordered.firstOrNull { it.score > 10 }?.site?.copy(name = name, cookie = cookie), log, 0)
+        log += "None of the search options returned results for “$testWord”. Try another test word, or paste the address of a search results page " +
+            "from your browser (search for something on the site, then copy the address)."
+        Detection(good.firstOrNull()?.site?.copy(name = name, cookie = cookie), log, 0)
     }
 }

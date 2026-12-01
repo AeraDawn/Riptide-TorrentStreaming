@@ -82,9 +82,10 @@ object WebRenderer {
                     if (stableSince > 0 && System.currentTimeMillis() - stableSince > 1_200) break
                 }
                 val finalUrl = (b.eval(session, "location.href") as? String) ?: url
+                val fetched = b.drainRequests(session)
                 val cookies = b.cookiesFor(finalUrl)
                 Clearance.remember(finalUrl, cookies, ua)
-                Rendered(html, finalUrl, cookies, ua)
+                Rendered(html, finalUrl, cookies, ua, fetched)
             } finally {
                 runCatching { b.call("Target.closeTarget", JSONObject().put("targetId", target)) }
             }

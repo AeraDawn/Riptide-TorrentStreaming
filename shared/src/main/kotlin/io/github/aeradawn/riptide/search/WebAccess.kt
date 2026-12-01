@@ -6,7 +6,14 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 /** A page loaded in a real browser engine (see each app's WebRenderer). */
-class Rendered(val html: String, val finalUrl: String, val cookies: String, val userAgent: String)
+class Rendered(
+    val html: String,
+    val finalUrl: String,
+    val cookies: String,
+    val userAgent: String,
+    /** What the page fetched while loading (its scripts' API calls show how it searches). */
+    val requests: List<String> = emptyList(),
+)
 
 /** Cookie strings ("a=1; b=2"), merged: later ones win for the same name. */
 internal object Cookies {

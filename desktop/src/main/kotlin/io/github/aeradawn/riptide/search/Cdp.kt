@@ -81,7 +81,10 @@ internal class Cdp private constructor(private val process: Process, private val
                     if (id >= 0) pending.remove(id)?.let { f ->
                         if (msg.has("error")) f.completeExceptionally(IllegalStateException(msg.getJSONObject("error").optString("message")))
                         else f.complete(msg.optJSONObject("result") ?: JSONObject())
-                    } else events.offer(msg)
+                    } else {
+                        events.offer(msg)
+                        while (events.size > 5_000) events.poll()
+                    }
                 }
             }
             webSocket.request(1)
@@ -122,6 +125,21 @@ internal class Cdp private constructor(private val process: Process, private val
         val id = page.getString("targetId")
         val session = call("Target.attachToTarget", JSONObject().put("targetId", id).put("flatten", true)).getString("sessionId")
         return id to session
+    }
+
+    /** Data requests (fetch / XHR / documents) a tab has made since it opened; clears them. */
+    fun drainRequests(session: String): List<String> {
+        val out = mutableListOf<String>()
+        val keep = mutableListOf<JSONObject>()
+        while (true) {
+            val e = listener.events.poll() ?: break
+            if (e.optString("sessionId") == session && e.optString("method") == "Network.requestWillBeSent") {
+                val p = e.optJSONObject("params") ?: continue
+                if (p.optString("type") in setOf("XHR", "Fetch", "Document")) p.optJSONObject("request")?.optString("url")?.let(out::add)
+            } else if (e.optString("sessionId") != session) keep += e
+        }
+        keep.forEach(listener.events::offer)
+        return out.distinct()
     }
 
     fun eval(session: String, expression: String): Any? =

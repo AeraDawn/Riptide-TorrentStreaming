@@ -38,8 +38,13 @@ object WebRenderer {
             wv.measure(android.view.View.MeasureSpec.makeMeasureSpec(1280, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(2000, android.view.View.MeasureSpec.EXACTLY))
             wv.layout(0, 0, 1280, 2000)
             var finished = false
+            val fetched = java.util.concurrent.ConcurrentLinkedQueue<String>()
             wv.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, u: String?) { finished = true }
+                override fun shouldInterceptRequest(view: WebView?, request: android.webkit.WebResourceRequest?): android.webkit.WebResourceResponse? {
+                    request?.url?.toString()?.takeIf { u -> !Regex("(?i)\\.(png|jpe?g|gif|webp|svg|css|woff2?|ttf|ico|js|mp4)(\\?|$)").containsMatchIn(u) }?.let(fetched::add)
+                    return null
+                }
             }
             wv.loadUrl(url)
             suspend fun html(): String = suspendCancellableCoroutine { c ->
@@ -71,7 +76,7 @@ object WebRenderer {
             val cookies = cm.getCookie(finalUrl).orEmpty()
             val ua = wv.settings.userAgentString
             Clearance.remember(finalUrl, cookies, ua)
-            Rendered(page, finalUrl, cookies, ua)
+            Rendered(page, finalUrl, cookies, ua, fetched.toList().distinct())
         } catch (e: Exception) {
             TorrentEngine.note("SEARCH", "Browser engine couldn't load $url: ${e.message}")
             null

@@ -168,12 +168,17 @@ object SiteSearch {
     }
 
     /** The page after its scripts have run (sites built by JavaScript). */
+    /** Requests made by the last pages rendered on this thread (the detector reads them). */
+    internal val lastRenderRequests = java.util.concurrent.ConcurrentLinkedQueue<String>()
+
     internal fun rendered(url: String, cookie: String): String {
         if (!WebRenderer.available) throw IllegalStateException("this site needs a browser engine (JavaScript), which isn't available here")
         val pass = Clearance.forUrl(url)
         val r = kotlinx.coroutines.runBlocking { WebRenderer.render(url, Cookies.merge(cookie, pass?.cookies), pass?.userAgent) }
             ?: throw IllegalStateException("the browser engine couldn't load the page")
-        note("Rendered $url in the browser engine: ${describe(r.html.toByteArray(), "text/html")}")
+        note("Rendered $url in the browser engine: ${describe(r.html.toByteArray(), "text/html")}" +
+            if (r.requests.isNotEmpty()) " · it fetched ${r.requests.size} address${if (r.requests.size == 1) "" else "es"}" else "")
+        r.requests.forEach { lastRenderRequests.add(it); if (lastRenderRequests.size > 300) lastRenderRequests.poll() }
         if (BotCheck.isCheck(r.html)) throw IllegalStateException("blocked by a bot check that needs a person (use “Log in here”, pass it, then try again)")
         return r.html
     }
@@ -227,6 +232,7 @@ object SiteSearch {
             "JSON" -> json(site, query)
             "RSS" -> rss(site, query)
             "JS" -> pageResults(site, query, render = true)
+            "LIST" -> pageResults(site, query).filter { r -> matchesAll(r.title, query) }
             else -> pageResults(site, query)
         }
     }
@@ -251,6 +257,13 @@ object SiteSearch {
         Settings.update(now.copy(searchSites = encode(sites(now.searchSites).map { if (it.id == site.id) updated else it })))
         io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "${site.name}: now searching ${updated.url} (${updated.type})")
         search(updated, query)
+    }
+
+    /** Every word of [query] appears in [title] (for sites that only list torrents). */
+    internal fun matchesAll(title: String, query: String): Boolean {
+        fun norm(x: String) = x.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+        val t = " " + norm(title) + " "
+        return norm(query).split(' ').filter { it.isNotBlank() }.all { t.contains(it) }
     }
 
     private fun archive(query: String): List<TorrentSearch.Result> {

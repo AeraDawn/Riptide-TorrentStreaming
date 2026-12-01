@@ -27,6 +27,7 @@ tasks.test {
     environment("SITE_CHECK", System.getenv("SITE_CHECK") ?: "")
     environment("SITE_CHECK_ONLY", System.getenv("SITE_CHECK_ONLY") ?: "")
     environment("SITE_CHECK_EXTRA", System.getenv("SITE_CHECK_EXTRA") ?: "")
+    environment("SITE_CHECK_DUMP", System.getenv("SITE_CHECK_DUMP") ?: "")
 }
 
 val libtorrent4j = "2.1.0-39"

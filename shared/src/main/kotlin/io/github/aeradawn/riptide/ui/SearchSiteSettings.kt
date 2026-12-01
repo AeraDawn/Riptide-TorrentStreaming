@@ -138,6 +138,7 @@ internal fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
                     "JSON" -> "Search API"
                     "DETAILS" -> "Search page + detail pages"
                     "JS" -> "Search page (read with a browser engine)"
+                    "LIST" -> "List of torrents (searched by name)"
                     else -> "Search page with magnet links"
                 } + if (site.cookie.isNotBlank()) " · logged in" else "", site.enabled) { on ->
                     save(sites.map { if (it.id == site.id) it.copy(enabled = on) else it })
@@ -262,11 +263,12 @@ internal fun SiteEditor(
                 }
                 Label(if (found != null && found!! > 0) "Found: check and save" else "Site details")
                 androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                Choice(listOf("RSS" to "RSS feed", "JSON" to "Search API", "PAGE" to "Search page", "JS" to "Page (JavaScript)", "DETAILS" to "Page + details"), type) { type = it }
+                Choice(listOf("RSS" to "RSS feed", "JSON" to "Search API", "PAGE" to "Search page", "JS" to "Page (JavaScript)", "DETAILS" to "Page + details", "LIST" to "Torrent list"), type) { type = it }
                 Hint(
                     when (type) {
                         "RSS" -> "The site's RSS search feed. Put {query} where the search words go. Private trackers usually include your key in the feed address (copy it from the site's RSS page)."
                         "JSON" -> "A search address that answers with JSON (what many modern sites use behind the scenes), with {query} for the words. Titles, sizes, seeders and magnets or info-hashes are picked up automatically."
+                        "LIST" -> "A page that lists torrents, for sites without a search: the app reads the list and keeps the ones whose names match your search. No {query} needed."
                         "JS" -> "A search results page that's built by JavaScript, with {query} where the words go. It's loaded in a browser engine (slower than a plain page), which also gets past Cloudflare-style checks."
                         "DETAILS" -> "The search results page, with {query} for the words, plus a pattern that links to each result's page (for example /torrent/\\d+/). The app opens those pages to find the magnet or .torrent."
                         else -> "The search results page, with {query} where the words go. Results need magnet links on that page."
@@ -283,7 +285,7 @@ internal fun SiteEditor(
         },
         confirmButton = {
             androidx.compose.material3.TextButton(
-                enabled = name.isNotBlank() && url.startsWith("http") && "{query}" in url,
+                enabled = name.isNotBlank() && url.startsWith("http") && ("{query}" in url || type == "LIST"),
                 onClick = { onSave(site.copy(name = name.trim(), type = type, url = url, detailPattern = pattern.trim(), cookie = cookie.trim())) },
             ) { Text("Save", color = Palette.Coral) }
         },
