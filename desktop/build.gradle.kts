@@ -33,6 +33,9 @@ tasks.test {
 val libtorrent4j = "2.1.0-39"
 
 dependencies {
+    // Community torrent-site definitions (YAML) and the HTML they're read with.
+    implementation("org.yaml:snakeyaml:2.3")
+    implementation("org.jsoup:jsoup:1.18.3")
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)

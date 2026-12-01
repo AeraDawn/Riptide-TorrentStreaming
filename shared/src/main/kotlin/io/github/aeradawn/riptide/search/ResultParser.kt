@@ -190,6 +190,13 @@ object ResultParser {
     private val TORRENT_PATH = Regex("""(?i)(\.torrent(?:$|[?#&/])|/(?:download|dl|get|grab|torrent/download|down)(?:\.php)?(?:[/?]|$)|[?&](?:action|act|do|mode)=(?:download|dl)\b|download\.php|dl\.php|downloadtorrent|torrentdownload|/download/|[?&]download=)""")
     private val NOT_TORRENT = Regex("""(?i)\.(?:jpg|jpeg|png|gif|webp|svg|nfo|txt|srt|zip|rar|exe|apk|mp3|flac|pdf|epub)(?:$|\?)|/(?:login|signup|register|account|faq|rules|forum|comments?|users?|profile)(?:[/?.]|$)""")
 
+    /** A link address that looks like a .torrent download (when only the address is known). */
+    fun isTorrentHref(href: String): Boolean {
+        if (isMagnet(href) || href.startsWith("javascript:") || href.startsWith("#") || href.startsWith("mailto:")) return false
+        if (href.contains(".torrent", true) && !href.contains(".torrent.", true)) return true
+        return !NOT_TORRENT.containsMatchIn(href) && TORRENT_PATH.containsMatchIn(href)
+    }
+
     /** A link that downloads a .torrent file (directly or via the site's download script). */
     fun isTorrentLink(a: Node, href: String): Boolean {
         if (isMagnet(href) || href.startsWith("javascript:") || href.startsWith("#") || href.startsWith("mailto:")) return false

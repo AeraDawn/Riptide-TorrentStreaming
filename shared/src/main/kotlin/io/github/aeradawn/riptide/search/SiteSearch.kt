@@ -37,14 +37,20 @@ object SiteSearch {
         /** Optional cookie (logged-in private sites). */
         val cookie: String = "",
         val enabled: Boolean = true,
+        /** DEF: the community site definition's id (see [Definitions]). */
+        val definition: String = "",
+        /** DEF: your settings for it (JSON: username, password, API key, options…). */
+        val config: String = "",
     ) {
         fun toJson() = JSONObject().put("id", id).put("name", name).put("type", type).put("url", url)
             .put("detailPattern", detailPattern).put("cookie", cookie).put("enabled", enabled)
+            .put("definition", definition).put("config", config)
 
         companion object {
             fun from(j: JSONObject) = Site(
                 j.getString("id"), j.optString("name"), j.optString("type", "PAGE"), j.optString("url"),
                 j.optString("detailPattern"), j.optString("cookie"), j.optBoolean("enabled", true),
+                j.optString("definition"), j.optString("config"),
             )
         }
     }
@@ -93,7 +99,7 @@ object SiteSearch {
     }
 
     /** A response: status, body, the address it finally came from (after redirects), its type. */
-    class Fetched(val code: Int, val body: ByteArray, val finalUrl: String, val contentType: String?) {
+    class Fetched(val code: Int, val body: ByteArray, val finalUrl: String, val contentType: String?, val setCookies: String = "") {
         val text: String get() = body.decodeToString()
     }
 
@@ -104,8 +110,18 @@ object SiteSearch {
      * opened once in a real browser engine (see WebRenderer); its clearance is then reused for
      * ordinary requests to that site.
      */
-    fun fetchFull(url: String, cookie: String = "", useBrowser: Boolean = true): Fetched {
+    fun fetchFull(
+        url: String,
+        cookie: String = "",
+        useBrowser: Boolean = true,
+        method: String = "GET",
+        body: String? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): Fetched {
         var target = url
+        var verb = method
+        var payload = body
+        val received = LinkedHashMap<String, String>()
         val pass = Clearance.forUrl(url)
         val ua = pass?.userAgent ?: UA
         // The site's own cookies from a passed check, then yours (a login wins), then the bot-check
@@ -119,16 +135,32 @@ object SiteSearch {
             c.setRequestProperty("User-Agent", ua)
             c.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7")
             c.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-            if (cookies.isNotBlank()) c.setRequestProperty("Cookie", cookies)
+            val jar = Cookies.merge(cookies, received.entries.joinToString("; ") { "${it.key}=${it.value}" })
+            if (jar.isNotBlank()) c.setRequestProperty("Cookie", jar)
+            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+            if (verb != "GET") {
+                c.requestMethod = verb
+                if (payload != null) {
+                    c.doOutput = true
+                    if (headers.keys.none { it.equals("Content-Type", true) }) c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                    c.outputStream.use { it.write(payload!!.toByteArray()) }
+                }
+            }
             try {
                 val code = try { c.responseCode } catch (e: Exception) {
                     note("GET $target → failed: ${e.javaClass.simpleName}: ${e.message}")
                     throw e
                 }
+                // Cookies the site sets (logins) are kept along the way and handed back.
+                c.headerFields.entries.filter { it.key.equals("Set-Cookie", true) }.flatMap { it.value }.forEach { sc ->
+                    val kv = sc.substringBefore(';')
+                    if ('=' in kv) received[kv.substringBefore('=').trim()] = kv.substringAfter('=').trim()
+                }
                 if (code in 300..399) {
                     val loc = c.getHeaderField("Location").orEmpty()
+                    if (code != 307 && code != 308) { verb = "GET"; payload = null }
                     note("GET $target → $code redirect to ${loc.take(120)}")
-                    if (loc.startsWith("magnet:")) return Fetched(299, loc.toByteArray(), target, null)
+                    if (loc.startsWith("magnet:")) return Fetched(299, loc.toByteArray(), target, null, received.entries.joinToString("; ") { "${it.key}=${it.value}" })
                     target = URL(URL(target), loc).toString()
                     return@repeat
                 }
@@ -149,7 +181,7 @@ object SiteSearch {
                     Regex("(?i)/(check|checking|verify|challenge)[a-z]*(\\.html?|\\.php)?([?/]|$)").containsMatchIn(URL(target).path + "?")) {
                     browserFetch(url, cookies, pass?.userAgent)?.let { return it }
                 }
-                return Fetched(code, body, target, c.contentType)
+                return Fetched(code, body, target, c.contentType, received.entries.joinToString("; ") { "${it.key}=${it.value}" })
             } finally {
                 c.disconnect()
             }
@@ -243,6 +275,8 @@ object SiteSearch {
             "JSON" -> json(site, query)
             "RSS" -> rss(site, query)
             "JS" -> pageResults(site, query, render = true)
+            "DEF" -> Cardigann.search(site, query)
+            "PICKED" -> Picked.search(site, query)
             "LIST" -> listResults(site, query)
             else -> pageResults(site, query)
         }
@@ -258,7 +292,7 @@ object SiteSearch {
     suspend fun searchOrRepair(site: Site, query: String): List<TorrentSearch.Result> = try {
         search(site, query)
     } catch (e: NotFound) {
-        if (site.type == "ARCHIVE" || !repaired.add(site.id)) throw e
+        if (site.type == "ARCHIVE" || site.type == "DEF" || !repaired.add(site.id)) throw e
         val origin = runCatching { URL(site.url).let { "${it.protocol}://${it.authority}/" } }.getOrNull() ?: throw e
         io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "${site.name}: ${site.url} doesn't exist any more; looking for its new search address…")
         val d = SiteDetector.detect(origin, query, site.cookie)

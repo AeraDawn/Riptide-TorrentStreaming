@@ -13,6 +13,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
 
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.TouchApp
 
 import androidx.compose.material.icons.rounded.Add
 
@@ -139,6 +140,8 @@ internal fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
                     "DETAILS" -> "Search page + detail pages"
                     "JS" -> "Search page (read with a browser engine)"
                     "LIST" -> "List of torrents (searched by name)"
+                    "DEF" -> "Community site description" + (site.definition.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")
+                    "PICKED" -> "Results pointed out by you"
                     else -> "Search page with magnet links"
                 } + if (site.cookie.isNotBlank()) " · logged in" else "", site.enabled) { on ->
                     save(sites.map { if (it.id == site.id) it.copy(enabled = on) else it })
@@ -158,7 +161,10 @@ internal fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
             }
         }
     }
-    GhostButton("Add a site", Icons.Rounded.Add, Modifier.fillMaxWidth()) {
+    var catalog by remember { mutableStateOf(false) }
+    GradientButton("Choose from the community list", Modifier.fillMaxWidth(), icon = Icons.Rounded.Public) { catalog = true }
+    if (catalog) SiteCatalog(onAdd = { site -> save(sites + site); catalog = false }, onDismiss = { catalog = false })
+    GhostButton("Add another site", Icons.Rounded.Add, Modifier.fillMaxWidth()) {
         editing = io.github.aeradawn.riptide.search.SiteSearch.Site(java.util.UUID.randomUUID().toString().take(8), "", "RSS", "")
     }
     editing?.let { site ->
@@ -241,6 +247,44 @@ internal fun SiteEditor(
                         detecting = false
                     }
                 }
+                // Sites no automatic setup gets right: show it a result.
+                var pickAt by remember { mutableStateOf<String?>(null) }
+                GhostButton("Or point at a result on the site", Icons.Rounded.TouchApp, Modifier.fillMaxWidth()) {
+                    pickAt = address.ifBlank { url }.let { a -> if (a.startsWith("http")) a else "https://$a" }.substringBefore("{query}")
+                }
+                pickAt?.let { start ->
+                    ResultPicker(start, testWord.trim()) { json ->
+                        pickAt = null
+                        if (json == null) return@ResultPicker
+                        detecting = true
+                        scope.launch {
+                            val spec = io.github.aeradawn.riptide.search.Picked.Spec.from(json)
+                            val tpl = spec?.let { io.github.aeradawn.riptide.search.SiteDetector.templated(it.pageUrl, testWord.trim()) }
+                            if (spec == null || tpl == null || "{query}" !in tpl) {
+                                report = listOf("Search the site for “${testWord.trim()}” first, then pick a result on the results page (the address needs your search in it).")
+                                found = 0
+                            } else {
+                                val nm = runCatching { java.net.URL(tpl).host.removePrefix("www.").substringBefore('.').replaceFirstChar { it.uppercase() } }.getOrDefault("Site")
+                                var picked = io.github.aeradawn.riptide.search.SiteSearch.Site(site.id, nm, "PICKED", tpl, io.github.aeradawn.riptide.search.Picked.pattern(spec, false), cookie)
+                                var n = runCatching { io.github.aeradawn.riptide.search.SiteSearch.search(picked, testWord.trim()).size }.getOrDefault(0)
+                                if (n == 0 && io.github.aeradawn.riptide.search.WebRenderer.available) {
+                                    val js = picked.copy(detailPattern = io.github.aeradawn.riptide.search.Picked.pattern(spec, true))
+                                    val nj = runCatching { io.github.aeradawn.riptide.search.SiteSearch.search(js, testWord.trim()).size }.getOrDefault(0)
+                                    if (nj > 0) { picked = js; n = nj }
+                                }
+                                name = picked.name; type = picked.type; url = picked.url; pattern = picked.detailPattern
+                                report = listOf(
+                                    "You picked “${spec.sample}” (${spec.rows} results like it on that page).",
+                                    if (n > 0) "Test search found $n result${if (n == 1) "" else "s"} read that way." else "Results were picked, but reading them again found no magnet or .torrent links; you can still save it and try.",
+                                )
+                                found = n
+                                manual = true
+                            }
+                            detecting = false
+                        }
+                    }
+                }
+                Hint("Private tracker? Paste the RSS or Torznab feed address from its RSS page (it contains your key) as the site address: it needs no cookie and doesn't expire.")
                 report.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = if (found != null && found!! > 0 && it == report.last()) Palette.Mint else Palette.TextDim) }
                 if (requests.isNotEmpty()) {
                     LinkText(if (showRequests) "Hide diagnostics" else "Show diagnostics (${requests.size} requests)") { showRequests = !showRequests }

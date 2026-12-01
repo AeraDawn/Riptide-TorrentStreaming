@@ -66,6 +66,8 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
     var query by remember { mutableStateOf(initialQuery) }
     var results by remember { mutableStateOf<List<TorrentSearch.Result>?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0 to 0) }
+    var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var addError by remember { mutableStateOf<String?>(null) }
     var sort by remember { mutableStateOf(ResultSort.SEEDERS) }
@@ -77,9 +79,18 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
 
     fun run() {
         if (query.isBlank() || !TorrentSearch.configured) return
-        loading = true; error = null; indexerFilter = null
-        scope.launch {
-            try { results = TorrentSearch.search(query) } catch (e: Exception) { error = e.message ?: e.toString() }
+        searchJob?.cancel()
+        loading = true; error = null; indexerFilter = null; results = null; progress = 0 to 0
+        val q = query
+        searchJob = scope.launch {
+            // Results show as each site answers; the rest keep arriving below.
+            try {
+                results = TorrentSearch.search(
+                    q,
+                    onPartial = { rs -> scope.launch { if (rs.isNotEmpty() || results != null) results = rs } },
+                    onProgress = { d, t -> scope.launch { progress = d to t } },
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (results.isNullOrEmpty()) error = e.message ?: e.toString() }
             loading = false
         }
     }
@@ -137,14 +148,31 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                     items(list.map { it.indexer }.distinct().sorted()) { ix -> Chip(ix, selected = indexerFilter == ix) { indexerFilter = ix } }
                 }
             }
-            AnimatedContent(Triple(loading, error, list), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "results") { (busy, err, res) ->
+            if (loading && !list.isNullOrEmpty()) {
+                val (d, t) = progress
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { if (t > 0) d.toFloat() / t else 0f },
+                    color = Palette.Coral, trackColor = Palette.glass(0.08f),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+            // Cross-fade between states only, not on every batch of new results.
+            val phase = when {
+                loading && list.isNullOrEmpty() -> 0
+                error != null -> 1
+                list == null -> 2
+                list.isEmpty() -> 3
+                else -> 4
+            }
+            AnimatedContent(phase, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "results") { ph ->
+                val busy = ph == 0; val err = error; val res = list
                 when {
                     busy -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = Palette.Coral)
                     }
-                    err != null -> Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(20.dp))
-                    res == null -> Text("Search your sites, then tap a result to add it to your library.", color = Palette.TextDim, modifier = Modifier.padding(20.dp))
-                    res.isEmpty() -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ph == 1 && err != null -> Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(20.dp))
+                    res == null || ph == 2 -> Text("Search your sites, then tap a result to add it to your library.", color = Palette.TextDim, modifier = Modifier.padding(20.dp))
+                    res.isEmpty() || ph == 3 -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("No results. Try fewer words, or check which sites are switched on in settings.", color = Palette.TextDim)
                         TorrentSearch.lastProblems.forEach { Text(it, color = Palette.Amber, style = MaterialTheme.typography.bodySmall) }
                     }
@@ -160,13 +188,13 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             item {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("${shown.size} result${if (shown.size == 1) "" else "s"}", style = MaterialTheme.typography.labelMedium, color = Palette.TextFaint)
+                                    Text("${shown.size} result${if (shown.size == 1) "" else "s"}" + (if (loading) " so far, ${progress.first} of ${progress.second} sites answered…" else ""), style = MaterialTheme.typography.labelMedium, color = Palette.TextFaint)
                                     TorrentSearch.lastProblems.forEach { Text(it, color = Palette.Amber, style = MaterialTheme.typography.bodySmall) }
                                     addError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                                     if (added.isNotEmpty()) Text("${added.size} added to your library", color = Palette.Mint, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
-                            itemsIndexed(shown, key = { i, r -> "$i:${r.indexer}:${r.title}" }) { i, r ->
+                            itemsIndexed(shown, key = { i, r -> "${r.indexer}:${r.title}:${r.magnet?.hashCode() ?: i}" }) { i, r ->
                                 ResultRow(r, "${r.indexer}:${r.title}" in adding, "${r.indexer}:${r.title}" in added, Modifier.entrance(i)) {
                                     val key = "${r.indexer}:${r.title}"
                                     if (key in adding || key in added) return@ResultRow

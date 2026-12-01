@@ -142,6 +142,20 @@ internal class Cdp private constructor(private val process: Process, private val
         return out.distinct()
     }
 
+    /** The payload of the latest call to a page binding [name] (Runtime.addBinding), if any since last asked. */
+    fun takeBinding(name: String): String? {
+        var found: String? = null
+        val keep = mutableListOf<JSONObject>()
+        while (true) {
+            val e = listener.events.poll() ?: break
+            val p = e.optJSONObject("params")
+            if (e.optString("method") == "Runtime.bindingCalled" && p?.optString("name") == name) found = p.optString("payload")
+            else keep += e
+        }
+        keep.takeLast(2_000).forEach(listener.events::offer)
+        return found
+    }
+
     fun eval(session: String, expression: String): Any? =
         call("Runtime.evaluate", JSONObject().put("expression", expression).put("returnByValue", true), session)
             .optJSONObject("result")?.opt("value")

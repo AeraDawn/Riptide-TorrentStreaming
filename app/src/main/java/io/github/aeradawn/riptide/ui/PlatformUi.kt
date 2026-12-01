@@ -168,3 +168,56 @@ internal fun PermissionsSetup() {
         }
     }
 }
+
+/**
+ * Pointing at a result: the site opens in a browser; you search it, press "Pick a result", then
+ * tap one result's title. [onPicked] gets what was picked (JSON, see Picked.Spec), or null.
+ */
+@android.annotation.SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+@Composable
+internal fun ResultPicker(start: String, testWord: String, onPicked: (String?) -> Unit) {
+    var armed by remember { mutableStateOf(false) }
+    var web by remember { mutableStateOf<android.webkit.WebView?>(null) }
+    val main = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    val inject = "window.__riptidePick = function (s) { RiptidePicker.pick(s); };\n" + io.github.aeradawn.riptide.search.Picked.SCRIPT
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { onPicked(null) },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(Modifier.fillMaxSize().background(Palette.Sheet)) {
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircleIconButton(Icons.Rounded.Close, "Cancel") { onPicked(null) }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    if (armed) "Now tap a result's title" else "Search the site for “$testWord”, then press Pick",
+                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 2,
+                )
+                GradientButton(if (armed) "Tap a title…" else "Pick a result", enabled = !armed) {
+                    armed = true
+                    web?.evaluateJavascript(inject + "\nwindow.__riptideArm();", null)
+                }
+            }
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    android.webkit.WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        addJavascriptInterface(object {
+                            @android.webkit.JavascriptInterface
+                            fun pick(json: String) { main.post { onPicked(json) } }
+                        }, "RiptidePicker")
+                        webViewClient = object : android.webkit.WebViewClient() {
+                            override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                                view?.evaluateJavascript(inject + if (armed) "\nwindow.__riptideArm();" else "", null)
+                            }
+                        }
+                        loadUrl(start)
+                        web = this
+                    }
+                },
+                modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding(),
+            )
+        }
+    }
+}

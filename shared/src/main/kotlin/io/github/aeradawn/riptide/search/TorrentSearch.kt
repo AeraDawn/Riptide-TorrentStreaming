@@ -5,6 +5,7 @@ import io.github.aeradawn.riptide.Settings
 import io.github.aeradawn.riptide.sync.Http
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -71,30 +72,52 @@ object TorrentSearch {
         }.sortedBy { it.name.lowercase() }
     }
 
-    /** Searches every enabled site at once (and Jackett/Prowlarr, if set up). */
-    suspend fun search(query: String): List<Result> = withContext(Dispatchers.IO) {
+    /**
+     * Searches every enabled site at once (and Jackett/Prowlarr, if set up). [onPartial] gets the
+     * results gathered so far each time a site answers, so they can be shown as they come in;
+     * [onProgress] gets (sites done, sites asked).
+     */
+    suspend fun search(
+        query: String,
+        onPartial: (List<Result>) -> Unit = {},
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+    ): List<Result> = withContext(Dispatchers.IO) {
         val problems = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val all = kotlinx.coroutines.coroutineScope {
-            val direct = SiteSearch.sites().filter { it.enabled }.map { site ->
-                async<List<Result>> {
-                    kotlinx.coroutines.withTimeoutOrNull(45_000) {
+        val gathered = mutableListOf<Result>()
+        val lock = Any()
+        val sites = SiteSearch.sites().filter { it.enabled }
+        val total = sites.size + if (bridgeConfigured) 1 else 0
+        var done = 0
+        onProgress(0, total)
+        fun arrived(rs: List<Result>) {
+            val snapshot = synchronized(lock) { gathered += rs; done++; lastProblems = problems.toList(); tidy(gathered.toList()) to done }
+            onProgress(snapshot.second, total)
+            onPartial(snapshot.first)
+        }
+        kotlinx.coroutines.coroutineScope {
+            sites.forEach { site ->
+                launch {
+                    val rs = kotlinx.coroutines.withTimeoutOrNull(45_000) {
                         runCatching { SiteSearch.searchOrRepair(site, query) }.onFailure { problems += "${site.name}: ${it.message}" }.getOrDefault(emptyList())
                     } ?: emptyList<Result>().also { problems += "${site.name}: took too long" }
+                    arrived(rs)
                 }
             }
-            val bridge: kotlinx.coroutines.Deferred<List<Result>>? = if (bridgeConfigured) async {
-                runCatching { searchBridge(query) }.onFailure { problems += "${if (prowlarr) "Prowlarr" else "Jackett"}: ${it.message}" }.getOrDefault(emptyList())
-            } else null
-            val jobs: List<kotlinx.coroutines.Deferred<List<Result>>> = direct + listOfNotNull(bridge)
-            jobs.awaitAll().flatten()
+            if (bridgeConfigured) launch {
+                arrived(runCatching { searchBridge(query) }.onFailure { problems += "${if (prowlarr) "Prowlarr" else "Jackett"}: ${it.message}" }.getOrDefault(emptyList()))
+            }
         }
         lastProblems = problems.toList()
+        synchronized(lock) { tidy(gathered.toList()) }
+    }
+
+    /** Filters (seeders, video only, adult), drops duplicates and sorts by seeders. */
+    private fun tidy(all: List<Result>): List<Result> =
         all.filter { it.seeders < 0 || it.seeders >= s.searchMinSeeders || it.seeders == 0 && s.searchMinSeeders <= 1 }
             .filter { !s.searchVideoOnly || it.isVideo != false }
             .filter { !s.hideAdult || !AdultFilter.isAdult(it) }
             .distinctBy { (it.magnet?.let { m -> Regex("btih:([^&]+)", RegexOption.IGNORE_CASE).find(m)?.groupValues?.get(1)?.lowercase() }) ?: (it.indexer + it.title) }
             .sortedByDescending { it.seeders }
-    }
 
     private suspend fun searchBridge(query: String): List<Result> = withContext(Dispatchers.IO) {
         val off = disabled()

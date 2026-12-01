@@ -74,6 +74,9 @@ val libtorrent4j = "2.1.0-39"
 val media3 = "1.9.0"
 
 dependencies {
+    // Community torrent-site definitions (YAML) and the HTML they're read with.
+    implementation("org.yaml:snakeyaml:2.3")
+    implementation("org.jsoup:jsoup:1.18.3")
     // BitTorrent engine (libtorrent via JNI) + native libs per ABI
     implementation("org.libtorrent4j:libtorrent4j:$libtorrent4j")
     implementation("org.libtorrent4j:libtorrent4j-android-arm:$libtorrent4j")

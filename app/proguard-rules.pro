@@ -10,3 +10,8 @@
 
 -dontwarn javax.annotation.**
 -dontwarn org.slf4j.**
+
+# SnakeYAML (site definitions) refers to java.beans, which Android doesn't have; it isn't used.
+-dontwarn java.beans.**
+-keep class org.yaml.snakeyaml.** { *; }
+-dontwarn org.jspecify.annotations.**

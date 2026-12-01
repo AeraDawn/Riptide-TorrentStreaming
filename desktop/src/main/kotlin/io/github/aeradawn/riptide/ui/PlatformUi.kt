@@ -139,3 +139,70 @@ fun ModalCard(onDismiss: () -> Unit, width: androidx.compose.ui.unit.Dp = 520.dp
         ) { content() }
     }
 }
+
+/**
+ * Pointing at a result: the site opens in a separate Edge/Chrome window; you search it, press
+ * "Pick a result" here, then click one result's title there. [onPicked] gets what was picked
+ * (JSON, see Picked.Spec), or null.
+ */
+@Composable
+internal fun ResultPicker(start: String, testWord: String, onPicked: (String?) -> Unit) {
+    var cdp by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<io.github.aeradawn.riptide.search.Cdp?>(null) }
+    var tab by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var error by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var armed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val script = io.github.aeradawn.riptide.search.Picked.SCRIPT
+    androidx.compose.runtime.LaunchedEffect(start) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val c = io.github.aeradawn.riptide.search.Cdp.launch(java.io.File(io.github.aeradawn.riptide.Platform.dataDir, "login-browser"), headless = false, startUrl = start)
+                val (_, session) = c.firstTab() ?: error("no browser tab")
+                c.call("Runtime.enable", session = session)
+                c.call("Page.enable", session = session)
+                c.call("Runtime.addBinding", org.json.JSONObject().put("name", "__riptidePick"), session)
+                c.call("Page.addScriptToEvaluateOnNewDocument", org.json.JSONObject().put("source", script), session)
+                runCatching { c.eval(session, script) }
+                cdp = c; tab = session
+            }.onFailure { error = it.message }
+        }
+    }
+    // Wait for the click in the browser.
+    androidx.compose.runtime.LaunchedEffect(armed) {
+        if (!armed) return@LaunchedEffect
+        while (true) {
+            val got = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { cdp?.takeBinding("__riptidePick") }
+            if (got != null) { onPicked(got); break }
+            kotlinx.coroutines.delay(300)
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { cdp?.let { c -> Thread { c.close() }.start() } } }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { onPicked(null) },
+        containerColor = Palette.Sheet,
+        title = { androidx.compose.material3.Text("Point at a result") },
+        text = {
+            androidx.compose.material3.Text(
+                error?.let { "Couldn't open the browser: $it" } ?: when {
+                    cdp == null -> "Opening a browser window…"
+                    !armed -> "In the browser window, search the site for “$testWord”. When the results show, press Pick a result here."
+                    else -> "Now click one result's title in the browser window."
+                },
+                color = Palette.TextDim,
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = cdp != null && !armed, onClick = {
+                val c = cdp ?: return@TextButton
+                armed = true
+                Thread {
+                    runCatching {
+                        val (_, session) = c.firstTab() ?: return@Thread
+                        runCatching { c.call("Runtime.addBinding", org.json.JSONObject().put("name", "__riptidePick"), session) }
+                        c.eval(session, script + "\nwindow.__riptideArm();")
+                    }
+                }.start()
+            }) { androidx.compose.material3.Text(if (armed) "Waiting for your click…" else "Pick a result", color = Palette.Coral) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { onPicked(null) }) { androidx.compose.material3.Text("Cancel", color = Palette.TextDim) } },
+    )
+}

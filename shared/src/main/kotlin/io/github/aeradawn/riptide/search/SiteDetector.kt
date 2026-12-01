@@ -95,6 +95,19 @@ internal object SiteDetector {
             leads += Lead(Site(id, "", if (Regex("(?i)rss|feed|xml|torznab").containsMatchIn(it)) "RSS" else "PAGE", it), 120, "the address you gave")
         }
 
+        // 0b. A pasted feed (private trackers give one with your key): Torznab APIs take
+        // t=search&q=…; plain RSS feeds may accept q=, and can always be searched by name.
+        if (Regex("(?i)rss|feed|\\.xml|torznab|/api\\b|passkey|apikey|rsskey|torrent_pass|authkey").containsMatchIn(raw)) {
+            val sep = if ('?' in raw) "&" else "?"
+            if (Regex("(?i)/api\\b|torznab").containsMatchIn(raw)) {
+                val base0 = raw.replace(Regex("([?&])(t|q)=[^&]*"), "$1").replace(Regex("[?&]+$"), "").replace("?&", "?")
+                leads += Lead(Site(id, "", "RSS", base0 + (if ('?' in base0) "&" else "?") + "t=search&q={query}"), 130, "the Torznab feed you gave")
+            }
+            leads += Lead(Site(id, "", "RSS", raw + sep + "q={query}"), 115, "the feed you gave")
+            leads += Lead(Site(id, "", "RSS", raw + sep + "search={query}"), 114, "the feed you gave")
+            leads += Lead(Site(id, "", "LIST", raw), 110, "the feed you gave (searched by name)")
+        }
+
         // 1. The site itself (falling back to plain http, and to the site's root).
         val first = listOf(raw, raw.replaceFirst("https://", "http://"), runCatching { URL(raw).let { "${it.protocol}://${it.authority}/" } }.getOrNull())
             .filterNotNull().distinct().firstNotNullOfOrNull { u -> runCatching { SiteSearch.fetchFull(u, cookie) }.getOrNull()?.takeIf { it.code < 400 } }
