@@ -44,7 +44,6 @@ object Vlc {
             "--no-video-title-show",
             "--no-snapshot-preview",
             "--no-osd",
-            "--quiet",
             "--network-caching=${(s.bufferSeconds.coerceIn(1, 30) * 1000).coerceAtMost(5000)}",
             "--freetype-rel-fontsize=$rel",
             "--freetype-color=$color",
@@ -62,6 +61,7 @@ object Vlc {
             "SHADOW", "RAISED", "DEPRESSED" -> listOf("--freetype-outline-thickness=0", "--freetype-shadow-opacity=200", "--freetype-shadow-color=$edgeColor", "--freetype-shadow-distance=0.06")
             else -> listOf("--freetype-outline-thickness=4", "--freetype-outline-color=$edgeColor", "--freetype-outline-opacity=255", "--freetype-shadow-opacity=0")
         }
+        if (!s.verboseLog) list += "--quiet"
         if (forConverter) list += listOf("--sout-keep", "--no-sout-display")
         return list.toTypedArray()
     }

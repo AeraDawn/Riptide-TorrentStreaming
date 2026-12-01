@@ -587,6 +587,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                 SettingsSection.ADVANCED -> {
                     Group("Troubleshooting") {
                         Toggle("Show diagnostics", "Adds a diagnostics button to the library.", s.showDiagnostics) { s = s.copy(showDiagnostics = it) }
+                        Toggle("Verbose log", "Logs everything for debugging: every torrent event, every read the player makes and the player's own messages, also saved to a log file (Diagnostics → Log file). Slower and uses some storage; turn it off when you're done. Applies to videos opened after saving.", s.verboseLog) { s = s.copy(verboseLog = it) }
                         NavRow("Open diagnostics", "Live log of what the torrent engine is doing") { leave(onDiagnostics) }
                     }
                     Group("Reset") {

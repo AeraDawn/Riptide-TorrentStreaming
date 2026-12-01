@@ -11,12 +11,14 @@ import java.net.URI
 enum class Encryption { PREFER, REQUIRE, OFF }
 
 /** libtorrent alert categories: error, peer, port mapping, storage, tracker, status, performance, piece progress. */
+/** Verbose log: every category except per-peer protocol chatter, per-block progress and uploads. */
+private val VERBOSE_ALERT_MASK = (0..22).filter { it != 11 && it != 15 }.fold(0) { m, b -> m or (1 shl b) }
 private const val ALERT_MASK = (1 shl 0) or (1 shl 1) or (1 shl 2) or (1 shl 3) or (1 shl 4) or
     (1 shl 6) or (1 shl 9) or (1 shl 22)
 
 data class AppSettings(
     // ---- Appearance ----
-    /** DARK, LIGHT or BLACK (pure black for OLED). Independent of the phone's setting. */
+    /** Colour theme (a key of the themes in ui/Theme.kt). */
     val themeMode: String = "AERO",
     /** LIGHT, DARK or BLACK (pure black for OLED), for any theme. */
     val brightness: String = "DARK",
@@ -150,6 +152,8 @@ data class AppSettings(
 
     // ---- Advanced ----
     val showDiagnostics: Boolean = false,
+    /** Log everything (every libtorrent event, every read, player internals) for debugging. */
+    val verboseLog: Boolean = false,
 ) {
     val storageLimitBytes: Long get() = storageLimitGb.toLong() * 1024 * 1024 * 1024
     val dhtOn get() = enableDht && !privateOnlyMode
@@ -178,7 +182,7 @@ data class AppSettings(
 
         // Alert categories: error, peer, port mapping, storage, tracker, status,
         // performance warnings, piece progress (needed for tracker messages and PIECE_FINISHED).
-        sp.setInteger(settings_pack.int_types.alert_mask.swigValue(), ALERT_MASK)
+        sp.setInteger(settings_pack.int_types.alert_mask.swigValue(), if (verboseLog) VERBOSE_ALERT_MASK else ALERT_MASK)
 
         sp.setInteger(settings_pack.int_types.upload_rate_limit.swigValue(), uploadLimitKBps * 1024)
         sp.setInteger(settings_pack.int_types.download_rate_limit.swigValue(), downloadLimitKBps * 1024)
@@ -227,7 +231,7 @@ data class AppSettings(
         put("keepSeeding", keepSeeding); put("seedRatio", seedRatio.toDouble()); put("seedHours", seedHours)
         put("deleteAfterSeeding", deleteAfterSeeding)
         put("omdbKey", omdbKey); put("autoMatch", autoMatch); put("autoRemoveDuplicates", autoRemoveDuplicates); put("storageLimitGb", storageLimitGb)
-        put("showDiagnostics", showDiagnostics)
+        put("showDiagnostics", showDiagnostics); put("verboseLog", verboseLog)
     }.toString()
 
     companion object {
@@ -328,6 +332,7 @@ data class AppSettings(
                 autoRemoveDuplicates = j.optBoolean("autoRemoveDuplicates", d.autoRemoveDuplicates),
                 storageLimitGb = j.optInt("storageLimitGb", d.storageLimitGb),
                 showDiagnostics = j.optBoolean("showDiagnostics", d.showDiagnostics),
+                verboseLog = j.optBoolean("verboseLog", d.verboseLog),
             )
         }
     }

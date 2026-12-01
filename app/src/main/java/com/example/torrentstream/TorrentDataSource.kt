@@ -45,6 +45,8 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
             virtualLength - position
         }
         stream.seekTo(realOffset(position))
+        TorrentEngine.debug("SOURCE") { "open ${dataSpec.uri.lastPathSegment} at $position len=${dataSpec.length} → $bytesRemaining (virtual ${virtualLength}, patch=${patch != null})" }
+        opened = System.currentTimeMillis(); readTotal = 0
 
         transferStarted(dataSpec)
         return bytesRemaining
@@ -81,6 +83,7 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
         }
 
         position += read
+        readTotal += read
         bytesRemaining -= read
         bytesTransferred(read)
         return read
@@ -93,7 +96,11 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
 
     override fun getUri(): Uri? = uri
 
+    private var opened = 0L
+    private var readTotal = 0L
+
     override fun close() {
+        if (!closed) TorrentEngine.debug("SOURCE") { "close at $position after ${readTotal}B in ${System.currentTimeMillis() - opened}ms" }
         closed = true
         try {
             raf?.close()

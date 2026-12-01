@@ -61,8 +61,10 @@ class PlayerController {
 
     /** The small part of a player the UI reads directly (times in ms). */
     inner class Facade {
-        val currentPosition: Long get() = if (released) 0 else runCatching { mp.status().time() }.getOrDefault(0L).coerceAtLeast(0)
-        val duration: Long get() = if (released) 0 else runCatching { mp.status().length() }.getOrDefault(0L).coerceAtLeast(0)
+        // Read from a background poller: a libVLC call can block while VLC waits on the network,
+        // and on the UI thread that froze the whole window.
+        val currentPosition: Long get() = if (released) 0 else polledTime
+        val duration: Long get() = if (released) 0 else polledLength
         /** How far playback can go without waiting on the network (from the downloaded pieces). */
         val bufferedPosition: Long get() {
             val s = stats ?: return currentPosition
@@ -70,9 +72,64 @@ class PlayerController {
             if (len <= 0 || duration <= 0) return currentPosition
             return (currentPosition + duration * (s.bufferedAheadBytes.toDouble() / len)).toLong().coerceAtMost(duration)
         }
-        val isPlaying: Boolean get() = !released && runCatching { mp.status().isPlaying }.getOrDefault(false)
-        fun play() { if (!released) { if (playbackState == PState.ENDED) restartAt(0) else mp.controls().play() } }
-        fun pause() { if (!released) mp.controls().setPause(true) }
+        val isPlaying: Boolean get() = !released && polledPlaying
+        fun play() { if (!released) { if (playbackState == PState.ENDED) restartAt(0) else vlc("play") { mp.controls().play() } } }
+        fun pause() { if (!released) vlc("pause") { mp.controls().setPause(true) } }
+    }
+
+    @Volatile private var polledTime = 0L
+    @Volatile private var polledLength = 0L
+    @Volatile private var polledPlaying = false
+    private val vlcExec = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "vlc-control").apply { isDaemon = true } }
+    private var nativeLog: uk.co.caprica.vlcj.log.NativeLog? = null
+
+    /** Run a libVLC command off the UI thread (in order), noting slow ones. */
+    private fun vlc(what: String, block: () -> Unit) {
+        if (released) return
+        TorrentEngine.debug("PLAYER", "vlc: $what")
+        vlcExec.execute {
+            val t0 = System.currentTimeMillis()
+            runCatching { block() }.onFailure { TorrentEngine.note("PLAYER", "vlc $what failed: $it") }
+            val took = System.currentTimeMillis() - t0
+            if (took > 1000) TorrentEngine.note("PLAYER", "vlc $what took ${took}ms")
+        }
+    }
+
+    private fun startPoller() {
+        Thread({
+            var lastState = ""
+            while (!released) {
+                val t0 = System.currentTimeMillis()
+                runCatching {
+                    polledTime = mp.status().time().coerceAtLeast(0)
+                    polledLength = mp.status().length().coerceAtLeast(0)
+                    polledPlaying = mp.status().isPlaying
+                    if (TorrentEngine.verbose) {
+                        val st = "state=${mp.status().state()} playing=$polledPlaying time=$polledTime/$polledLength"
+                        if (st.substringBefore(" time") != lastState.substringBefore(" time") || (t0 / 1000) % 5 == 0L) {
+                            if (st != lastState) TorrentEngine.debug("PLAYER", st)
+                            lastState = st
+                        }
+                    }
+                }
+                val took = System.currentTimeMillis() - t0
+                if (took > 1500) TorrentEngine.note("PLAYER", "VLC status took ${took}ms (VLC busy or waiting on data)")
+                runCatching { Thread.sleep(200) }
+            }
+        }, "vlc-poller").apply { isDaemon = true }.start()
+    }
+
+    private fun startNativeLog() {
+        TorrentEngine.note("PLAYER", "libVLC ${runCatching { factory.application().version() }.getOrDefault("?")}")
+        if (!TorrentEngine.verbose) return
+        runCatching {
+            val log = factory.application().newLog()
+            log.setLevel(uk.co.caprica.vlcj.log.LogLevel.DEBUG)
+            log.addLogListener { level, module, _, _, name, _, _, message ->
+                TorrentEngine.debug("VLC", "[$level] ${module ?: name ?: ""}: $message")
+            }
+            nativeLog = log
+        }.onFailure { TorrentEngine.note("PLAYER", "VLC log unavailable: $it") }
     }
 
     var video by mutableStateOf<VideoEntity?>(null)
@@ -155,28 +212,39 @@ class PlayerController {
 
     init {
         mp.videoSurface().set(CallbackVideoSurface(formatCallback, renderCallback, true, VideoSurfaceAdapters.getVideoSurfaceAdapter()))
+        startNativeLog()
+        startPoller()
         mp.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
+            override fun opening(mediaPlayer: MediaPlayer) { TorrentEngine.debug("PLAYER", "event: opening") }
+            override fun videoOutput(mediaPlayer: MediaPlayer, newCount: Int) { TorrentEngine.debug("PLAYER", "event: video outputs $newCount") }
+            override fun corked(mediaPlayer: MediaPlayer, corked: Boolean) { TorrentEngine.debug("PLAYER", "event: corked $corked") }
+            override fun elementaryStreamAdded(mediaPlayer: MediaPlayer, type: uk.co.caprica.vlcj.player.base.TrackType, id: Int) { TorrentEngine.debug("PLAYER", "event: stream added $type #$id") }
             override fun playing(mediaPlayer: MediaPlayer) = ui {
+                TorrentEngine.debug("PLAYER", "event: playing")
                 isPlaying = true
                 playbackState = PState.READY
                 tracksVersion++
-                pendingSeek?.let { pos -> pendingSeek = null; mp.controls().setTime(pos) }
+                pendingSeek?.let { pos -> pendingSeek = null; vlc("seek $pos") { mp.controls().setTime(pos) } }
                 applyPreferences()
             }
-            override fun paused(mediaPlayer: MediaPlayer) = ui { isPlaying = false }
-            override fun stopped(mediaPlayer: MediaPlayer) = ui { isPlaying = false }
+            override fun paused(mediaPlayer: MediaPlayer) = ui { TorrentEngine.debug("PLAYER", "event: paused"); isPlaying = false }
+            override fun stopped(mediaPlayer: MediaPlayer) = ui { TorrentEngine.debug("PLAYER", "event: stopped"); isPlaying = false }
             override fun finished(mediaPlayer: MediaPlayer) = ui {
+                TorrentEngine.note("PLAYER", "finished")
                 isPlaying = false
                 playbackState = PState.ENDED
                 saveProgress(ended = true)
             }
+            private var lastCache = -1
             override fun buffering(mediaPlayer: MediaPlayer, newCache: Float) = ui {
+                if (newCache.toInt() / 10 != lastCache / 10 || newCache >= 100f && lastCache < 100) { lastCache = newCache.toInt(); TorrentEngine.debug("PLAYER", "event: buffering ${newCache.toInt()}%") }
                 if (playbackState != PState.ENDED) playbackState = if (newCache < 100f) PState.BUFFERING else PState.READY
             }
             override fun error(mediaPlayer: MediaPlayer) = ui {
+                TorrentEngine.note("PLAYER", "VLC error event")
                 error = "Can't play this video.\nVLC couldn't decode it, or the download stopped."
             }
-            override fun lengthChanged(mediaPlayer: MediaPlayer, newLength: Long) = ui { tracksVersion++ }
+            override fun lengthChanged(mediaPlayer: MediaPlayer, newLength: Long) = ui { TorrentEngine.debug("PLAYER", "event: length $newLength"); tracksVersion++ }
         })
         scope.launch {
             while (isActive) {
@@ -230,8 +298,13 @@ class PlayerController {
         if (p.subtitleLanguage.isNotBlank()) options += ":sub-language=${p.subtitleLanguage.trim()}"
         if (ms > 0) options += ":start-time=${ms / 1000.0}"
         playbackState = PState.BUFFERING
-        mp.media().play(StreamServer.localUrlFor(s), *options.toTypedArray())
-        mp.audio().setVolume(volume)
+        val url = StreamServer.localUrlFor(s)
+        val vol = volume
+        TorrentEngine.note("PLAYER", "Opening ${s.fileName} at ${ms}ms ${options.joinToString(" ")}")
+        vlc("open") {
+            mp.media().play(url, *options.toTypedArray())
+            mp.audio().setVolume(vol)
+        }
     }
 
     /** Default speed, zoom and subtitle preference from Settings (once per screen). */
@@ -280,8 +353,8 @@ class PlayerController {
     fun togglePlay() {
         when {
             playbackState == PState.ENDED -> restartAt(0)
-            player.isPlaying -> mp.controls().setPause(true)
-            else -> mp.controls().play()
+            player.isPlaying -> vlc("pause") { mp.controls().setPause(true) }
+            else -> vlc("play") { mp.controls().play() }
         }
     }
 
@@ -293,7 +366,7 @@ class PlayerController {
     fun seekTo(ms: Long) {
         if (playbackState == PState.ENDED) { restartAt(ms); return }
         if (!player.isPlaying && playbackState == PState.BUFFERING && player.duration <= 0) pendingSeek = ms
-        else mp.controls().setTime(ms)
+        else { polledTime = ms; vlc("seek $ms") { mp.controls().setTime(ms) } }
     }
 
     fun changeSpeed(value: Float) {
@@ -385,7 +458,10 @@ class PlayerController {
         scope.cancel()
         val p = mp
         val f = factory
+        val log = nativeLog
+        vlcExec.shutdown()
         Thread({
+            runCatching { log?.release() }
             runCatching { p.controls().stop() }
             runCatching { p.release() }
             runCatching { f.release() }

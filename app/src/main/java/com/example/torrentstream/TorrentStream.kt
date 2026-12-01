@@ -78,6 +78,7 @@ class TorrentStream(
     /** Called when the player opens the stream at a position (start or seek). */
     fun seekTo(position: Long) {
         readPosition = position
+        TorrentEngine.debug("STREAM") { "seek to $position (piece ${pieceAt(position)}), window $windowStart..$windowEnd" }
         if (complete()) return
         // Already reading from here (the player reopens at the same place, e.g. after reading
         // a header): keep the deadlines that are set.
@@ -200,6 +201,19 @@ class TorrentStream(
     }.getOrDefault(false)
 
     /** True once every piece of this file is downloaded. */
+    /** One line for the verbose log: where reading is, and what's downloaded around it. */
+    fun debugState(): String {
+        if (released || !handle.isValid) return "stream $fileName: released"
+        val p = pieceAt(readPosition)
+        var have = 0
+        var firstMissing = -1
+        for (i in p..min(lastPiece, p + windowPieces - 1)) {
+            if (handle.havePiece(i)) have++ else if (firstMissing < 0) firstMissing = i
+        }
+        return "stream $fileName: read=$readPosition/$length piece=$p window=$windowStart..$windowEnd have=$have/$windowPieces firstMissing=$firstMissing " +
+            "head=${(firstPiece..min(lastPiece, firstPiece + headPieces - 1)).count { handle.havePiece(it) }}/$headPieces tail=${handle.havePiece(lastPiece)} complete=$completeCached"
+    }
+
     fun isComplete(): Boolean = completeCached || (!released && handle.isValid && (firstPiece..lastPiece).all { handle.havePiece(it) })
 
     /**

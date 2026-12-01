@@ -43,10 +43,13 @@ import kotlinx.coroutines.withContext
 @Composable
 fun DiagnosticsScreen(onClose: () -> Unit) {
     var text by remember { mutableStateOf("Loading…") }
+    var shown by remember { mutableStateOf("Loading…") }
     val clipboard = LocalClipboardManager.current
     LaunchedEffect(Unit) {
         while (true) {
             text = withContext(Dispatchers.IO) { runCatching { TorrentEngine.diagnostics() }.getOrElse { it.toString() } }
+            // A verbose log runs to thousands of lines: show the latest, copy everything.
+            shown = text.lines().let { if (it.size > 600) "… (${it.size - 600} earlier lines: use Copy or the log file)\n" + it.takeLast(600).joinToString("\n") else text }
             delay(2000)
         }
     }
@@ -58,6 +61,11 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
             BackButton(onClick = onClose)
             Spacer(Modifier.width(12.dp))
             Text("Diagnostics", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            if (TorrentEngine.verbose) GhostButton("Log folder") {
+                com.example.torrentstream.VerboseLog.flush()
+                com.example.torrentstream.VerboseLog.dir?.let { com.example.torrentstream.Platform.openFolder(it.apply { mkdirs() }) }
+            }
+            Spacer(Modifier.width(8.dp))
             GradientButton("Copy", icon = Icons.Rounded.ContentCopy) { clipboard.setText(AnnotatedString(text)) }
         }
         Text("Passkeys are removed from this log, so it's safe to paste.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
@@ -71,7 +79,7 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
                 .horizontalScroll(rememberScrollState())
                 .padding(12.dp)
         ) {
-            Text(text, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = Palette.Text)
+            Text(shown, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = Palette.Text)
         }
     }
 }

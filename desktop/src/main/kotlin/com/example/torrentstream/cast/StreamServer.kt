@@ -1,5 +1,6 @@
 package com.example.torrentstream.cast
 
+import com.example.torrentstream.TorrentEngine
 import com.example.torrentstream.TorrentStream
 import java.io.BufferedInputStream
 import java.io.InputStream
@@ -43,7 +44,10 @@ object StreamServer {
         Thread({
             while (!s.isClosed) {
                 val client = runCatching { s.accept() }.getOrNull() ?: break
-                pool.execute { runCatching { handle(client) }; runCatching { client.close() } }
+                pool.execute {
+                    runCatching { handle(client) }.onFailure { TorrentEngine.debug("HTTP", "request failed: $it") }
+                    runCatching { client.close() }
+                }
             }
         }, "stream-server").apply { isDaemon = true }.start()
         return s.localPort
@@ -164,11 +168,15 @@ object StreamServer {
         val requestLine = readLine(input) ?: return
         val (method, path) = requestLine.split(' ').let { (it.getOrNull(0) ?: "") to (it.getOrNull(1) ?: "") }
         var range: String? = null
+        val headers = mutableListOf<String>()
         while (true) {
             val line = readLine(input) ?: break
             if (line.isEmpty()) break
+            headers += line
             if (line.startsWith("range:", ignoreCase = true)) range = line.substringAfter(':').trim()
         }
+        val who = "${socket.inetAddress.hostAddress}:${socket.port}"
+        TorrentEngine.debug("HTTP") { "$who → $method ${path.take(120)} | ${headers.joinToString(" | ").take(600)}" }
 
         // TV web players (Chromecast receivers) send CORS preflights before fetching.
         if (method.equals("OPTIONS", true)) {
@@ -217,9 +225,12 @@ object StreamServer {
             append("Connection: close\r\n\r\n")
         }
         out.write(header.toByteArray())
+        TorrentEngine.debug("HTTP") { "$who ← ${header.lineSequence().first()} bytes $start-$end/$total" }
         if (method.equals("HEAD", ignoreCase = true)) return
 
         s.seekTo(start)
+        val began = System.currentTimeMillis()
+        var ending = "done"
         val buf = ByteArray(64 * 1024)
         var pos = start
         var raf: RandomAccessFile? = null
@@ -230,13 +241,17 @@ object StreamServer {
                 val f = raf ?: RandomAccessFile(s.file, "r").also { raf = it }
                 f.seek(pos)
                 val n = f.read(buf, 0, available)
-                if (n <= 0) break
+                if (n <= 0) { ending = "read returned $n at $pos"; break }
                 out.write(buf, 0, n)
                 pos += n
             }
             out.flush()
+        } catch (e: Exception) {
+            ending = e.javaClass.simpleName + ": " + e.message
+            throw e
         } finally {
             runCatching { raf?.close() }
+            TorrentEngine.debug("HTTP") { "$who closed after ${pos - start}B in ${System.currentTimeMillis() - began}ms ($ending)" }
         }
     }
 }

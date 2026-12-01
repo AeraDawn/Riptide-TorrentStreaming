@@ -74,6 +74,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
 
     init {
+        if (TorrentEngine.verbose) player.addAnalyticsListener(VerbosePlayerLog)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -706,4 +707,31 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         activity.window.attributes = attrs
         return attrs.screenBrightness
     }
+}
+
+/** With Verbose log on: what ExoPlayer is doing (states, loads, decoders, errors). */
+@UnstableApi
+private object VerbosePlayerLog : androidx.media3.exoplayer.analytics.AnalyticsListener {
+    private fun d(msg: String) = TorrentEngine.debug("PLAYER", msg)
+    private fun at(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime) = "@${t.currentPlaybackPositionMs}ms"
+    override fun onPlaybackStateChanged(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, state: Int) =
+        d("state ${when (state) { Player.STATE_IDLE -> "idle"; Player.STATE_BUFFERING -> "buffering"; Player.STATE_READY -> "ready"; else -> "ended" }} ${at(t)}")
+    override fun onIsPlayingChanged(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, isPlaying: Boolean) = d("playing=$isPlaying ${at(t)}")
+    override fun onIsLoadingChanged(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, isLoading: Boolean) = d("loading=$isLoading ${at(t)} buffered=${t.totalBufferedDurationMs}ms")
+    override fun onLoadError(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) =
+        d("load error ${at(t)}: $error (canceled=$wasCanceled)")
+    override fun onPlayerError(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, error: androidx.media3.common.PlaybackException) =
+        d("player error ${at(t)}: ${error.errorCodeName} ${error.message} cause=${error.cause}")
+    override fun onVideoDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) =
+        d("video decoder $decoderName (${initializationDurationMs}ms)")
+    override fun onAudioDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) =
+        d("audio decoder $decoderName (${initializationDurationMs}ms)")
+    override fun onVideoInputFormatChanged(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, format: androidx.media3.common.Format, decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?) =
+        d("video format ${androidx.media3.common.Format.toLogString(format)}")
+    override fun onAudioInputFormatChanged(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, format: androidx.media3.common.Format, decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?) =
+        d("audio format ${androidx.media3.common.Format.toLogString(format)}")
+    override fun onDroppedVideoFrames(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) = d("dropped $droppedFrames frames in ${elapsedMs}ms ${at(t)}")
+    override fun onAudioUnderrun(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) = d("audio underrun ${at(t)}")
+    override fun onPositionDiscontinuity(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) =
+        d("jump ${oldPosition.positionMs}→${newPosition.positionMs}ms reason=$reason")
 }

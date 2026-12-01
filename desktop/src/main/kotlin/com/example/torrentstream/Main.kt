@@ -130,6 +130,10 @@ fun main(args: Array<String>) {
     if (Settings.current.autoMatch) Library.matchAllPending(onlyNew = true)
     TorrentEngine.init()
     Updater.onLaunch()
+    TorrentEngine.note("APP", "Riptide ${com.example.torrentstream.ui.AppVersion.name.ifBlank { "dev" }} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}, ${Runtime.getRuntime().availableProcessors()} CPUs${if (Settings.current.verboseLog) ", verbose log on" else ""}")
+    VerboseLog.watchUiThread({ javax.swing.SwingUtilities.invokeLater(it) }) {
+        Thread.getAllStackTraces().keys.firstOrNull { it.name.startsWith("AWT-EventQueue") }
+    }
     if ((Settings.current.keepSeeding || Settings.current.passiveSeeding || runCatching { DownloadPins.hashes().isNotEmpty() }.getOrDefault(false)) && !CrashLog.previousRunCrashed) SeedService.start()
     SingleInstance.listen { handleArgs(it) }
     handleArgs(args.toList())

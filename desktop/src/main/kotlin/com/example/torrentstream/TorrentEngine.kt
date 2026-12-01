@@ -66,6 +66,8 @@ object TorrentEngine {
 
     fun init() {
         saveDir = Platform.downloadsRoot
+        VerboseLog.dir = File(Platform.dataDir, "logs")
+        startHeartbeat()
         LifetimeStats.start(File(saveDir.absoluteFile.parentFile ?: saveDir, "lifetime-stats.json")) {
             runCatching { session.totalDownload() to session.totalUpload() }.getOrDefault(0L to 0L)
         }
@@ -76,8 +78,12 @@ object TorrentEngine {
                 val type = alert.type()
                 if (type == AlertType.PIECE_FINISHED) {
                     pieceLock.withLock { pieceFinished.signalAll() }
-                    return
+                    if (!verbose) return
                 }
+                if (verbose) {
+                    log(type.name, runCatching { alert.message() }.getOrDefault(""))
+                    if (type != AlertType.TRACKER_ANNOUNCE && type != AlertType.TRACKER_REPLY && type != AlertType.TRACKER_WARNING && type != AlertType.TRACKER_ERROR) return
+                } else {
                 // Per-block and per-peer chatter would push everything useful out of the log.
                 if (type.name.startsWith("BLOCK_") || type.name.startsWith("PEER_LOG") ||
                     type == AlertType.UNWANTED_BLOCK || type == AlertType.PEER_SNUBBED || type == AlertType.PEER_UNSNUBBED ||
@@ -86,6 +92,7 @@ object TorrentEngine {
                     type == AlertType.STATE_UPDATE || type == AlertType.SESSION_STATS
                 ) return
                 log(type.name, runCatching { alert.message() }.getOrDefault(""))
+                }
                 when (type) {
                     AlertType.TRACKER_ANNOUNCE,
                     AlertType.TRACKER_REPLY,
@@ -136,9 +143,54 @@ object TorrentEngine {
     /** Add a line to the diagnostics log from elsewhere in the app (casting, conversion). */
     fun note(tag: String, message: String) = log(tag, message)
 
-    private fun log(tag: String, message: String) = synchronized(events) {
-        events.addLast("${timeFormat.format(Date())} $tag: ${maskIps(redactPasskeys(message)).take(400)}")
-        while (events.size > 300) events.removeFirst()
+    private fun log(tag: String, message: String) {
+        val v = verbose
+        val line = "${(if (v) verboseTime else timeFormat).format(Date())} $tag: ${maskIps(redactPasskeys(message)).take(if (v || tag == "FREEZE") 4000 else 400)}"
+        synchronized(events) {
+            events.addLast(line)
+            val cap = if (v) 5000 else 300
+            while (events.size > cap) events.removeFirst()
+        }
+        if (v) VerboseLog.write(line)
+    }
+
+    /** Settings → Advanced → Verbose log: every event, read and player detail goes in the log. */
+    val verbose: Boolean get() = Settings.current.verboseLog
+    private val verboseTime = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+
+    /** A detail only worth logging with Verbose log on. */
+    fun debug(tag: String, message: String) { if (verbose) log(tag, message) }
+    fun debug(tag: String, message: () -> String) { if (verbose) log(tag, message()) }
+
+    /** Reflection for details whose libtorrent4j API differs between versions (logging only). */
+    private fun call(o: Any?, name: String, vararg args: Any?): Any? = runCatching {
+        o!!.javaClass.methods.first { it.name == name && it.parameterCount == args.size }.invoke(o, *args)
+    }.getOrNull()
+    private fun flag(st: Any, name: String): Any? = runCatching {
+        call(call(call(st, "flags"), "and_", org.libtorrent4j.TorrentFlags::class.java.getField(name).get(null)), "nonZero")
+    }.getOrNull()
+
+    /** Every few seconds with Verbose log on: what the session and the current stream are doing. */
+    private fun startHeartbeat() {
+        Thread({
+            while (true) {
+                runCatching { Thread.sleep(5000) }
+                if (!verbose || !started.get()) continue
+                runCatching {
+                    val ss = session.stats()
+                    log("HEARTBEAT", "session down=${call(session, "downloadRate")}B/s up=${call(session, "uploadRate")}B/s dhtNodes=${ss.dhtNodes()} torrents=${managed.size}")
+                    for ((hash, th) in managedTorrents()) {
+                        val st = th.status()
+                        log("HEARTBEAT", "${hash.take(8)} state=${st.state()} paused=${flag(st, "PAUSED")} auto=${flag(st, "AUTO_MANAGED")} seq=${flag(st, "SEQUENTIAL_DOWNLOAD")} " +
+                            "progress=${"%.4f".format(st.progress())} " +
+                            "down=${st.downloadRate()} up=${st.uploadRate()} peers=${st.numPeers()} seeds=${st.numSeeds()} connects=${call(st, "numConnections")} " +
+                            "wanted=${st.totalWanted()} wantedDone=${st.totalWantedDone()} pieces=${st.numPieces()} error=${call(call(st, "errorCode"), "message")}")
+                    }
+                    currentStream?.let { log("HEARTBEAT", it.debugState()) }
+                }.onFailure { log("HEARTBEAT", "failed: $it") }
+                VerboseLog.flush()
+            }
+        }, "log-heartbeat").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
     }
 
     fun diagnostics(): String = buildString {
@@ -373,7 +425,22 @@ object TorrentEngine {
 
     /** Block the calling (player loader) thread until [piece] is downloaded and verified. */
     internal fun awaitPiece(handle: TorrentHandle, piece: Int, isClosed: () -> Boolean) {
+        if (handle.havePiece(piece)) return
+        val since = System.currentTimeMillis()
+        var reported = since
+        debug("STREAM", "waiting for piece $piece on ${Thread.currentThread().name}")
+        try { awaitPieceLoop(handle, piece, isClosed, since) { now -> if (verbose && now - reported >= 3000) { reported = now; true } else false } }
+        finally { debug("STREAM") { "piece $piece wait over after ${System.currentTimeMillis() - since}ms (have=${runCatching { handle.havePiece(piece) }.getOrDefault(false)})" } }
+    }
+
+    private inline fun awaitPieceLoop(handle: TorrentHandle, piece: Int, isClosed: () -> Boolean, since: Long, report: (Long) -> Boolean) {
         while (!handle.havePiece(piece)) {
+            val now = System.currentTimeMillis()
+            if (report(now)) {
+                val st = runCatching { handle.status() }.getOrNull()
+                val dl = (call(handle, "pieceAvailability") as? IntArray)?.getOrNull(piece)
+                log("STREAM", "still waiting for piece $piece after ${now - since}ms: state=${st?.state()} down=${st?.downloadRate()} peers=${st?.numPeers()} availability=$dl prio=${call(handle, "piecePriority", piece)}")
+            }
             if (isClosed() || Thread.currentThread().isInterrupted) {
                 throw InterruptedIOException("Stream closed while waiting for piece $piece")
             }
