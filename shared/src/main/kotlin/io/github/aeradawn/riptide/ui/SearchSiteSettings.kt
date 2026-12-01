@@ -100,8 +100,13 @@ internal fun SearchSites(s: AppSettings, onChange: (AppSettings) -> Unit) {
 internal fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
     val sites = io.github.aeradawn.riptide.search.SiteSearch.sites(s.searchSites)
     var editing by remember { mutableStateOf<io.github.aeradawn.riptide.search.SiteSearch.Site?>(null) }
-    fun save(list: List<io.github.aeradawn.riptide.search.SiteSearch.Site>) =
-        onChange(s.copy(searchSites = io.github.aeradawn.riptide.search.SiteSearch.encode(list)))
+    // Site changes are saved straight away (not only with the page's Save), so a site added
+    // here is kept even when leaving settings without saving the rest.
+    fun save(list: List<io.github.aeradawn.riptide.search.SiteSearch.Site>) {
+        val encoded = io.github.aeradawn.riptide.search.SiteSearch.encode(list)
+        onChange(s.copy(searchSites = encoded))
+        io.github.aeradawn.riptide.Settings.update(io.github.aeradawn.riptide.Settings.current.copy(searchSites = encoded))
+    }
     fun move(index: Int, by: Int) {
         val to = index + by
         if (to !in sites.indices) return

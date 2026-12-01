@@ -199,13 +199,14 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
     var port by portState
 
     fun draft() = s.copy(listenPort = port.toIntOrNull()?.coerceIn(0, 65535) ?: 0)
-    val dirty = draft() != saved
+    // Search sites save themselves as they change (see SiteList), so they never count as unsaved.
+    val dirty = draft().copy(searchSites = saved.searchSites) != saved
     var pendingExit by remember { mutableStateOf<(() -> Unit)?>(null) }
     val confirmResetState = remember { mutableStateOf(false) }
     var confirmReset by confirmResetState
 
     fun save() {
-        val next = draft()
+        val next = draft().copy(searchSites = Settings.current.searchSites) // saved as they change
         Settings.update(next)
         if (next.omdbKey.isNotBlank() && next.omdbKey != saved.omdbKey) Library.refreshAll()
         saved = next
