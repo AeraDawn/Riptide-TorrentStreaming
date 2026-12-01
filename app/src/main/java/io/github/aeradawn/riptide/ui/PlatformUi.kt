@@ -3,6 +3,8 @@ package io.github.aeradawn.riptide.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
@@ -85,7 +87,7 @@ internal fun LoginBrowser(start: String, onDone: (String) -> Unit, onCancel: () 
     ) {
         Column(Modifier.fillMaxSize().background(Palette.Sheet)) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircleIconButton(androidx.compose.material.icons.Icons.Rounded.Close, "Cancel", onClick = onCancel)
+                CircleIconButton(Icons.Rounded.Close, "Cancel", onClick = onCancel)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("Log in, then tap Use this login", style = MaterialTheme.typography.titleSmall, maxLines = 1)
