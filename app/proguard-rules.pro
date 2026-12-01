@@ -6,7 +6,7 @@
 -keep class androidx.media3.decoder.ffmpeg.** { *; }
 
 # The app's own code is small; keep it whole (Room, reflection on SessionParams, crash traces).
--keep class com.example.torrentstream.** { *; }
+-keep class io.github.aeradawn.riptide.** { *; }
 
 -dontwarn javax.annotation.**
 -dontwarn org.slf4j.**

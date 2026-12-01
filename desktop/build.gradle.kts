@@ -7,7 +7,7 @@ plugins {
     id("org.jetbrains.compose") version "1.7.3"
 }
 
-group = "com.example.torrentstream"
+group = "io.github.aeradawn.riptide"
 // MSI versions must be MAJOR.MINOR.BUILD with BUILD <= 65535.
 val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt().coerceIn(1, 65535)
 val appVersion = rootProject.file("../VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "1.0"
@@ -63,7 +63,7 @@ tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(ex
 
 compose.desktop {
     application {
-        mainClass = "com.example.torrentstream.MainKt"
+        mainClass = "io.github.aeradawn.riptide.MainKt"
         jvmArgs += listOf(
             "-Xmx1g",
             "-Djava.library.path=\$APPDIR/resources",

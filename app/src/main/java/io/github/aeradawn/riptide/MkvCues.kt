@@ -1,0 +1,168 @@
+package io.github.aeradawn.riptide
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Some MKV files have no seek index (no "Cues"), so players can only play them from the start:
+ * skipping jumps back to the beginning. For a fully downloaded MKV, this builds the index by
+ * reading each cluster's start time, and serves the file with that index slipped in just
+ * before the first cluster: a virtual file that seeks normally. The real file is untouched.
+ */
+object MkvCues {
+    /** How to present the virtual file: [insertAt] in the original is where [cues] go. */
+    class Patch(
+        val insertAt: Long,
+        val cues: ByteArray,
+        /** Bytes to overwrite in the header (the Segment's size), at an original offset. */
+        val headerPatchAt: Long,
+        val headerPatch: ByteArray,
+        val clusters: Int,
+    ) {
+        val extra get() = cues.size.toLong()
+    }
+
+    private val cache = ConcurrentHashMap<String, Patch?>()
+
+    private const val ID_SEGMENT = 0x18538067L
+    private const val ID_SEEKHEAD = 0x114D9B74L
+    private const val ID_SEEK = 0x4DBBL
+    private const val ID_SEEK_ID = 0x53ABL
+    private const val ID_CUES = 0x1C53BB6BL
+    private const val ID_CLUSTER = 0x1F43B675L
+    private const val ID_TIMECODE = 0xE7L
+
+    /** Returns a patch if [file] is a complete MKV without a usable index; null otherwise. */
+    fun patchFor(file: File, complete: Boolean): Patch? {
+        if (!complete || !file.name.endsWith(".mkv", true) && !file.name.endsWith(".webm", true)) return null
+        val key = file.absolutePath + ":" + file.length()
+        if (cache.containsKey(key)) return cache[key]
+        val p = runCatching { build(file) }.onFailure { TorrentEngine.note("PLAYER", "Couldn't index ${file.name}: ${it.message}") }.getOrNull()
+        cache[key] = p
+        return p
+    }
+
+    private class Header(val id: Long, val size: Long, val headerLen: Int, val sizeLen: Int, val unknown: Boolean)
+
+    private fun readHeader(f: RandomAccessFile, at: Long): Header? {
+        if (at >= f.length()) return null
+        f.seek(at)
+        val first = f.read()
+        if (first <= 0) return null
+        var idLen = 1
+        while (idLen <= 4 && first and (0x80 shr (idLen - 1)) == 0) idLen++
+        if (idLen > 4) return null
+        var id = first.toLong()
+        repeat(idLen - 1) { id = (id shl 8) or f.read().toLong() }
+        val s0 = f.read()
+        if (s0 <= 0) return null
+        var sizeLen = 1
+        while (sizeLen <= 8 && s0 and (0x80 shr (sizeLen - 1)) == 0) sizeLen++
+        if (sizeLen > 8) return null
+        var size = (s0 and (0xFF shr sizeLen)).toLong()
+        var allOnes = size == (0xFF shr sizeLen).toLong()
+        repeat(sizeLen - 1) {
+            val b = f.read()
+            if (b != 0xFF) allOnes = false
+            size = (size shl 8) or b.toLong()
+        }
+        return Header(id, size, idLen + sizeLen, sizeLen, allOnes)
+    }
+
+    private fun readUInt(f: RandomAccessFile, at: Long, len: Long): Long {
+        f.seek(at)
+        var v = 0L
+        repeat(len.toInt().coerceAtMost(8)) { v = (v shl 8) or f.read().toLong() }
+        return v
+    }
+
+    private fun build(file: File): Patch? = RandomAccessFile(file, "r").use { f ->
+        val end = f.length()
+        // EBML header, then the Segment.
+        val ebml = readHeader(f, 0) ?: return null
+        val segAt = ebml.headerLen + ebml.size
+        val seg = readHeader(f, segAt) ?: return null
+        if (seg.id != ID_SEGMENT) return null
+        val dataStart = segAt + seg.headerLen
+        val segEnd = if (seg.unknown) end else minOf(end, dataStart + seg.size)
+
+        var hasCues = false
+        var seekHeadPointsToCues = false
+        var firstCluster = -1L
+        val clusters = ArrayList<Pair<Long, Long>>() // (timecode, offset in file)
+        var at = dataStart
+        while (at < segEnd) {
+            val h = readHeader(f, at) ?: break
+            when (h.id) {
+                ID_CUES -> hasCues = true
+                ID_SEEKHEAD -> {
+                    var c = at + h.headerLen
+                    val ce = c + h.size
+                    while (c < ce) {
+                        val s = readHeader(f, c) ?: break
+                        if (s.id == ID_SEEK) {
+                            var d = c + s.headerLen
+                            val de = d + s.size
+                            while (d < de) {
+                                val e = readHeader(f, d) ?: break
+                                if (e.id == ID_SEEK_ID && readUInt(f, d + e.headerLen, e.size) == ID_CUES) seekHeadPointsToCues = true
+                                d += e.headerLen + e.size
+                            }
+                        }
+                        c += s.headerLen + s.size
+                    }
+                }
+                ID_CLUSTER -> {
+                    if (firstCluster < 0) firstCluster = at
+                    // The cluster's Timecode is (almost always) its first child.
+                    var c = at + h.headerLen
+                    val limit = c + 64
+                    while (c < limit) {
+                        val e = readHeader(f, c) ?: break
+                        if (e.id == ID_TIMECODE) { clusters += readUInt(f, c + e.headerLen, e.size) to at; break }
+                        c += e.headerLen + e.size
+                    }
+                }
+            }
+            if (h.unknown) break // can't skip an element of unknown size
+            at += h.headerLen + h.size
+        }
+        // An index the player can find already exists: nothing to do.
+        if (hasCues && seekHeadPointsToCues) return null
+        if (firstCluster < 0 || clusters.size < 2) return null
+
+        // Cues with fixed-width numbers, so their size doesn't depend on the positions inside.
+        fun vint8(v: Long) = ByteArray(8).also { b -> b[0] = 0x01; for (i in 1..7) b[i] = (v shr (8 * (7 - i)) and 0xFF).toByte() }
+        fun uint8(v: Long) = ByteArray(8) { i -> (v shr (8 * (7 - i)) and 0xFF).toByte() }
+        fun el(id: ByteArray, body: ByteArray) = id + vint8(body.size.toLong()) + body
+        val idCuePoint = byteArrayOf(0xBB.toByte())
+        val idCueTime = byteArrayOf(0xB3.toByte())
+        val idTrackPos = byteArrayOf(0xB7.toByte())
+        val idCueTrack = byteArrayOf(0xF7.toByte())
+        val idClusterPos = byteArrayOf(0xF1.toByte())
+        val idCues = byteArrayOf(0x1C, 0x53, 0xBB.toByte(), 0x6B)
+        fun cuePoint(time: Long, pos: Long) = el(idCuePoint, el(idCueTime, uint8(time)) + el(idTrackPos, el(idCueTrack, uint8(1)) + el(idClusterPos, uint8(pos))))
+        val pointLen = cuePoint(0, 0).size
+        val cuesLen = idCues.size + 8 + pointLen * clusters.size
+        val body = ByteArrayOutputStream(pointLen * clusters.size)
+        for ((time, offset) in clusters) {
+            // Positions are relative to the Segment's data; clusters sit after the new Cues.
+            body.write(cuePoint(time, offset + cuesLen - dataStart))
+        }
+        val cues = idCues + vint8(body.size().toLong()) + body.toByteArray()
+        check(cues.size == cuesLen)
+
+        // Grow the Segment's declared size by the inserted bytes (same field width).
+        val sizeAt = segAt + (seg.headerLen - seg.sizeLen)
+        val headerPatch = if (seg.unknown) ByteArray(0) else {
+            val newSize = seg.size + cuesLen
+            val w = seg.sizeLen
+            if (newSize >= (1L shl (7 * w)) - 1) return null
+            ByteArray(w) { i -> (newSize shr (8 * (w - 1 - i)) and 0xFF).toByte() }.also { it[0] = (it[0].toInt() or (0x80 shr (w - 1))).toByte() }
+        }
+        TorrentEngine.note("PLAYER", "${file.name} has no seek index; built one from ${clusters.size} clusters so skipping works")
+        Patch(firstCluster, cues, sizeAt, headerPatch, clusters.size)
+    }
+}

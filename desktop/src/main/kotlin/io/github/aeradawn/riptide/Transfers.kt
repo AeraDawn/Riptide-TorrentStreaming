@@ -1,0 +1,81 @@
+package io.github.aeradawn.riptide
+
+/** Live view of every torrent the app is downloading or seeding (Settings → Transfers). */
+object Transfers {
+    data class Transfer(
+        val hash: String,
+        val name: String,
+        val state: String,
+        /** Of the files being downloaded, 0..1. */
+        val progress: Float,
+        val downRate: Int,
+        val upRate: Int,
+        val downloaded: Long,
+        val wanted: Long,
+        val uploaded: Long,
+        val peers: Int,
+        val seeds: Int,
+        /** Seconds until downloaded, or null when not downloading. */
+        val etaSeconds: Long?,
+        val paused: Boolean,
+        val pinned: Boolean,
+        val streaming: Boolean,
+    ) {
+        val ratio: Double get() = if (downloaded > 0) uploaded.toDouble() / downloaded else 0.0
+        val finished: Boolean get() = wanted > 0 && downloaded >= wanted
+    }
+
+    /** Torrents paused from the Transfers screen. */
+    private val userPaused = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun list(): List<Transfer> {
+        val streaming = TorrentEngine.currentStream?.infoHash
+        return TorrentEngine.managedTorrents().mapNotNull { (hash, th) ->
+            val st = runCatching { th.status() }.getOrNull() ?: return@mapNotNull null
+            val wanted = st.totalWanted()
+            val done = st.totalWantedDone()
+            val down = st.downloadRate()
+            val paused = hash in userPaused || TorrentStore.isDone(hash)
+            Transfer(
+                hash = hash,
+                name = runCatching { st.name() }.getOrNull()?.ifBlank { null } ?: hash.take(8),
+                state = when {
+                    paused -> "Paused"
+                    hash == streaming && done < wanted -> "Streaming"
+                    else -> runCatching { st.state().name }.getOrDefault("").let { s ->
+                        when (s) {
+                            "DOWNLOADING" -> "Downloading"
+                            "SEEDING", "FINISHED" -> "Seeding"
+                            "CHECKING_FILES", "CHECKING_RESUME_DATA" -> "Checking"
+                            "DOWNLOADING_METADATA" -> "Getting info"
+                            else -> s.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
+                        }
+                    }
+                },
+                progress = if (wanted > 0) (done.toFloat() / wanted).coerceIn(0f, 1f) else 0f,
+                downRate = if (paused) 0 else down,
+                upRate = if (paused) 0 else st.uploadRate(),
+                downloaded = done,
+                wanted = wanted,
+                uploaded = maxOf(TorrentStore.uploaded(hash), st.totalUpload()),
+                peers = st.numPeers(),
+                seeds = st.numSeeds(),
+                etaSeconds = if (!paused && down > 0 && done < wanted) (wanted - done) / down else null,
+                paused = paused,
+                pinned = DownloadPins.isPinnedTorrent(hash),
+                streaming = hash == streaming,
+            )
+        }.sortedWith(compareByDescending<Transfer> { it.streaming }.thenByDescending { it.downRate + it.upRate }.thenBy { it.name.lowercase() })
+    }
+
+    fun pause(hash: String) {
+        userPaused += hash
+        TorrentEngine.managedTorrents()[hash]?.pause()
+    }
+
+    fun resume(hash: String) {
+        userPaused -= hash
+        TorrentStore.load(hash)?.let { t -> TorrentStore.files(hash).firstOrNull()?.toIntOrNull()?.let { TorrentStore.remember(t, it) } } // clears "done"
+        TorrentEngine.managedTorrents()[hash]?.resume()
+    }
+}

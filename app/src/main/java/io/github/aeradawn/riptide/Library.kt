@@ -1,0 +1,363 @@
+package io.github.aeradawn.riptide
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.room.Room
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+/** The library: torrents grouped into movies and shows, with metadata and watch progress. */
+object Library {
+    private lateinit var db: LibraryDb
+    val dao: LibraryDao get() = db.dao()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Media ids currently being looked up (for loading shimmer). */
+    val matching = MutableStateFlow<Set<Long>>(emptySet())
+
+    fun init(context: Context) {
+        db = Room.databaseBuilder(context, LibraryDb::class.java, "library.db")
+            .addMigrations(MIGRATION_1_2)
+            .fallbackToDestructiveMigration()
+            .build()
+    }
+
+    private const val MIN_EPISODE_BYTES = 30L * 1024 * 1024
+
+    /** Add a torrent to the library and return the movie/show it belongs to. */
+    suspend fun add(t: LoadedTorrent): Long = withContext(Dispatchers.IO) {
+        val hash = TorrentStore.hashOf(t.info)
+        val fs = t.info.files()
+        val files = (0 until fs.numFiles())
+            .map { Triple(it, fs.filePath(it), fs.fileSize(it)) }
+            .filter { (_, path, _) ->
+                NameParser.isVideo(path) && !path.contains("/.pad/") &&
+                    !Regex("""(?i)\bsample\b""").containsMatchIn(path.substringAfterLast('/'))
+            }
+        if (files.isEmpty()) throw IOException("This torrent doesn't contain any video files.")
+        TorrentStore.saveTorrent(t)
+
+        val torrentName = t.info.name()
+        val tp = NameParser.parse(torrentName)
+        val parsed = files.associateWith { NameParser.parse(it.second) }
+        val isShow = tp.season != null || parsed.values.any { it.episode != null && (it.season != null || files.size > 1) }
+        val kind = if (isShow) Kind.SHOW else Kind.MOVIE
+        val largest = files.maxBy { it.third }
+        val main = parsed.getValue(largest)
+        val title = tp.title.ifBlank { main.title }
+        val year = tp.year ?: main.year
+        val now = System.currentTimeMillis()
+
+        // Another season pack of a show already in the library joins that show.
+        val norm = NameParser.normalize(title)
+        val existing = dao.allMediaNow().firstOrNull {
+            it.kind == kind && (NameParser.normalize(it.detectedTitle) == norm || NameParser.normalize(it.title) == norm) &&
+                (kind == Kind.SHOW || year == null || it.year == null || it.year == year)
+        }
+        val mediaId = existing?.id ?: dao.insertMedia(
+            MediaEntity(kind = kind, title = title, detectedTitle = title, year = year, addedAt = now)
+        )
+
+        dao.upsertTorrent(TorrentEntity(hash, torrentName, t.info.totalSize(), TorrentEngine.isPrivate(t), now))
+        io.github.aeradawn.riptide.sync.SyncManager.requestSync(5_000)
+        val keep = if (isShow) files.filter { it.third >= MIN_EPISODE_BYTES || it == largest }
+        else files.filter { it.third >= largest.third / 4 }
+        dao.insertVideos(keep.map { f ->
+            val p = parsed.getValue(f)
+            VideoEntity(
+                infoHash = hash,
+                fileIndex = f.first,
+                path = f.second,
+                size = f.third,
+                mediaId = mediaId,
+                season = if (isShow) p.season ?: tp.season ?: (if (p.episode != null) 1 else null) else null,
+                episode = if (isShow) p.episode else null,
+            )
+        })
+
+        val knownId = existing?.imdbId
+        if (existing != null && knownId != null) {
+            scope.launch { runCatching { fetchEpisodes(existing.id, Metadata.details(knownId, existing.kind)) } }
+        } else if (Settings.current.autoMatch) {
+            scope.launch { autoMatch(mediaId) }
+        }
+        mediaId
+    }
+
+    /** Look up artwork and details by the detected title. */
+    suspend fun autoMatch(mediaId: Long): Boolean {
+        val m = dao.mediaNow(mediaId) ?: return false
+        matching.update { it + mediaId }
+        return try {
+            val best = Metadata.bestMatch(m.detectedTitle, m.kind, m.year)
+            if (best == null) {
+                dao.updateMedia(m.copy(matchState = MatchState.UNMATCHED))
+                false
+            } else {
+                applyMatch(mediaId, best.id, best.kind, manual = false)
+                true
+            }
+        } catch (e: Exception) {
+            false
+        } finally {
+            matching.update { it - mediaId }
+        }
+    }
+
+    /** Match items that haven't been identified. With [onlyNew], skip ones already tried. */
+    fun matchAllPending(onlyNew: Boolean = false) {
+        scope.launch {
+            dao.allMediaNow()
+                .filter { it.imdbId == null && (!onlyNew || it.matchState == MatchState.PENDING) }
+                .forEach { autoMatch(it.id) }
+        }
+    }
+
+    /** Re-fetch details and ratings for everything already matched. */
+    fun refreshAll() {
+        scope.launch {
+            dao.allMediaNow().forEach { m ->
+                val id = m.imdbId ?: return@forEach
+                matching.update { it + m.id }
+                runCatching { applyMatch(m.id, id, m.kind, manual = m.matchState == MatchState.MANUAL) }
+                matching.update { it - m.id }
+            }
+        }
+    }
+
+    /**
+     * Apply a match ([id] is an IMDb id). If another library item already has this match,
+     * the two are merged and the surviving id is returned.
+     */
+    suspend fun applyMatch(mediaId: Long, id: String, kind: String, manual: Boolean): Long = withContext(Dispatchers.IO) {
+        // Newly identified items can now pick up their watched state from the sync services.
+        io.github.aeradawn.riptide.sync.SyncManager.requestSync(15_000)
+        val d = Metadata.details(id, kind)
+        val r = runCatching { Metadata.ratings(id) }.getOrNull()
+        val m = dao.mediaNow(mediaId) ?: return@withContext mediaId
+        val updated = m.copy(
+            kind = kind,
+            imdbId = id,
+            title = d.title,
+            year = d.year ?: m.year,
+            overview = d.overview,
+            posterUrl = d.posterUrl,
+            backdropUrl = d.backdropUrl,
+            genres = d.genres.joinToString(","),
+            runtimeMin = d.runtimeMin,
+            trailerKey = d.trailerKey,
+            awards = d.awards,
+            imdbRating = r?.imdb ?: d.imdbRating,
+            rottenTomatoes = r?.rottenTomatoes ?: m.rottenTomatoes,
+            metacritic = r?.metacritic ?: m.metacritic,
+            matchState = if (manual) MatchState.MANUAL else MatchState.MATCHED,
+        )
+        val dup = dao.findByImdb(id, kind, mediaId)
+        val targetId = if (dup != null) {
+            dao.moveVideos(mediaId, dup.id)
+            dao.deleteMedia(mediaId)
+            dao.updateMedia(updated.copy(id = dup.id, addedAt = minOf(dup.addedAt, m.addedAt), lastPlayedAt = maxOf(dup.lastPlayedAt, m.lastPlayedAt)))
+            dup.id
+        } else {
+            dao.updateMedia(updated)
+            mediaId
+        }
+        if (kind == Kind.SHOW) fetchEpisodes(targetId, d)
+        targetId
+    }
+
+    private suspend fun fetchEpisodes(mediaId: Long, d: Metadata.Details) {
+        if (d.episodes.isEmpty()) return
+        dao.videosForNow(mediaId).filter { it.episode != null }.forEach { v ->
+            d.episodes.firstOrNull { it.season == (v.season ?: 1) && it.episode == v.episode }?.let { e ->
+                dao.updateVideo(v.copy(episodeTitle = e.title, episodeOverview = e.overview, stillUrl = e.stillUrl))
+            }
+        }
+    }
+
+    /** Remove a movie/show, its torrents (if nothing else uses them) and downloaded data. */
+    suspend fun remove(mediaId: Long) = withContext(Dispatchers.IO) {
+        val hashes = dao.videosForNow(mediaId).map { it.infoHash }.distinct()
+        dao.deleteVideosFor(mediaId)
+        dao.deleteMedia(mediaId)
+        for (hash in hashes) {
+            if (dao.videoCount(hash) == 0) {
+                TorrentEngine.deleteData(hash)
+                TorrentStore.deleteTorrentFile(hash)
+                dao.deleteTorrent(hash)
+            }
+        }
+        io.github.aeradawn.riptide.sync.SyncManager.requestSync()
+    }
+
+    /** Remove one torrent (removed on another device); drops shows/movies left with nothing. */
+    suspend fun removeTorrent(hash: String) = withContext(Dispatchers.IO) {
+        val mediaIds = dao.allVideosNow().filter { it.infoHash == hash }.map { it.mediaId }.distinct()
+        dao.deleteVideosOfTorrent(hash)
+        for (id in mediaIds) if (dao.videosForNow(id).isEmpty()) dao.deleteMedia(id)
+        TorrentEngine.deleteData(hash)
+        TorrentStore.deleteTorrentFile(hash)
+        dao.deleteTorrent(hash)
+    }
+
+    suspend fun saveProgress(video: VideoEntity, positionMs: Long, durationMs: Long, creditsStartMs: Long? = null) {
+        if (durationMs <= 0) return
+        val now = System.currentTimeMillis()
+        // Finished once the end credits start (when known), otherwise near the end.
+        val watched = if (creditsStartMs != null) positionMs >= creditsStartMs - 2_000 else positionMs >= durationMs * 0.92
+        dao.saveProgress(video.infoHash, video.fileIndex, if (watched) 0 else positionMs, durationMs, watched || video.watched, now)
+        dao.touchTorrent(video.infoHash, now)
+        dao.touchMedia(video.mediaId, now)
+        // Just finished: sync soon. Otherwise only resume points changed (Drive): no rush.
+        io.github.aeradawn.riptide.sync.SyncManager.requestSync(if (watched && !video.watched) 3_000 else 60_000)
+    }
+
+    /** Mark one video watched or not (and tell the sync services). */
+    suspend fun setWatched(video: VideoEntity, watched: Boolean) {
+        dao.setWatched(video.infoHash, video.fileIndex, watched)
+        io.github.aeradawn.riptide.sync.SyncManager.requestSync()
+    }
+
+    /** Mark every episode of a season watched or not. */
+    suspend fun setSeasonWatched(mediaId: Long, season: Int, watched: Boolean) {
+        dao.videosForNow(mediaId).filter { it.season == season && it.episode != null }
+            .forEach { dao.setWatched(it.infoHash, it.fileIndex, watched) }
+        io.github.aeradawn.riptide.sync.SyncManager.requestSync()
+    }
+
+    /** The video after [current] for the same show (next episode), if any. */
+    suspend fun nextAfter(current: VideoEntity): VideoEntity? {
+        if (current.episode == null) return null
+        // The next episode number (skipping other copies of this one), preferring the same torrent.
+        val all = dao.videosForNow(current.mediaId).filter { it.episode != null }
+        val after = all.filter { compareValuesBy(it, current, { it.season ?: 0 }, { it.episode }) > 0 }
+        val next = after.minWithOrNull(compareBy({ it.season ?: 0 }, { it.episode })) ?: return null
+        val copies = after.filter { it.season == next.season && it.episode == next.episode }
+        return copies.firstOrNull { it.infoHash == current.infoHash }
+            ?: Duplicates.keepers(copies, dao.allTorrentsNow()).values.firstOrNull() ?: next
+    }
+}
+
+/** Adding torrents from anywhere (button, shared magnet link, opened .torrent file). */
+object AddController {
+    sealed interface State {
+        data object Idle : State
+        data class Working(val message: String) : State
+        data class Failed(val message: String) : State
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val _state = MutableStateFlow<State>(State.Idle)
+    val state = _state.asStateFlow()
+
+    /** Emits the library id of each newly added item, so the UI can open it. */
+    private val _added = MutableSharedFlow<Long>(extraBufferCapacity = 4)
+    val added = _added.asSharedFlow()
+
+    fun reset() {
+        _state.value = State.Idle
+    }
+
+    fun addMagnet(link: String) {
+        val magnet = link.trim()
+        if (!magnet.startsWith("magnet:?")) {
+            _state.value = State.Failed("That doesn't look like a magnet link.")
+            return
+        }
+        run("Finding the torrent on the network…") { TorrentEngine.fetchMetadata(magnet) }
+    }
+
+    fun addFile(context: Context, uri: Uri) {
+        val app = context.applicationContext
+        run("Reading torrent file…") {
+            withContext(Dispatchers.IO) {
+                val bytes = app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IOException("Couldn't open the file.")
+                TorrentEngine.parseTorrentFile(bytes)
+            }
+        }
+    }
+
+    /** A .torrent fetched from somewhere else (e.g. torrent search). */
+    fun addBytes(bytes: ByteArray, label: String) {
+        run("Adding $label…") { withContext(Dispatchers.IO) { TorrentEngine.parseTorrentFile(bytes) } }
+    }
+
+    /**
+     * Adds in the background without opening the add sheet or the show page, so torrent search
+     * can keep adding. Waits until the torrent is in the library; returns its show/film id.
+     */
+    suspend fun addQuietly(magnet: String? = null, bytes: ByteArray? = null): Long {
+        val t = when {
+            bytes != null -> withContext(Dispatchers.IO) { TorrentEngine.parseTorrentFile(bytes) }
+            magnet != null && magnet.trim().startsWith("magnet:?") -> TorrentEngine.fetchMetadata(magnet.trim())
+            else -> throw IOException("That doesn't look like a torrent.")
+        }
+        val id = Library.add(t)
+        if (Settings.current.autoRemoveDuplicates) runCatching {
+            val plan = Duplicates.plan(id)
+            if (!plan.isEmpty) Duplicates.apply(plan)
+        }
+        return id
+    }
+
+    private fun run(message: String, load: suspend () -> LoadedTorrent) {
+        scope.launch {
+            _state.value = State.Working(message)
+            try {
+                val t = load()
+                _state.value = State.Working("Adding to your library…")
+                val id = Library.add(t)
+                if (Settings.current.autoRemoveDuplicates) runCatching {
+                    val plan = Duplicates.plan(id)
+                    if (!plan.isEmpty) Duplicates.apply(plan)
+                }
+                _state.value = State.Idle
+                _added.emit(id)
+            } catch (e: Exception) {
+                _state.value = State.Failed(e.message ?: e.toString())
+            }
+        }
+    }
+}
+
+/** Starting playback of a library video. */
+object Playback {
+    val preparing = MutableStateFlow<String?>(null) // "hash:index" being opened
+    val errors = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    fun play(context: Context, video: VideoEntity) {
+        val key = "${video.infoHash}:${video.fileIndex}"
+        if (preparing.value != null) return
+        val app = context.applicationContext
+        scope.launch {
+            preparing.value = key
+            try {
+                val t = withContext(Dispatchers.IO) { TorrentStore.load(video.infoHash) }
+                    ?: throw IOException("The .torrent file for this item is missing. Remove it and add it again.")
+                TorrentEngine.openStream(t, video.fileIndex)
+                if (Settings.current.keepSeeding) SeedService.start(app)
+                context.startActivity(
+                    Intent(context, PlayerActivity::class.java)
+                        .putExtra(PlayerActivity.EXTRA_HASH, video.infoHash)
+                        .putExtra(PlayerActivity.EXTRA_INDEX, video.fileIndex)
+                )
+            } catch (e: Exception) {
+                errors.emit(e.message ?: e.toString())
+            } finally {
+                preparing.value = null
+            }
+        }
+    }
+}

@@ -14,7 +14,7 @@ val appVersion = rootProject.file("../VERSION").takeIf { it.exists() }?.readText
 val keystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")?.takeIf { file(it).exists() }
 
 android {
-    namespace = "com.example.torrentstream"
+    namespace = "io.github.aeradawn.riptide"
     compileSdk = 36
 
     defaultConfig {

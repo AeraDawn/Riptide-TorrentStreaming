@@ -1,0 +1,57 @@
+package io.github.aeradawn.riptide
+
+import java.awt.Desktop
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
+import java.io.File
+import java.net.URI
+
+/** Where things live on Windows, and small desktop helpers used across the app. */
+object Platform {
+    /** %APPDATA%\TorrentStream (falls back to ~/.torrentstream elsewhere). */
+    val dataDir: File by lazy {
+        val base = System.getenv("APPDATA")?.let { File(it, "TorrentStream") } ?: File(System.getProperty("user.home"), ".torrentstream")
+        base.apply { mkdirs() }
+    }
+
+    /** Downloads live outside the roaming profile: %LOCALAPPDATA%\TorrentStream\downloads. */
+    val downloadsRoot: File by lazy {
+        val base = System.getenv("LOCALAPPDATA")?.let { File(it, "TorrentStream") } ?: dataDir
+        File(base, "downloads").apply { mkdirs() }
+    }
+
+    val cacheDir: File by lazy {
+        val base = System.getenv("LOCALAPPDATA")?.let { File(it, "TorrentStream") } ?: dataDir
+        File(base, "cache").apply { mkdirs() }
+    }
+
+    /** The app's install resources (bundled VLC, libtorrent DLL), or null when run from Gradle. */
+    val resourcesDir: File? by lazy {
+        System.getProperty("compose.application.resources.dir")?.let { File(it) }?.takeIf { it.isDirectory }
+            ?: File("resources/windows").takeIf { it.isDirectory }
+    }
+
+    val appVersion: String by lazy {
+        Platform::class.java.`package`?.implementationVersion ?: System.getProperty("jpackage.app-version") ?: "1.0"
+    }
+
+    fun openUrl(url: String) {
+        runCatching { Desktop.getDesktop().browse(URI(url)) }
+            .onFailure { runCatching { Runtime.getRuntime().exec(arrayOf("rundll32", "url.dll,FileProtocolHandler", url)) } }
+    }
+
+    fun openFolder(dir: File) {
+        runCatching { Desktop.getDesktop().open(dir) }
+    }
+
+    fun copy(text: String) {
+        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+        Toasts.show("Copied")
+    }
+}
+
+/** Small "toast" messages, shown at the bottom of the window. */
+object Toasts {
+    val current = kotlinx.coroutines.flow.MutableStateFlow<Pair<Long, String>?>(null)
+    fun show(message: String) { current.value = System.nanoTime() to message }
+}
