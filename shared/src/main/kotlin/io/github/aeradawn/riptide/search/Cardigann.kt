@@ -324,7 +324,11 @@ internal object Cardigann {
             val value = GoTemplate.render(v?.toString().orEmpty(), d)
             if (k == "\$raw") rawQuery = value else inputs[k] = value
         }
-        val headers = search.map("headers").mapValues { (_, v) -> GoTemplate.render(((v as? List<*>)?.firstOrNull() ?: v).toString(), d) }
+        val headers0 = search.map("headers").mapValues { (_, v) -> GoTemplate.render(((v as? List<*>)?.firstOrNull() ?: v).toString(), d) }
+        // A "cookie" header in the definition (site options like page size) joins the login cookie
+        // rather than replacing it.
+        headers0.entries.firstOrNull { it.key.equals("cookie", true) }?.let { cookie = Cookies.merge(it.value, cookie) }
+        val headers = headers0.filterKeys { !it.equals("cookie", true) }
         var url = abs(base, GoTemplate.render(p["path"]?.toString().orEmpty(), d))
         val qs = listOf(encode(inputs.filterValues { true }), rawQuery).filter { it.isNotBlank() }.joinToString("&")
         val body: String? = if (method == "POST") qs else null
@@ -339,7 +343,7 @@ internal object Cardigann {
         }
         if (f.code == 404) throw NotFound(404)
         if (f.code == 429) throw RateLimited()
-        if (f.code >= 400) throw IllegalStateException("answered with code ${f.code}")
+        if (f.code >= 400) throw IllegalStateException("answered with code ${f.code} (${method} ${url.take(160)})")
 
         val rowsSpec = search.map("rows")
         val fields = search.map("fields")
