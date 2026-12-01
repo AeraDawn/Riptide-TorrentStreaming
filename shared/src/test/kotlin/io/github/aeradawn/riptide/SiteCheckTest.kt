@@ -22,6 +22,8 @@ class SiteCheckTest {
         "https://academictorrents.com/browse.php?search=mnist" to "mnist",
         "www.archive.org" to "night of the living dead",
         "cdimage.debian.org/debian-cd/current/amd64/bt-dvd/" to "debian",
+        "torrent.ubuntu.com" to "ubuntu",
+        "www.linuxtracker.org/index.php?page=torrents&search=fedora" to "fedora",
     )
 
     @Test fun liveSites() {

@@ -232,7 +232,7 @@ object SiteSearch {
             "JSON" -> json(site, query)
             "RSS" -> rss(site, query)
             "JS" -> pageResults(site, query, render = true)
-            "LIST" -> pageResults(site, query).filter { r -> matchesAll(r.title, query) }
+            "LIST" -> listResults(site, query)
             else -> pageResults(site, query)
         }
     }
@@ -257,6 +257,16 @@ object SiteSearch {
         Settings.update(now.copy(searchSites = encode(sites(now.searchSites).map { if (it.id == site.id) updated else it })))
         io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "${site.name}: now searching ${updated.url} (${updated.type})")
         search(updated, query)
+    }
+
+    /** A page or feed that lists torrents without a search: keep the entries whose names match. */
+    private suspend fun listResults(site: Site, query: String): List<TorrentSearch.Result> {
+        val f = fetchFull(site.url, site.cookie)
+        if (f.code == 404 || f.code == 410) throw NotFound(f.code)
+        if (f.code >= 400) throw IllegalStateException("answered with code ${f.code}")
+        val head = f.text.take(600).trimStart()
+        val all = if (head.startsWith("<?xml") || head.contains("<rss") || head.contains("<feed")) rss(site, query) else pageResults(site, query)
+        return all.filter { matchesAll(it.title, query) }
     }
 
     /** Every word of [query] appears in [title] (for sites that only list torrents). */

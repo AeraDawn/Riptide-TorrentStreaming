@@ -60,4 +60,19 @@ class ResultParserTest {
         assertTrue(!ResultParser.looksLikeSiteName("Big Buck Bunny 1080p", "https://othersite.to/x", "https://a.org/"))
         assertTrue(!ResultParser.looksLikeSiteName("Details", "https://a.org/t/1", "https://a.org/"))
     }
+
+    @Test fun nameOnTheMagnetLinkWinsOverSourceSite() {
+        val html = """
+            <table>${(1..5).joinToString("") { i -> """
+              <tr data-id="$i"><td><a href="/browse/2000000/1">TV</a> / <a href="/browse/2001000/1">HD</a></td>
+                <td><a title="Some.Show.S01.1080p.WEB-GROUP$i ..." href="magnet:?xt=urn:btih:${"%040d".format(i)}&dn=Some.Show.S01.1080p.WEB-GROUP$i&tr=x">Some.Show.S01.1080p.WEB-GROUP$i ...</a>
+                  <a href="magnet:?xt=urn:btih:${"%040d".format(i)}&dn=Some.Show.S01.1080p.WEB-GROUP$i"></a></td>
+                <td>1.${i} GB</td><td>2025-11-0$i</td><td>${100 - i}</td><td>$i</td>
+                <td><a href="https://www.sourcesite.org/description.php?id=$i" target="_blank">Source Site</a></td></tr>""" }}
+            </table>
+        """.trimIndent()
+        val rows = ResultParser.parse(html, "https://aggregator.example/search/show/0/1/seeders", query = "some show")
+        assertEquals(5, rows.size)
+        assertTrue(rows.all { it.title.startsWith("Some.Show.S01.1080p.WEB-GROUP") && !it.title.endsWith("...") }, rows.map { it.title }.toString())
+    }
 }

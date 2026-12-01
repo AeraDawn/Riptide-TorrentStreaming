@@ -395,8 +395,11 @@ object ResultParser {
         // ---- Title and result page ----
         val links = row.descendants().filter { it.tag == "a" }.toList()
         val keyNodes = keys.map { it.node }.toSet()
+        // A magnet / .torrent link whose text is the release name (not "Magnet", an icon, …)
+        // counts as the title link too: some sites (aggregators) put the name right on it.
+        fun namedLink(a: Node) = a.text().trim().let { t -> t.length >= 10 && !Regex("(?i)^(magnet|download|torrent|get|dl)\\b").containsMatchIn(t) }
         val titleLink = keys.firstOrNull { it.kind == 2 }?.node ?: links
-            .filter { it !in keyNodes && hrefOf(it).let { h -> h.isNotEmpty() && !isMagnet(h) && !isTorrentLink(it, h) && !h.startsWith("#") } }
+            .filter { (it !in keyNodes || namedLink(it)) && hrefOf(it).let { h -> h.isNotEmpty() && !h.startsWith("#") && ((!isMagnet(h) && !isTorrentLink(it, h)) || namedLink(it)) } }
             .filter { a -> !Regex("""(?i)(user|profile|member|uploader|cat(egory)?[=/]|browse|genre|tag[s=/]|comment|imdb\.com|tmdb|search\?|sort=|order=|page=)""").containsMatchIn(hrefOf(a)) }
             // Aggregators link each result's source site too ("1337x.to", "Nyaa"): not a title.
             .filter { a -> !looksLikeSiteName(a.text(), hrefOf(a), baseUrl) }
@@ -412,6 +415,11 @@ object ResultParser {
             torrent?.let { fileNameOf(it) },
         ).firstOrNull()?.trim() ?: return null
         title = title.removePrefix("Download ").removeSuffix(" torrent").removeSuffix(" Torrent").trim()
+        // Shortened on the page ("Some.Long.Name ..."): the magnet's own name is the full one.
+        if (title.endsWith("...") || title.endsWith("…")) {
+            val stem = title.trimEnd('.', '…', ' ')
+            magnet?.let { magnetName(it) }?.takeIf { it.startsWith(stem, ignoreCase = true) }?.let { title = it }
+        }
         if (title.length < 2) return null
 
         // ---- Columns ----

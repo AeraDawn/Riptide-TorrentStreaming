@@ -142,7 +142,9 @@ internal object SiteDetector {
                 val u = abs(pageUrl, href) ?: return@forEach
                 templated(u, testWord)?.let { leads += Lead(Site(id, name, "RSS", it), 90 + bonus, "an RSS feed with search") }
                     ?: run {
-                        // A feed without search: many accept one anyway.
+                        // A feed without search: its items can still be searched by name.
+                        leads += Lead(Site(id, name, "LIST", u), 25 + bonus, "the site's RSS feed (searched by name)")
+                        // And many feeds accept a search anyway.
                         leads += Lead(Site(id, name, "RSS", u + (if ('?' in u) "&" else "?") + "q={query}"), 40 + bonus, "the site's RSS feed")
                         leads += Lead(Site(id, name, "RSS", u + (if ('?' in u) "&" else "?") + "search={query}"), 38 + bonus, "the site's RSS feed")
                     }
@@ -197,13 +199,14 @@ internal object SiteDetector {
             .map { it.groupValues[1] to it.groupValues[2] }
             .filter { (p, _) -> p.isNotBlank() && !p.endsWith(".js") && !p.endsWith(".css") }
             .distinct().take(8).toList()
+        val siteDomain = domainOf(base)
         val apiUrls = pathHits.flatMap { (p, param) ->
             when {
                 p.startsWith("//") -> listOf("https:$p")
                 p.startsWith("http") -> listOf(p)
                 else -> listOf(origin + (if (p.startsWith("/")) p else "/$p"))
             }.map { "$it?$param={query}" }
-        }.distinct().take(12)
+        }.distinct().filter { domainOf(it) == siteDomain }.take(12)
         if (apiUrls.isNotEmpty()) {
             log += "Found ${apiUrls.size} search address${if (apiUrls.size == 1) "" else "es"} in the site's scripts; testing them…"
             val hit = coroutineScope {
@@ -229,7 +232,7 @@ internal object SiteDetector {
         // site and tracker software (only reached when nothing better worked).
         for ((pageUrl, pageHtml) in listOf(raw to first.text, base to html).distinctBy { it.first }) {
             val rows = ResultParser.parse(pageHtml, pageUrl).count { it.magnet != null || it.torrentUrl != null }
-            if (rows >= 3) leads += Lead(Site(id, name, "LIST", pageUrl), 20, "a page listing $rows torrents")
+            if (rows >= 1) leads += Lead(Site(id, name, "LIST", pageUrl), if (rows >= 3) 20 else 12, "a page listing $rows torrent${if (rows == 1) "" else "s"}")
         }
         (listOf("/search?q={query}", "/?s={query}", "/search/{query}") + SiteSearch.TRACKER_PATHS.take(3))
             .forEach { leads += Lead(Site(id, name, "PAGE", origin + it), 10, "a common search address") }
