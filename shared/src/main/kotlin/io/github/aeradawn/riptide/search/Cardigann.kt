@@ -101,7 +101,7 @@ object Definitions {
     fun load(id: String): Map<String, Any?> = parsed.getOrPut(id) {
         val f = File(dir, "$id.yml")
         if (!f.isFile) throw IllegalStateException("No definition for $id (update the site list)")
-        org.yaml.snakeyaml.Yaml().load<Any?>(f.readText()) as? Map<String, Any?> ?: emptyMap()
+        yaml().load<Any?>(f.readText()) as? Map<String, Any?> ?: emptyMap()
     }
 
     /** A setting the site needs from you (username, password, cookie, API key, options…). */
@@ -434,3 +434,24 @@ internal object Cardigann {
         }
     }
 }
+
+/**
+ * YAML the way the definitions mean it: only plain numbers and true/false are typed, so values
+ * like "0_0" (a category) or "on" stay text (YAML 1.1 would read them as 0 and true).
+ */
+private class PlainResolver : org.yaml.snakeyaml.resolver.Resolver() {
+    override fun addImplicitResolvers() {
+        addImplicitResolver(org.yaml.snakeyaml.nodes.Tag.BOOL, java.util.regex.Pattern.compile("^(?:true|True|TRUE|false|False|FALSE)$"), "tTfF")
+        addImplicitResolver(org.yaml.snakeyaml.nodes.Tag.INT, java.util.regex.Pattern.compile("^[-+]?(?:0|[1-9][0-9]*)$"), "-+0123456789")
+        addImplicitResolver(org.yaml.snakeyaml.nodes.Tag.FLOAT, java.util.regex.Pattern.compile("^[-+]?[0-9]+\\.[0-9]+$"), "-+0123456789")
+        addImplicitResolver(org.yaml.snakeyaml.nodes.Tag.NULL, java.util.regex.Pattern.compile("^(?:~|null|Null|NULL|)$"), "~nN\u0000")
+        addImplicitResolver(org.yaml.snakeyaml.nodes.Tag.NULL, java.util.regex.Pattern.compile("^$"), null)
+    }
+}
+
+private fun yaml(): org.yaml.snakeyaml.Yaml {
+    val load = org.yaml.snakeyaml.LoaderOptions().apply { codePointLimit = 20 * 1024 * 1024 }
+    val dump = org.yaml.snakeyaml.DumperOptions()
+    return org.yaml.snakeyaml.Yaml(org.yaml.snakeyaml.constructor.Constructor(load), org.yaml.snakeyaml.representer.Representer(dump), dump, load, PlainResolver())
+}
+
