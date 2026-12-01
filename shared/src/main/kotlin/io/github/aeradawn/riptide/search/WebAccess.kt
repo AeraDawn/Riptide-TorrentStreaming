@@ -73,7 +73,7 @@ object Clearance {
 /** Bot-check pages (Cloudflare, DDoS-Guard and friends) as served instead of the real page. */
 internal object BotCheck {
     private val markers = Regex(
-        "(?i)<title>\\s*(just a moment|attention required|checking your browser|ddos-guard|please wait|one moment|verifying)|cf-chl-|challenge-platform|cf_chl_opt|/cdn-cgi/challenge|ddos-guard\\.net/check|check(ing)? (your|the) browser",
+        "(?i)<title>\\s*(just a moment|attention required|checking your browser|ddos-guard|please wait|one moment|verifying)|cf-chl-|challenge-platform|cf_chl_opt|/cdn-cgi/challenge|ddos-guard\\.net/check|check(ing)? (your |the )?browser",
     )
     fun isCheck(html: String): Boolean = markers.containsMatchIn(html.take(60_000))
     fun isCheck(code: Int, body: ByteArray): Boolean =

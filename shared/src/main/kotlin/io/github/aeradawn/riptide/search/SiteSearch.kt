@@ -276,8 +276,13 @@ object SiteSearch {
         if (f.code == 404 || f.code == 410) throw NotFound(f.code)
         if (f.code >= 400) throw IllegalStateException("answered with code ${f.code}")
         val head = f.text.take(600).trimStart()
-        val all = if (head.startsWith("<?xml") || head.contains("<rss") || head.contains("<feed")) rss(site, query) else pageResults(site, query)
-        return all.filter { matchesAll(it.title, query) }
+        // Read the whole list (not narrowed to the query by the page parser), then keep what matches,
+        // by title or by the name in its magnet / .torrent address.
+        val all = if (head.startsWith("<?xml") || head.contains("<rss") || head.contains("<feed")) rss(site, "") else pageResults(site, "")
+        return all.filter { r ->
+            matchesAll(r.title, query) || r.magnet?.let { m -> magnetName(m)?.let { matchesAll(it, query) } } == true ||
+                r.downloadUrl?.let { u -> matchesAll(java.net.URLDecoder.decode(u.substringAfterLast('/'), "UTF-8"), query) } == true
+        }
     }
 
     /** Every word of [query] appears in [title] (for sites that only list torrents). */
