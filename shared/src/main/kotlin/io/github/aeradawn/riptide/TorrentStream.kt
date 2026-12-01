@@ -86,11 +86,12 @@ class TorrentStream(
 
     private fun leaveWindow() {
         if (windowStart < 0) return
+        val reset = resetDeadline
+        if (reset == null) { handle.clearPieceDeadlines(); windowStart = -1; return }
         val keepHead = firstPiece..min(lastPiece, firstPiece + headPieces - 1)
         val keepTail = max(firstPiece, lastPiece - 3)..lastPiece
         for (piece in windowStart..windowEnd) {
             if (piece in keepHead || piece in keepTail || handle.havePiece(piece)) continue
-            val reset = resetDeadline ?: run { handle.clearPieceDeadlines(); break }
             runCatching { reset.invoke(handle, piece) }
         }
         windowStart = -1
