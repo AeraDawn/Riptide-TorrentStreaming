@@ -120,7 +120,7 @@ fun Modifier.bouncyClickable(enabled: Boolean = true, pressedScale: Float = 0.94
     // Remote / keyboard focus (TV, Chromebook, Windows): grow a little and draw an accent ring.
     val focused by source.collectIsFocusedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) pressedScale else if (focused) 1.05f else 1f,
+        targetValue = if (ThemeState.barebones) 1f else if (pressed) pressedScale else if (focused) 1.05f else 1f,
         animationSpec = spring(dampingRatio = 0.45f, stiffness = 1120f),
         label = "press",
     )
@@ -159,6 +159,7 @@ fun Modifier.entrance(index: Int, animate: Boolean = true): Modifier = composed 
 
 /** Moving highlight for loading placeholders. */
 fun Modifier.shimmer(): Modifier = composed {
+    if (ThemeState.reduceMotion) return@composed this
     val t = rememberInfiniteTransition(label = "shimmer")
     val x by t.animateFloat(-1f, 2f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "x")
     drawWithContent {

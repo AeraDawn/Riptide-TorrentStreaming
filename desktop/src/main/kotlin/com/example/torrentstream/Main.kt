@@ -129,6 +129,7 @@ fun main(args: Array<String>) {
     com.example.torrentstream.sync.SyncManager.init()
     if (Settings.current.autoMatch) Library.matchAllPending(onlyNew = true)
     TorrentEngine.init()
+    Updater.onLaunch()
     if ((Settings.current.keepSeeding || Settings.current.passiveSeeding || runCatching { DownloadPins.hashes().isNotEmpty() }.getOrDefault(false)) && !CrashLog.previousRunCrashed) SeedService.start()
     SingleInstance.listen { handleArgs(it) }
     handleArgs(args.toList())
@@ -266,9 +267,9 @@ private fun StreamApp() {
                             transitionSpec = {
                                 val toTab = targetState is Screen.Tab && initialState is Screen.Tab
                                 when {
-                                    toTab -> fadeIn(tween(140)) togetherWith fadeOut(tween(110))
-                                    targetState is Screen.Media || initialState is Screen.Media -> fadeIn(tween(180)) togetherWith fadeOut(tween(130))
-                                    else -> (fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 12 }) togetherWith fadeOut(tween(130))
+                                    toTab -> fadeIn(tween(com.example.torrentstream.ui.motionMs(140))) togetherWith fadeOut(tween(com.example.torrentstream.ui.motionMs(110)))
+                                    targetState is Screen.Media || initialState is Screen.Media -> fadeIn(tween(com.example.torrentstream.ui.motionMs(180))) togetherWith fadeOut(tween(com.example.torrentstream.ui.motionMs(130)))
+                                    else -> (fadeIn(tween(com.example.torrentstream.ui.motionMs(180))) + slideInHorizontally(tween(com.example.torrentstream.ui.motionMs(220))) { it / 12 }) togetherWith fadeOut(tween(com.example.torrentstream.ui.motionMs(130)))
                                 }
                             },
                             contentKey = { it },
@@ -291,6 +292,7 @@ private fun StreamApp() {
 
         if (showAdd) AddSheet(onDismiss = { showAdd = false }, onFind = { showAdd = false; Nav.go(Screen.Find("")) })
 
+        if (crash == null) com.example.torrentstream.ui.UpdatePrompt()
         crash?.let { report ->
             AlertDialog(
                 onDismissRequest = { crash = null; CrashLog.clear() },

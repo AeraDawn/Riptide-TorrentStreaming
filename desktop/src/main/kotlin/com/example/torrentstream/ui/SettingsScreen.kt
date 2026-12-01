@@ -129,7 +129,11 @@ enum class SettingsSection(val key: String, val title: String) {
         }
 
     fun summary(s: AppSettings): String = when (this) {
-        APPEARANCE -> if (Presets[s.themeMode]?.accent1 != null) modeLabel(s.themeMode) else "${modeLabel(s.themeMode)} · ${s.accent.lowercase().replaceFirstChar { it.uppercase() }} accent"
+        APPEARANCE -> brightnessLabel(s.brightness) + " · " + when {
+            s.barebones -> "barebones"
+            Presets[s.themeMode]?.accent1 != null -> modeLabel(s.themeMode)
+            else -> "${modeLabel(s.themeMode)} · ${s.accent.lowercase()} accent"
+        }
         PLAYER -> "${s.skipSeconds}s skip · ${speedLabel(s.defaultSpeed)} · ${if (s.autoPlayNext) "auto-play next" else "no auto-play"}"
         SUBTITLES -> if (s.subtitlesOn) "Subtitles on${s.subtitleLanguage.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}" else "Subtitles off by default"
         STREAMING -> "${s.readaheadMb} MB read-ahead · ${limitLabel(s.downloadLimitKBps)} down"
@@ -155,7 +159,8 @@ enum class SettingsSection(val key: String, val title: String) {
     }
 }
 
-private fun modeLabel(m: String) = Presets[m]?.name ?: "Dark"
+private fun modeLabel(m: String) = Presets[m]?.name ?: "Classic"
+private fun brightnessLabel(b: String) = when (b) { "LIGHT" -> "Light"; "BLACK" -> "Black"; else -> "Dark" }
 private fun speedLabel(v: Float) = if (v == 1f) "normal speed" else "${v}×"
 private fun limitLabel(kbps: Int) = when {
     kbps == 0 -> "unlimited"
@@ -270,7 +275,12 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
 
             when (section) {
                 SettingsSection.APPEARANCE -> {
-                    Group("Theme") {
+                    Group("Look") {
+                        Choice(listOf("LIGHT" to "Light", "DARK" to "Dark", "BLACK" to "Black"), s.brightness) { preview(s.copy(brightness = it)) }
+                        Hint("Every theme comes in light, dark and black. Black is true black (no glow), so OLED pixels switch off. The app ignores the system's light/dark setting; the player follows it too.")
+                        Toggle("Barebones", "No animations or effects, and just the plain theme in light, dark or black.", s.barebones) { preview(s.copy(barebones = it)) }
+                    }
+                    if (!s.barebones) Group("Theme") {
                         ThemePicker(s.themeMode) { mode ->
                             // Themes with their own background (Frutiger Aero, Vaporwave…) bring it along;
                             // a background that came with the previous theme goes back to the default.
@@ -283,11 +293,11 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                             }
                             preview(s.copy(themeMode = mode, backgroundStyle = bg))
                         }
-                        Hint("OLED black is true black throughout (no glow), so OLED pixels switch off. Frutiger Aero brings back glossy glass, sky and bubbles; Vaporwave is neon pink and cyan over a retro grid. Themes ignore the system's light/dark setting, and the player follows the theme too.")
+                        Hint("Frutiger Aero brings back glossy glass, sky and bubbles; Vaporwave is neon pink and cyan over a retro grid.")
                     }
                     Group("Accent colour") {
-                        val own = Presets[s.themeMode]?.accent1 != null
-                        if (own) Hint("${Presets[s.themeMode]?.name} uses its own colours. Pick Dark, OLED black, Light or Midnight blue to choose an accent.")
+                        val own = !s.barebones && Presets[s.themeMode]?.accent1 != null
+                        if (own) Hint("${Presets[s.themeMode]?.name} uses its own colours. Pick Classic or Midnight to choose an accent.")
                         else {
                             AccentPicker(s.accent) { preview(s.copy(accent = it)) }
                             if (s.accent == "CUSTOM") {
@@ -307,7 +317,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                             preview(s.copy(cornerScale = it.toFloat()))
                         }
                     }
-                    Group("Motion & effects") {
+                    if (!s.barebones) Group("Motion & effects") {
                         Toggle("Reduce motion", "Turns off drifting backgrounds, slow zooms and fly-in animations.", s.reduceMotion) { preview(s.copy(reduceMotion = it)) }
                         Toggle("Animated background", "Moving backdrop behind the screens, in the theme's colours.", s.auroraGlow) { preview(s.copy(auroraGlow = it)) }
                         if (s.auroraGlow) {
@@ -583,6 +593,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                         GhostButton("Reset all settings to defaults", modifier = Modifier.fillMaxWidth()) { confirmReset = true }
                         Hint("Your library, downloads and OMDb key are kept.")
                     }
+                    Group("Updates") { UpdateSettings(s.autoUpdate) { s = s.copy(autoUpdate = it) } }
                     Group("About & licences") { LicensesInfo() }
                 }
             }

@@ -125,6 +125,8 @@ jobs:
         run: |
           $msi = Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1
           Copy-Item $msi.FullName Riptide-Setup.msi
+          # Marks the portable copy, so its update checker links to the download instead of running the installer.
+          "portable" | Out-File -Encoding ascii desktop/build/compose/binaries/main/app/Riptide/app/resources/portable.txt
           Compress-Archive -Path desktop/build/compose/binaries/main/app/Riptide -DestinationPath Riptide-Windows-portable.zip
           Get-ChildItem Riptide-Setup.msi, Riptide-Windows-portable.zip | Format-Table Name, Length
           "APP_VERSION=$((Get-Content VERSION).Trim()).${{ github.run_number }}" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV

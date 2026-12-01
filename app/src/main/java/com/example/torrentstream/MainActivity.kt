@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
         // Downloads you asked for carry on in the background after a restart.
         runCatching { if (DownloadPins.hashes().isNotEmpty() || Settings.current.passiveSeeding) SeedService.start(this) }
         com.example.torrentstream.ui.AppVersion.name = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+        Updater.onLaunch(this)
         setContent {
             // Status/navigation bar icons follow the app theme, not the phone's.
             val light = ThemeState.isLight
@@ -115,6 +116,7 @@ class MainActivity : ComponentActivity() {
                     com.example.torrentstream.ui.LaunchIntro()
                 }
                 crashReport?.let { report -> CrashDialog(report) { crashReport = null } }
+                if (crashReport == null) com.example.torrentstream.ui.UpdatePrompt()
             }
         }
     }
@@ -172,10 +174,10 @@ private fun StreamApp() {
                 NavHost(
                     navController = nav,
                     startDestination = "library",
-                    enterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(270)) { it / 6 } },
-                    exitTransition = { fadeOut(tween(150)) + scaleOut(tween(210), targetScale = 0.96f) },
-                    popEnterTransition = { fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.96f) },
-                    popExitTransition = { fadeOut(tween(150)) + slideOutHorizontally(tween(210)) { it / 6 } },
+                    enterTransition = { fadeIn(tween(com.example.torrentstream.ui.motionMs(220))) + slideInHorizontally(tween(com.example.torrentstream.ui.motionMs(270))) { it / 6 } },
+                    exitTransition = { fadeOut(tween(com.example.torrentstream.ui.motionMs(150))) + scaleOut(tween(com.example.torrentstream.ui.motionMs(210)), targetScale = 0.96f) },
+                    popEnterTransition = { fadeIn(tween(com.example.torrentstream.ui.motionMs(220))) + scaleIn(tween(com.example.torrentstream.ui.motionMs(220)), initialScale = 0.96f) },
+                    popExitTransition = { fadeOut(tween(com.example.torrentstream.ui.motionMs(150))) + slideOutHorizontally(tween(com.example.torrentstream.ui.motionMs(210))) { it / 6 } },
                 ) {
                     // Bottom-tab pages: the library in four focuses, plus settings. They cross-fade.
                     listOf(
@@ -186,12 +188,12 @@ private fun StreamApp() {
                     ).forEach { (route, mode) ->
                         composable(
                             route,
-                            enterTransition = { if (initialState.destination.route in tabRoutes) fadeIn(tween(150)) else fadeIn(tween(220)) },
-                            exitTransition = { if (targetState.destination.route in tabRoutes) fadeOut(tween(130)) else fadeOut(tween(150)) + scaleOut(tween(210), targetScale = 0.96f) },
+                            enterTransition = { if (initialState.destination.route in tabRoutes) fadeIn(tween(com.example.torrentstream.ui.motionMs(150))) else fadeIn(tween(com.example.torrentstream.ui.motionMs(220))) },
+                            exitTransition = { if (targetState.destination.route in tabRoutes) fadeOut(tween(com.example.torrentstream.ui.motionMs(130))) else fadeOut(tween(com.example.torrentstream.ui.motionMs(150))) + scaleOut(tween(com.example.torrentstream.ui.motionMs(210)), targetScale = 0.96f) },
                             // Coming back from a show: no zoom, so the poster lands on a still grid.
                             popEnterTransition = {
-                                if (initialState.destination.route?.startsWith("media/") == true) fadeIn(tween(110))
-                                else fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.96f)
+                                if (initialState.destination.route?.startsWith("media/") == true) fadeIn(tween(com.example.torrentstream.ui.motionMs(110)))
+                                else fadeIn(tween(com.example.torrentstream.ui.motionMs(220))) + scaleIn(tween(com.example.torrentstream.ui.motionMs(220)), initialScale = 0.96f)
                             },
                         ) {
                             CompositionLocalProvider(LocalNavScope provides this) {
@@ -209,8 +211,8 @@ private fun StreamApp() {
                     composable(
                         "media/{id}",
                         arguments = listOf(navArgument("id") { type = NavType.LongType }),
-                        enterTransition = { fadeIn(tween(210)) },
-                        popExitTransition = { fadeOut(tween(110)) },
+                        enterTransition = { fadeIn(tween(com.example.torrentstream.ui.motionMs(210))) },
+                        popExitTransition = { fadeOut(tween(com.example.torrentstream.ui.motionMs(110))) },
                     ) { entry ->
                         val id = entry.arguments?.getLong("id") ?: return@composable
                         CompositionLocalProvider(LocalNavScope provides this) {
@@ -236,8 +238,8 @@ private fun StreamApp() {
                     }
                     composable(
                         "settings",
-                        enterTransition = { if (initialState.destination.route in tabRoutes) fadeIn(tween(150)) else fadeIn(tween(220)) },
-                        exitTransition = { if (targetState.destination.route in tabRoutes) fadeOut(tween(130)) else fadeOut(tween(150)) },
+                        enterTransition = { if (initialState.destination.route in tabRoutes) fadeIn(tween(com.example.torrentstream.ui.motionMs(150))) else fadeIn(tween(com.example.torrentstream.ui.motionMs(220))) },
+                        exitTransition = { if (targetState.destination.route in tabRoutes) fadeOut(tween(com.example.torrentstream.ui.motionMs(130))) else fadeOut(tween(com.example.torrentstream.ui.motionMs(150))) },
                     ) {
                         SettingsHome(
                             onBack = null,
@@ -273,7 +275,7 @@ private fun StreamApp() {
             visible = route in tabRoutes,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 640f)) { it } + fadeIn(),
-            exit = androidx.compose.animation.slideOutVertically(tween(150)) { it } + fadeOut(tween(130)),
+            exit = androidx.compose.animation.slideOutVertically(tween(com.example.torrentstream.ui.motionMs(150))) { it } + fadeOut(tween(com.example.torrentstream.ui.motionMs(130))),
         ) {
             TabBar(route) { target ->
                 if (target != route) {

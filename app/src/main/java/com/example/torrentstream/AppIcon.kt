@@ -12,6 +12,8 @@ import android.content.pm.PackageManager
 object AppIcon {
     fun variantFor(s: AppSettings): String = when {
         !s.iconFollowsTheme -> IconVariants.DEFAULT
+        s.barebones -> if (s.accent in IconVariants.accents) "a_" + s.accent.lowercase() else IconVariants.DEFAULT
+        s.themeMode == "AERO" -> if (s.brightness == "LIGHT") "p_aero" else "p_aero_dark"
         s.themeMode in IconVariants.presets -> "p_" + s.themeMode.lowercase()
         s.accent in IconVariants.accents -> "a_" + s.accent.lowercase()
         else -> IconVariants.DEFAULT

@@ -17,7 +17,13 @@ private const val ALERT_MASK = (1 shl 0) or (1 shl 1) or (1 shl 2) or (1 shl 3) 
 data class AppSettings(
     // ---- Appearance ----
     /** DARK, LIGHT or BLACK (pure black for OLED). Independent of the phone's setting. */
-    val themeMode: String = "AERO_DARK",
+    val themeMode: String = "AERO",
+    /** LIGHT, DARK or BLACK (pure black for OLED), for any theme. */
+    val brightness: String = "DARK",
+    /** No animations, and only the plain theme. */
+    val barebones: Boolean = false,
+    /** Look for new releases on GitHub and download them in the background. */
+    val autoUpdate: Boolean = true,
     /** SUNSET, OCEAN, FOREST, EMBER, ORCHID. */
     val accent: String = "SUNSET",
     val reduceMotion: Boolean = false,
@@ -194,7 +200,7 @@ data class AppSettings(
     }
 
     fun toJson(): String = JSONObject().apply {
-        put("themeMode", themeMode); put("accent", accent); put("reduceMotion", reduceMotion)
+        put("themeMode", themeMode); put("brightness", brightness); put("barebones", barebones); put("autoUpdate", autoUpdate); put("accent", accent); put("reduceMotion", reduceMotion)
         put("auroraGlow", auroraGlow); put("customHue", customHue); put("glowLevel", glowLevel.toDouble())
         put("fontStyle", fontStyle); put("textScale", textScale.toDouble()); put("cornerScale", cornerScale.toDouble()); put("headingStyle", headingStyle); put("opaqueButtons", opaqueButtons); put("passiveSeeding", passiveSeeding); put("keepDownloads", keepDownloads); put("backgroundStyle", backgroundStyle); put("seekBarStyle", seekBarStyle); put("castDimSeconds", castDimSeconds)
         put("searchBackend", searchBackend); put("searchUrl", searchUrl); put("searchApiKey", searchApiKey)
@@ -228,8 +234,19 @@ data class AppSettings(
         fun fromJson(text: String): AppSettings {
             val j = JSONObject(text)
             val d = AppSettings()
+            // Before light/dark/black were separate, they were part of the theme.
+            val rawTheme = j.optString("themeMode", d.themeMode)
+            val migrated = com.example.torrentstream.ui.migrateTheme(rawTheme)
+            val (theme, bright) = when {
+                !j.has("brightness") && migrated != null -> migrated
+                migrated != null && rawTheme in setOf("DARK", "LIGHT", "BLACK", "AERO_DARK") -> migrated.first to j.optString("brightness", d.brightness)
+                else -> rawTheme to j.optString("brightness", d.brightness)
+            }
             return AppSettings(
-                themeMode = j.optString("themeMode", d.themeMode),
+                themeMode = theme,
+                brightness = bright,
+                barebones = j.optBoolean("barebones", d.barebones),
+                autoUpdate = j.optBoolean("autoUpdate", d.autoUpdate),
                 accent = j.optString("accent", d.accent),
                 reduceMotion = j.optBoolean("reduceMotion", d.reduceMotion),
                 auroraGlow = j.optBoolean("auroraGlow", d.auroraGlow),
@@ -350,7 +367,7 @@ object Settings {
             storageLimitGb = prefs.getInt("storage_limit_gb", d.storageLimitGb),
             autoPlayNext = prefs.getBoolean("auto_play_next", d.autoPlayNext),
             showDiagnostics = prefs.getBoolean("show_diagnostics", d.showDiagnostics),
-            themeMode = if (prefs.getBoolean("light_theme", false)) "LIGHT" else "DARK",
+            themeMode = "DEFAULT", brightness = if (prefs.getBoolean("light_theme", false)) "LIGHT" else "DARK",
         )
     }
 
@@ -371,9 +388,11 @@ object Settings {
     /** Push appearance options into the live theme (also used for previews while editing). */
     fun applyTheme(s: AppSettings) {
         ThemeState.mode = s.themeMode
+        ThemeState.brightness = s.brightness
+        ThemeState.barebones = s.barebones
         ThemeState.accent = s.accent
-        ThemeState.reduceMotion = s.reduceMotion
-        ThemeState.aurora = s.auroraGlow
+        ThemeState.reduceMotion = s.reduceMotion || s.barebones
+        ThemeState.aurora = s.auroraGlow && !s.barebones
         ThemeState.customHue = s.customHue
         ThemeState.glow = s.glowLevel
         ThemeState.font = s.fontStyle

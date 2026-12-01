@@ -31,7 +31,12 @@ import androidx.compose.ui.unit.sp
  * [forceDark] can force a dark look (unused by the player now: it follows the theme).
  */
 object ThemeState {
-    var mode by mutableStateOf("AERO_DARK")
+    /** Colour theme (see [Themes]). */
+    var mode by mutableStateOf("AERO")
+    /** LIGHT, DARK or BLACK: every theme comes in all three. */
+    var brightness by mutableStateOf("DARK")
+    /** Barebones: no animations, and only the plain theme in light / dark / black. */
+    var barebones by mutableStateOf(false)
     var accent by mutableStateOf("SUNSET")
     /** Hue (0–360) of the "Custom" accent. */
     var customHue by mutableIntStateOf(200)
@@ -53,15 +58,23 @@ object ThemeState {
     /** Search bars are solid when asked, and always in Vaporwave (its busy backdrop hurts legibility). */
     val opaqueSearch: Boolean get() = opaqueButtons || isVapor
 
-    val preset: ThemePreset get() = if (forceDark) Presets.getValue("DARK") else Presets[mode] ?: Presets.getValue("DARK")
+    val preset: ThemePreset get() = when {
+        forceDark -> resolveTheme("DEFAULT", "DARK")
+        barebones -> resolveTheme("DEFAULT", brightness)
+        else -> resolveTheme(mode, brightness)
+    }
     val isLight: Boolean get() = preset.light
     val isAero: Boolean get() = preset.backdrop == Backdrop.AERO
     val isVapor: Boolean get() = preset.backdrop == Backdrop.VAPOR
     /** Chosen background animation ("AUTO" = the theme's own). */
     var background by mutableStateOf("AUTO")
     /** The background actually drawn. */
-    val backdrop: Backdrop get() = if (background == "AUTO") preset.backdrop else runCatching { Backdrop.valueOf(background) }.getOrDefault(preset.backdrop)
-    val isBlack: Boolean get() = preset.backdrop == Backdrop.NONE && mode == "BLACK"
+    val backdrop: Backdrop get() = when {
+        barebones -> Backdrop.NONE
+        background == "AUTO" -> if (brightness == "BLACK") Backdrop.NONE else preset.backdrop // black: pixels off
+        else -> runCatching { Backdrop.valueOf(background) }.getOrDefault(preset.backdrop)
+    }
+    val isBlack: Boolean get() = brightness == "BLACK"
 }
 
 /** Corner radius scaled by the "Corners" setting. */
@@ -84,8 +97,8 @@ class ThemePreset(
     val brand: List<Long>? = null,
 )
 
-/** Every theme, in picker order. */
-val Presets: Map<String, ThemePreset> = linkedMapOf(
+/** The hand-made palettes the themes are built from (each in its native light or dark). */
+private val RawPresets: Map<String, ThemePreset> = linkedMapOf(
     "DARK" to ThemePreset("Dark", false, 0xFF09090F, 0xFF14141F, 0xFF1D1D2C, 0xFF2E2E43, 0xFFFFFFFF, 0xFFC9C8DC, 0xFF9A99B3),
     "BLACK" to ThemePreset("OLED black", false, 0xFF000000, 0xFF000000, 0xFF000000, 0xFF262626, 0xFFFFFFFF, 0xFFBDBDBD, 0xFF8A8A8A, backdrop = Backdrop.NONE),
     "LIGHT" to ThemePreset("Light", true, 0xFFF5F3FA, 0xFFFFFFFF, 0xFFECE9F5, 0xFFD9D5E6, 0xFF14121E, 0xFF4E4A63, 0xFF6E6A85),
@@ -131,6 +144,98 @@ val Presets: Map<String, ThemePreset> = linkedMapOf(
     "SAKURA" to ThemePreset("Sakura", true, 0xFFFFF4F7, 0xFFFFFFFF, 0xFFFDE7EE, 0xFFF4CCD9, 0xFF3A1D29, 0xFF6B4250, 0xFF8E6573,
         0xFFD6336C, 0xFF9C36B5),
 )
+
+/**
+ * Themes as offered in Settings. Each has a light, a dark and a black (OLED) look: the ones
+ * not hand-made are derived from the theme's own colours.
+ */
+private class ThemeDef(val name: String, val dark: ThemePreset?, val light: ThemePreset?, val black: ThemePreset? = null)
+
+private val ThemeDefs: Map<String, ThemeDef> = linkedMapOf<String, ThemeDef>().apply {
+    put("DEFAULT", ThemeDef("Classic", RawPresets["DARK"], RawPresets["LIGHT"], RawPresets["BLACK"]))
+    put("AERO", ThemeDef("Frutiger Aero", RawPresets["AERO_DARK"], RawPresets["AERO"]))
+    for ((k, p) in RawPresets) {
+        if (k in setOf("DARK", "LIGHT", "BLACK", "AERO", "AERO_DARK")) continue
+        put(k, ThemeDef(p.name.removeSuffix(" light").removeSuffix(" night").removeSuffix(" blue"), if (p.light) null else p, if (p.light) p else null))
+    }
+}
+
+private val resolved = java.util.concurrent.ConcurrentHashMap<String, ThemePreset>()
+
+/** The palette for theme [key] in [brightness] (LIGHT, DARK or BLACK). */
+fun resolveTheme(key: String, brightness: String): ThemePreset = resolved.getOrPut("$key/$brightness") {
+    val d = ThemeDefs[key] ?: ThemeDefs.getValue("DEFAULT")
+    val dark = d.dark ?: deriveDark(d.light!!)
+    when (brightness) {
+        "LIGHT" -> d.light ?: deriveLight(dark)
+        "BLACK" -> d.black ?: deriveBlack(dark)
+        else -> dark
+    }.let { p -> ThemePreset(d.name, p.light, p.ink, p.night, p.dusk, p.haze, p.text, p.textDim, p.textFaint, p.accent1, p.accent2, p.mint, p.amber, p.sky, p.backdrop, p.brand) }
+}
+
+/** An animation length, or 0 in barebones mode (no animations at all). */
+fun motionMs(ms: Int): Int = if (ThemeState.barebones) 0 else ms
+
+/** Every theme in the current brightness, in picker order. */
+val Presets: Map<String, ThemePreset> get() = ThemeDefs.keys.associateWith { resolveTheme(it, ThemeState.brightness) }
+
+/** Old theme keys (from before light/dark/black were separate) → (theme, brightness). */
+fun migrateTheme(old: String): Pair<String, String>? = when (old) {
+    "DARK" -> "DEFAULT" to "DARK"
+    "LIGHT" -> "DEFAULT" to "LIGHT"
+    "BLACK" -> "DEFAULT" to "BLACK"
+    "AERO_DARK" -> "AERO" to "DARK"
+    "AERO", "SOLARIZED", "SEPIA", "SAKURA" -> old to "LIGHT"
+    else -> null
+}
+
+// ---- Deriving the looks a theme wasn't designed with ----
+
+private fun hueOf(argb: Long): Float {
+    val r = (argb shr 16 and 255) / 255f; val g = (argb shr 8 and 255) / 255f; val b = (argb and 255) / 255f
+    val max = maxOf(r, g, b); val min = minOf(r, g, b); val dd = max - min
+    if (dd == 0f) return 240f
+    val h = when (max) { r -> 60 * (((g - b) / dd) % 6); g -> 60 * ((b - r) / dd + 2); else -> 60 * ((r - g) / dd + 4) }
+    return if (h < 0) h + 360 else h
+}
+private fun lum(argb: Long): Float {
+    val r = (argb shr 16 and 255) / 255f; val g = (argb shr 8 and 255) / 255f; val b = (argb and 255) / 255f
+    return 0.2126f * r + 0.7152f * g + 0.0722f * b
+}
+private fun hsvL(h: Float, s: Float, v: Float): Long = Color.hsv(((h % 360) + 360) % 360, s.coerceIn(0f, 1f), v.coerceIn(0f, 1f)).toArgbLong()
+private fun Color.toArgbLong(): Long = (0xFF000000L) or ((red * 255).toLong() shl 16) or ((green * 255).toLong() shl 8) or (blue * 255).toLong()
+private fun mixL(a: Long, b: Long, t: Float): Long = lerp(Color(a or 0xFF000000), Color(b or 0xFF000000), t).toArgbLong()
+private fun ThemePreset.themeHue(): Float = hueOf(brand?.firstOrNull() ?: accent1 ?: haze)
+private fun ThemePreset.saturated(): Float = if (accent1 == null && brand == null) 0.18f else 0.4f
+
+/** Accents readable on a light background: darken the bright ones. */
+private fun forLight(c: Long?): Long? = c?.let { if (lum(it) > 0.45f) mixL(it, 0xFF000000, ((lum(it) - 0.45f) * 1.2f).coerceIn(0.15f, 0.5f)) else it }
+/** Accents readable on a dark background: lighten the deep ones. */
+private fun forDark(c: Long?): Long? = c?.let { if (lum(it) < 0.35f) mixL(it, 0xFFFFFFFF, ((0.35f - lum(it)) * 1.4f).coerceIn(0.15f, 0.45f)) else it }
+
+private fun deriveLight(p: ThemePreset): ThemePreset {
+    val h = p.themeHue(); val s = p.saturated()
+    return ThemePreset(p.name, true,
+        ink = hsvL(h, s * 0.18f, 0.97f), night = hsvL(h, s * 0.06f, 1f), dusk = hsvL(h, s * 0.25f, 0.93f), haze = hsvL(h, s * 0.45f, 0.84f),
+        text = hsvL(h, 0.55f, 0.13f), textDim = hsvL(h, 0.35f, 0.33f), textFaint = hsvL(h, 0.22f, 0.47f),
+        accent1 = forLight(p.accent1), accent2 = forLight(p.accent2), mint = forLight(p.mint), amber = forLight(p.amber), sky = forLight(p.sky),
+        backdrop = p.backdrop, brand = p.brand?.map { forLight(it)!! })
+}
+
+private fun deriveDark(p: ThemePreset): ThemePreset {
+    val h = p.themeHue(); val s = p.saturated()
+    return ThemePreset(p.name, false,
+        ink = hsvL(h, s * 1.1f, 0.07f), night = hsvL(h, s, 0.11f), dusk = hsvL(h, s * 0.9f, 0.15f), haze = hsvL(h, s * 0.75f, 0.26f),
+        text = hsvL(h, 0.05f, 0.99f), textDim = hsvL(h, 0.14f, 0.84f), textFaint = hsvL(h, 0.14f, 0.64f),
+        accent1 = forDark(p.accent1), accent2 = forDark(p.accent2), mint = forDark(p.mint), amber = forDark(p.amber), sky = forDark(p.sky),
+        backdrop = p.backdrop, brand = p.brand?.map { forDark(it)!! })
+}
+
+/** True black for OLED screens: the theme's dark look with its background switched off. */
+private fun deriveBlack(p: ThemePreset): ThemePreset = ThemePreset(p.name, false,
+    ink = 0xFF000000, night = mixL(0xFF000000, p.night, 0.45f), dusk = mixL(0xFF000000, p.dusk, 0.55f), haze = mixL(0xFF000000, p.haze, 0.8f),
+    text = p.text, textDim = p.textDim, textFaint = p.textFaint,
+    accent1 = p.accent1, accent2 = p.accent2, mint = p.mint, amber = p.amber, sky = p.sky, backdrop = p.backdrop, brand = p.brand)
 
 /** Accent pairs: (primary, secondary) for dark themes and darker versions for light. */
 private class Accent(val dark1: Long, val dark2: Long, val light1: Long, val light2: Long)
