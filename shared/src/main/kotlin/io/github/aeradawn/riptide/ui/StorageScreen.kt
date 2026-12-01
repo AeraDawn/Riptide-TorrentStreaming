@@ -155,7 +155,7 @@ fun StorageScreen(onBack: () -> Unit) {
             onDismissRequest = { confirm = null },
             containerColor = Palette.Dusk,
             title = { Text("Delete $label?") },
-            text = { Text("Downloaded video is removed from this PC. It stays in your library and downloads again when you play it.") },
+            text = { Text("Downloaded video is removed from this ${io.github.aeradawn.riptide.Platform.deviceName}. It stays in your library and downloads again when you play it.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = null

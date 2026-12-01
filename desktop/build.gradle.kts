@@ -13,7 +13,11 @@ val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt().coerceIn(1
 val appVersion = rootProject.file("../VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "1.0"
 version = "$appVersion.$buildNumber"
 
-kotlin { jvmToolchain(17) }
+kotlin {
+    jvmToolchain(17)
+    // Code shared with the Android app.
+    sourceSets["main"].kotlin.srcDir("../shared/src/main/kotlin")
+}
 
 val libtorrent4j = "2.1.0-39"
 

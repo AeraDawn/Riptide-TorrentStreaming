@@ -76,7 +76,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import io.github.aeradawn.riptide.Kind
 import io.github.aeradawn.riptide.Library
 import io.github.aeradawn.riptide.MediaEntity
+import io.github.aeradawn.riptide.Platform
 import io.github.aeradawn.riptide.Playback
 import io.github.aeradawn.riptide.Settings
 import io.github.aeradawn.riptide.VideoEntity
@@ -123,7 +123,6 @@ private fun LibraryScreenContent(
     /** Space kept free at the bottom for the tab bar. */
     bottomInset: androidx.compose.ui.unit.Dp,
 ) {
-    val context = LocalContext.current
     val media by remember { Library.dao.allMedia() }.collectAsState(initial = null)
     val allVideos by remember { Library.dao.allVideos() }.collectAsState(initial = emptyList())
     val allTorrents by remember { Library.dao.allTorrents() }.collectAsState(initial = emptyList())
@@ -179,19 +178,22 @@ private fun LibraryScreenContent(
 
         LazyVerticalGrid(
             columns = GridCells.Adaptive(
-                when (settings.gridSize) { "SMALL" -> 92.dp; "LARGE" -> 148.dp; else -> 112.dp }
+                if (Platform.isDesktop) when (settings.gridSize) { "SMALL" -> 140.dp; "LARGE" -> 230.dp; else -> 180.dp }
+                else when (settings.gridSize) { "SMALL" -> 92.dp; "LARGE" -> 148.dp; else -> 112.dp }
             ),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 128.dp + bottomInset),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            contentPadding = if (Platform.isDesktop) PaddingValues(start = 36.dp, end = 36.dp, bottom = 110.dp + bottomInset)
+                else PaddingValues(start = 16.dp, end = 16.dp, bottom = 128.dp + bottomInset),
+            horizontalArrangement = Arrangement.spacedBy(if (Platform.isDesktop) 20.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (Platform.isDesktop) 26.dp else 18.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     Modifier.statusBarsPadding().padding(top = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Wordmark(Modifier.weight(1f))
+                    // The Windows sidebar already shows the name.
+                    if (Platform.isDesktop) Spacer(Modifier.weight(1f)) else Wordmark(Modifier.weight(1f))
                     if (settings.showDiagnostics) {
                         CircleIconButton(Icons.Rounded.BugReport, "Diagnostics", onClick = onDiagnostics)
                     }
@@ -259,7 +261,7 @@ private fun LibraryScreenContent(
                             contentPadding = PaddingValues(end = 16.dp),
                         ) {
                             itemsIndexed(continueWatching, key = { _, p -> "${p.first.infoHash}:${p.first.fileIndex}" }) { i, (v, m) ->
-                                ContinueCard(v, m, Modifier.entrance(i)) { Playback.play(context, v) }
+                                ContinueCard(v, m, Modifier.entrance(i)) { Playback.play(v) }
                             }
                         }
                     }

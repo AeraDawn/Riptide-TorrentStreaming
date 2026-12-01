@@ -1,6 +1,5 @@
 package io.github.aeradawn.riptide.sync
 
-import android.content.Context
 import io.github.aeradawn.riptide.Kind
 import io.github.aeradawn.riptide.Library
 import io.github.aeradawn.riptide.TorrentEngine
@@ -44,7 +43,7 @@ object SyncManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
-    private lateinit var app: Context
+    @Volatile private var initialized = false
     internal var appVersion = "1.0"
 
     private val _status = MutableStateFlow<Map<Service, Status>>(emptyMap())
@@ -54,10 +53,10 @@ object SyncManager {
     private val _pending = MutableStateFlow<DeviceCode?>(null)
     val pending = _pending.asStateFlow()
 
-    fun init(context: Context) {
-        app = context.applicationContext
-        SyncStore.init(app)
-        appVersion = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "1.0"
+    fun init() {
+        SyncStore.init()
+        appVersion = io.github.aeradawn.riptide.Platform.appVersion
+        initialized = true
         refreshStatus()
     }
 
@@ -162,7 +161,7 @@ object SyncManager {
 
     /** Schedule a sync soon (batches rapid changes, like marking a whole season). */
     fun requestSync(delayMs: Long = 4_000) {
-        if (!::app.isInitialized || !anySignedIn) return
+        if (!initialized || !anySignedIn) return
         debounce?.cancel()
         debounce = scope.launch {
             delay(delayMs)
@@ -181,10 +180,10 @@ object SyncManager {
             val remote = when (s) {
                 Service.SIMKL -> Simkl.RemoteImpl()
                 Service.TRAKT -> Trakt.RemoteImpl()
-                Service.DRIVE -> Drive.RemoteImpl(app)
+                Service.DRIVE -> Drive.RemoteImpl()
             }
             // Library first, so torrents added elsewhere get their watched state in this same run.
-            val libraryNote = if (s == Service.DRIVE && (syncTorrents || syncSettings)) TorrentSync { Drive.token(app) }.run(torrents = syncTorrents, settings = syncSettings) else null
+            val libraryNote = if (s == Service.DRIVE && (syncTorrents || syncSettings)) TorrentSync { Drive.token() }.run(torrents = syncTorrents, settings = syncSettings) else null
             val summary = run(s, remote, force).let { w -> libraryNote?.let { n -> if (w == "Up to date") n.replaceFirstChar { it.uppercase() } else "$w, $n" } ?: w }
             SyncStore.putLong("${s.key}.lastSync", System.currentTimeMillis())
             SyncStore.put("${s.key}.lastError", null)
@@ -292,10 +291,7 @@ object SyncManager {
     private fun friendly(e: Exception): String = when {
         e is java.net.UnknownHostException || e is java.net.SocketTimeoutException || e is java.net.ConnectException -> "No connection. Will retry later."
         e is Http.HttpError && e.code in 500..599 -> "The service is having trouble (${e.code}). Will retry later."
-        e is com.google.android.gms.common.api.ApiException -> when (e.statusCode) {
-            10 -> "Google rejected this app (developer error). Check the package name and SHA-1 in your Google Cloud OAuth client."
-            else -> "Google sign-in failed (code ${e.statusCode})."
-        }
+        io.github.aeradawn.riptide.Platform.describeError(e) != null -> io.github.aeradawn.riptide.Platform.describeError(e)!!
         else -> e.message ?: e.javaClass.simpleName
     }
 

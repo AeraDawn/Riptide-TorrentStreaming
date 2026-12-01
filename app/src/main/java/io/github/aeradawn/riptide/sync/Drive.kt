@@ -37,6 +37,8 @@ internal object Drive {
         return ok
     }
 
+    internal suspend fun token(): String = token(io.github.aeradawn.riptide.Platform.context)
+
     internal suspend fun token(context: Context): String {
         val r = Identity.getAuthorizationClient(context).authorize(request()).await()
         if (r.hasResolution()) throw SignInNeeded("Sign in to Google Drive again")
@@ -49,7 +51,7 @@ internal object Drive {
         addOnCanceledListener { c.cancel() }
     }
 
-    class RemoteImpl(private val context: Context) : Remote {
+    class RemoteImpl(private val context: Context = io.github.aeradawn.riptide.Platform.context) : Remote {
         private var auth = ""
         private var fileId: String? = null
         private var doc = JSONObject()

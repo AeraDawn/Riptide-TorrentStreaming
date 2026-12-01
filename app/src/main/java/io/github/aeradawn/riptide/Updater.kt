@@ -21,51 +21,50 @@ object Updater {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var running = false
 
-    private fun dir(ctx: Context) = File(ctx.cacheDir, "updates")
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("updates", Context.MODE_PRIVATE)
-    fun currentBuild(ctx: Context): Int =
+    private val ctx: Context get() = Platform.context
+    private fun dir() = File(ctx.cacheDir, "updates")
+    private val prefs by lazy { Prefs("updates") }
+    fun currentBuild(): Int =
         UpdateCheck.buildOf(runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty())
 
     /** Build the user said "Later" to, so the prompt doesn't come back for it every launch. */
-    fun dismissedBuild(ctx: Context) = prefs(ctx).getInt("dismissed", 0)
-    fun dismiss(ctx: Context, build: Int) = prefs(ctx).edit().putInt("dismissed", build).apply()
+    fun dismissedBuild() = prefs.getInt("dismissed", 0)
+    fun dismiss(build: Int) = prefs.edit().putInt("dismissed", build).apply()
 
     /** On launch: tidy old APKs, and check if it's been a while (and auto-updates are on). */
-    fun onLaunch(ctx: Context) {
-        val app = ctx.applicationContext
-        val last = prefs(app).getLong("lastCheck", 0)
+    fun onLaunch() {
+        val last = prefs.getLong("lastCheck", 0)
         if (Settings.current.autoUpdate && System.currentTimeMillis() - last >= CHECK_EVERY_MS) {
-            check(app, manual = false) // tidies up as it goes
+            check(manual = false) // tidies up as it goes
             return
         }
         scope.launch {
             if (running) return@launch
-            cleanup(app, keep = null)
+            cleanup(keep = null)
             // Still offer an update downloaded earlier.
-            if (Settings.current.autoUpdate) readyFromCache(app)?.let { UpdateCheck._state.value = it }
+            if (Settings.current.autoUpdate) readyFromCache()?.let { UpdateCheck._state.value = it }
         }
     }
 
     /** Look for a newer build; download it if allowed. [manual] = the "Check now" button. */
-    fun check(ctx: Context, manual: Boolean, forceDownload: Boolean = false) {
-        val app = ctx.applicationContext
+    fun check(manual: Boolean, forceDownload: Boolean = false) {
         if (running) return
         running = true
         scope.launch {
             try {
                 UpdateCheck._state.value = State.Checking
-                val current = currentBuild(app)
+                val current = currentBuild()
                 if (current <= 0 && !manual) { UpdateCheck._state.value = State.Idle; return@launch }
                 val r = UpdateCheck.newest(ASSET, current)
-                prefs(app).edit().putLong("lastCheck", System.currentTimeMillis()).apply()
+                prefs.edit().putLong("lastCheck", System.currentTimeMillis()).apply()
                 if (r == null) {
-                    cleanup(app, keep = null)
+                    cleanup(keep = null)
                     UpdateCheck._state.value = State.UpToDate
                     return@launch
                 }
-                val dest = File(dir(app), "Riptide-${r.build}.apk")
-                cleanup(app, keep = dest)
-                val metered = runCatching { (app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered }.getOrDefault(false)
+                val dest = File(dir(), "Riptide-${r.build}.apk")
+                cleanup(keep = dest)
+                val metered = runCatching { (ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered }.getOrDefault(false)
                 if (metered && !manual && !forceDownload && !(dest.exists() && dest.length() == r.size)) {
                     UpdateCheck._state.value = State.Available(r)
                     return@launch
@@ -83,9 +82,9 @@ object Updater {
     }
 
     /** An already-downloaded newer APK, if there is one. */
-    private fun readyFromCache(ctx: Context): State.Ready? {
-        val current = currentBuild(ctx)
-        val f = dir(ctx).listFiles()?.filter { it.name.endsWith(".apk") }
+    private fun readyFromCache(): State.Ready? {
+        val current = currentBuild()
+        val f = dir().listFiles()?.filter { it.name.endsWith(".apk") }
             ?.maxByOrNull { buildFromName(it) } ?: return null
         val b = buildFromName(f)
         if (b <= current) return null
@@ -95,17 +94,20 @@ object Updater {
     private fun buildFromName(f: File) = f.name.removePrefix("Riptide-").removeSuffix(".apk").toIntOrNull() ?: 0
 
     /** Delete APKs that are installed already, older, or not [keep]. */
-    private fun cleanup(ctx: Context, keep: File?) {
-        val current = currentBuild(ctx)
-        dir(ctx).listFiles()?.forEach { f ->
+    private fun cleanup(keep: File?) {
+        val current = currentBuild()
+        dir().listFiles()?.forEach { f ->
             val stale = f.name.endsWith(".part") && f != File(keep?.path + ".part") ||
                 f.name.endsWith(".apk") && (buildFromName(f) <= current || (keep != null && f != keep))
             if (stale) f.delete()
         }
     }
 
+    /** A newer build was found but not downloaded (mobile data): download it now. */
+    fun takeAvailable(r: UpdateCheck.Release) = check(manual = false, forceDownload = true)
+
     /** Opens Android's installer for the downloaded APK (it asks to allow installs from Riptide the first time). */
-    fun install(ctx: Context, file: File) {
+    fun install(file: File) {
         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", file)
         val i = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
@@ -114,3 +116,4 @@ object Updater {
         runCatching { ctx.startActivity(i) }.onFailure { UpdateCheck._state.value = State.Failed("Couldn't open the installer") }
     }
 }
+

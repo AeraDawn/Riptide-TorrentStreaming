@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
         // Downloads you asked for carry on in the background after a restart.
         runCatching { if (DownloadPins.hashes().isNotEmpty() || Settings.current.passiveSeeding) SeedService.start(this) }
         io.github.aeradawn.riptide.ui.AppVersion.name = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
-        Updater.onLaunch(this)
+        Updater.onLaunch()
         setContent {
             // Status/navigation bar icons follow the app theme, not the phone's.
             val light = ThemeState.isLight

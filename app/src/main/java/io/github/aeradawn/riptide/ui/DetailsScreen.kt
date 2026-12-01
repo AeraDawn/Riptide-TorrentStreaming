@@ -161,7 +161,7 @@ fun DetailsScreen(
                             icon = Icons.Rounded.PlayArrow,
                             enabled = v != null,
                             loading = v != null && preparing == "${v.infoHash}:${v.fileIndex}",
-                        ) { v?.let { Playback.play(context, it) } }
+                        ) { v?.let { Playback.play(it) } }
                         m.trailerKey?.let { key ->
                             GhostButton("Trailer", Icons.Rounded.Theaters) {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$key")))
@@ -227,7 +227,7 @@ fun DetailsScreen(
                                         preparing = preparing == "${v.infoHash}:${v.fileIndex}",
                                         modifier = Modifier.entrance(i),
                                         onToggleWatched = { scope.launch { Library.setWatched(v, !v.watched) } },
-                                    ) { Playback.play(context, v) }
+                                    ) { Playback.play(v) }
                                 }
                             }
                         }
@@ -268,7 +268,7 @@ fun DetailsScreen(
                                     preparing = preparing == "${v.infoHash}:${v.fileIndex}",
                                     modifier = Modifier.entrance(i),
                                     onToggleWatched = { scope.launch { Library.setWatched(v, !v.watched) } },
-                                ) { Playback.play(context, v) }
+                                ) { Playback.play(v) }
                             }
                         }
                     }
@@ -286,7 +286,7 @@ fun DetailsScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(r(14)))
                                     .background(Palette.Night)
-                                    .bouncyClickable(pressedScale = 0.97f) { Playback.play(context, v) }
+                                    .bouncyClickable(pressedScale = 0.97f) { Playback.play(v) }
                                     .padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {

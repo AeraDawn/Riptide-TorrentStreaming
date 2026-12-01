@@ -34,7 +34,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.aeradawn.riptide.Platform
 import io.github.aeradawn.riptide.TorrentEngine
+import io.github.aeradawn.riptide.VerboseLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -61,20 +63,9 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
             BackButton(onClick = onClose)
             Spacer(Modifier.width(12.dp))
             Text("Diagnostics", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            val ctx = androidx.compose.ui.platform.LocalContext.current
-            if (TorrentEngine.verbose) GhostButton("Log file") {
-                io.github.aeradawn.riptide.VerboseLog.file?.takeIf { it.exists() }?.let { f ->
-                    io.github.aeradawn.riptide.VerboseLog.flush()
-                    runCatching {
-                        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", f)
-                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        ctx.startActivity(android.content.Intent.createChooser(send, "Share verbose log"))
-                    }
-                }
+            if (TorrentEngine.verbose) GhostButton(if (Platform.isDesktop) "Log folder" else "Log file") {
+                VerboseLog.flush()
+                VerboseLog.file?.takeIf { it.exists() }?.let { Platform.shareLog(it) }
             }
             Spacer(Modifier.width(8.dp))
             GradientButton("Copy", icon = Icons.Rounded.ContentCopy) { clipboard.setText(AnnotatedString(text)) }

@@ -337,10 +337,11 @@ object Playback {
     val errors = MutableSharedFlow<String>(extraBufferCapacity = 4)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    fun play(context: Context, video: VideoEntity) {
+    fun play(video: VideoEntity) {
         val key = "${video.infoHash}:${video.fileIndex}"
         if (preparing.value != null) return
-        val app = context.applicationContext
+        val app = Platform.context
+        val context = app
         scope.launch {
             preparing.value = key
             try {
@@ -352,6 +353,7 @@ object Playback {
                     Intent(context, PlayerActivity::class.java)
                         .putExtra(PlayerActivity.EXTRA_HASH, video.infoHash)
                         .putExtra(PlayerActivity.EXTRA_INDEX, video.fileIndex)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             } catch (e: Exception) {
                 errors.emit(e.message ?: e.toString())

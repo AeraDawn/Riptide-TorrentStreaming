@@ -41,7 +41,7 @@ object Updater {
         }
     }
 
-    fun check(manual: Boolean) {
+    fun check(manual: Boolean, forceDownload: Boolean = false) {
         if (running) return
         running = true
         scope.launch {
@@ -82,6 +82,9 @@ object Updater {
             if (stale) f.delete()
         }
     }
+
+    /** A newer build was found but this copy can't install it (portable): open the download page. */
+    fun takeAvailable(r: UpdateCheck.Release) = openPage(r)
 
     /** Opens the download page (portable copy). */
     fun openPage(r: UpdateCheck.Release) = Platform.openUrl(r.page)

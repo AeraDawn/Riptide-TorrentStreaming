@@ -8,6 +8,10 @@ import java.net.URI
 
 /** Where things live on Windows, and small desktop helpers used across the app. */
 object Platform {
+    const val isDesktop = true
+    /** "PC" in user-facing text (the Android app says "phone"). */
+    const val deviceName = "PC"
+
     /** %APPDATA%\TorrentStream (falls back to ~/.torrentstream elsewhere). */
     val dataDir: File by lazy {
         val base = System.getenv("APPDATA")?.let { File(it, "TorrentStream") } ?: File(System.getProperty("user.home"), ".torrentstream")
@@ -35,6 +39,9 @@ object Platform {
         Platform::class.java.`package`?.implementationVersion ?: System.getProperty("jpackage.app-version") ?: "1.0"
     }
 
+    /** A plain-language message for errors only this platform produces (none on Windows). */
+    fun describeError(e: Throwable): String? = null
+
     fun openUrl(url: String) {
         runCatching { Desktop.getDesktop().browse(URI(url)) }
             .onFailure { runCatching { Runtime.getRuntime().exec(arrayOf("rundll32", "url.dll,FileProtocolHandler", url)) } }
@@ -43,6 +50,9 @@ object Platform {
     fun openFolder(dir: File) {
         runCatching { Desktop.getDesktop().open(dir) }
     }
+
+    /** Shows a log file in Explorer. */
+    fun shareLog(file: File) = openFolder(file.parentFile ?: file)
 
     fun copy(text: String) {
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)

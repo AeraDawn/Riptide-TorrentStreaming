@@ -12,13 +12,19 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import io.github.aeradawn.riptide.Platform
 import io.github.aeradawn.riptide.UpdateCheck
 import io.github.aeradawn.riptide.UpdateCheck.State
 import io.github.aeradawn.riptide.Updater
 
+private fun availableLabel(ready: Boolean) = when {
+    ready -> if (Platform.isDesktop) "Install & restart" else "Install"
+    else -> if (Platform.isDesktop) "Open download page" else "Download & install"
+}
+
 private fun mb(bytes: Long) = if (bytes > 0) " (${bytes / (1024 * 1024)} MB)" else ""
 
-/** Asks to install a downloaded update (portable copy: to download it). */
+/** Asks to install a downloaded update (or to fetch one that couldn't be downloaded here). */
 @Composable
 fun UpdatePrompt() {
     val state by UpdateCheck.state.collectAsState()
@@ -32,8 +38,12 @@ fun UpdatePrompt() {
         title = { Text("Update available") },
         text = {
             Text(
-                if (state is State.Ready) "${release.name} is downloaded. Install it now? Riptide will close while the installer runs; your library and settings stay."
-                else "${release.name} is out. This is the portable copy, so download the new zip from the releases page.",
+                when {
+                    state !is State.Ready && Platform.isDesktop -> "${release.name} is out. This is the portable copy, so download the new zip from the releases page."
+                    state !is State.Ready -> "${release.name} is out${mb(release.size)}. You're on mobile data, so it hasn't been downloaded yet."
+                    Platform.isDesktop -> "${release.name} is downloaded. Install it now? Riptide will close while the installer runs; your library and settings stay."
+                    else -> "${release.name} is downloaded and ready. Install it now? Your library and settings stay as they are."
+                },
                 color = Palette.TextDim,
             )
         },
@@ -41,10 +51,10 @@ fun UpdatePrompt() {
             TextButton(onClick = {
                 when (val st = state) {
                     is State.Ready -> Updater.install(st.file)
-                    else -> Updater.openPage(release)
+                    else -> Updater.takeAvailable(release)
                 }
                 later()
-            }) { Text(if (state is State.Ready) "Install & restart" else "Open download page", color = Palette.Coral) }
+            }) { Text(availableLabel(state is State.Ready), color = Palette.Coral) }
         },
         dismissButton = { TextButton(onClick = later) { Text("Later", color = Palette.TextDim) } },
     )
@@ -54,7 +64,7 @@ fun UpdatePrompt() {
 @Composable
 fun UpdateSettings(autoUpdate: Boolean, onAutoUpdate: (Boolean) -> Unit) {
     val state by UpdateCheck.state.collectAsState()
-    Toggle("Check for updates automatically", "Looks for a new release every few hours and downloads it in the background, then asks before installing.", autoUpdate, onChange = onAutoUpdate)
+    Toggle("Check for updates automatically", "Looks for a new release every few hours and downloads it in the background${if (Platform.isDesktop) "" else " (on Wi-Fi)"}, then asks before installing.", autoUpdate, onChange = onAutoUpdate)
     Hint(
         "You have Riptide ${AppVersion.name.ifBlank { "(development build)" }}. " + when (val st = state) {
             State.Idle -> ""
@@ -69,7 +79,7 @@ fun UpdateSettings(autoUpdate: Boolean, onAutoUpdate: (Boolean) -> Unit) {
     (state as? State.Downloading)?.let { LinearProgressIndicator(progress = { it.progress }, modifier = Modifier.fillMaxWidth(), color = Palette.Coral, trackColor = Palette.Haze) }
     when (val st = state) {
         is State.Ready -> GradientButton("Install ${st.release.name}", modifier = Modifier.fillMaxWidth()) { Updater.install(st.file) }
-        is State.Available -> GradientButton("Open download page", modifier = Modifier.fillMaxWidth()) { Updater.openPage(st.release) }
+        is State.Available -> GradientButton(availableLabel(false), modifier = Modifier.fillMaxWidth()) { Updater.takeAvailable(st.release) }
         else -> GhostButton("Check for updates now", modifier = Modifier.fillMaxWidth()) { if (st !is State.Checking && st !is State.Downloading) Updater.check(manual = true) }
     }
 }

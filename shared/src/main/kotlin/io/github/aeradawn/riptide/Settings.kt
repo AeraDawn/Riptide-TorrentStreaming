@@ -1,7 +1,5 @@
 package io.github.aeradawn.riptide
 
-import android.content.Context
-import android.content.SharedPreferences
 import io.github.aeradawn.riptide.ui.ThemeState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,7 +20,7 @@ data class AppSettings(
     // ---- Appearance ----
     /** Colour theme (a key of the themes in ui/Theme.kt). */
     val themeMode: String = "AERO",
-    /** LIGHT, DARK or BLACK (pure black for OLED), for any theme. Independent of the phone's setting. */
+    /** LIGHT, DARK or BLACK (pure black for OLED), for any theme. Independent of the system setting. */
     val brightness: String = "DARK",
     /** No animations, and only the plain theme. */
     val barebones: Boolean = false,
@@ -44,7 +42,7 @@ data class AppSettings(
     val passiveSeeding: Boolean = false,
     /** Downloads you chose (Download buttons) don't count towards the storage limit and are never auto-deleted. */
     val keepDownloads: Boolean = true,
-    /** Launcher icon in the theme's colours. */
+    /** Launcher icon in the theme's colours (Android). */
     val iconFollowsTheme: Boolean = true,
     /** Animated background: AUTO (the theme's own) or a Backdrop name. */
     val backgroundStyle: String = "AUTO",
@@ -81,7 +79,7 @@ data class AppSettings(
     /** FIT, ZOOM, STRETCH. */
     val defaultResize: String = "FIT",
     /** LANDSCAPE, AUTO (any rotation), DEVICE (follow the phone's rotation lock). */
-    val orientation: String = "LANDSCAPE",
+    val orientation: String = if (Platform.isDesktop) "AUTO" else "LANDSCAPE",
     val gestureBrightness: Boolean = true,
     val gestureVolume: Boolean = true,
     val doubleTapSeek: Boolean = true,
@@ -102,7 +100,7 @@ data class AppSettings(
     val audioLanguage: String = "",
     val subtitleLanguage: String = "",
     val subtitlesOn: Boolean = false,
-    /** Look for subtitles online when a video has none in your language. */
+    /** Look for subtitles online when a video has none in your language (Android). */
     val autoSubtitles: Boolean = true,
     val openSubtitlesKey: String = "",
     val openSubtitlesUser: String = "",
@@ -355,13 +353,13 @@ data class AppSettings(
 }
 
 object Settings {
-    private lateinit var prefs: SharedPreferences
+    private lateinit var prefs: Prefs
     private val _flow = MutableStateFlow(AppSettings())
     val flow = _flow.asStateFlow()
     val current get() = _flow.value
 
-    fun init(context: Context) {
-        prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    fun init() {
+        prefs = Prefs("settings")
         val json = prefs.getString("all", null)
         _flow.value = if (json != null) runCatching { AppSettings.fromJson(json) }.getOrDefault(AppSettings()) else legacy()
         applyTheme(_flow.value)
