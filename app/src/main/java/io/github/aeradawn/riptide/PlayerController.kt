@@ -101,24 +101,6 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                 autoFindSubtitles(tracks)
             }
         })
-        scope.launch {
-            while (isActive) {
-                lookUpCredits()
-                if (!castSuspended) checkCredits(player.currentPosition)
-                stream?.let { s ->
-                    stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
-                    pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
-                }
-                delay(1000)
-            }
-        }
-        scope.launch {
-            while (isActive) {
-                delay(5000)
-                if (isPlaying) saveProgress()
-                prefetchNextIfNear()
-            }
-        }
     }
 
     fun open(s: TorrentStream, hash: String, index: Int, forCast: Boolean = false) {
@@ -704,6 +686,29 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         attrs.screenBrightness = (current + delta).coerceIn(0.02f, 1f)
         activity.window.attributes = attrs
         return attrs.screenBrightness
+    }
+
+    // Last in the class on purpose: the lifecycle scope starts these loops immediately, so every
+    // property they read must already be initialised (they once ran before creditsStartMs was).
+    init {
+        scope.launch {
+            while (isActive) {
+                lookUpCredits()
+                if (!castSuspended) checkCredits(player.currentPosition)
+                stream?.let { s ->
+                    stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
+                    pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
+                }
+                delay(1000)
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                delay(5000)
+                if (isPlaying) saveProgress()
+                prefetchNextIfNear()
+            }
+        }
     }
 }
 
