@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -87,7 +86,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
     LaunchedEffect(Unit) { if (initialQuery.isNotBlank()) run() }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
-        Aurora(Modifier.fillMaxWidth().height(240.dp), intensity = 0.5f)
+        Aurora(Modifier.backdropArea(240.dp), intensity = 0.5f)
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
             Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 BackButton(onClick = onBack)

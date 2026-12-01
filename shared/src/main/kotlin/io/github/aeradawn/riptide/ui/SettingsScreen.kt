@@ -139,7 +139,7 @@ internal fun limitLabel(kbps: Int) = when {
 fun SettingsHome(onBack: (() -> Unit)?, onOpen: (SettingsSection) -> Unit, bottomInset: androidx.compose.ui.unit.Dp = 0.dp, selected: SettingsSection? = null) {
     val s by Settings.flow.collectAsState()
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
-        Aurora(Modifier.fillMaxWidth().height(280.dp), intensity = 0.6f)
+        Aurora(Modifier.backdropArea(280.dp), intensity = 0.6f)
         Column(
             Modifier
                 .fillMaxSize()
@@ -226,7 +226,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
     }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
-        Aurora(Modifier.fillMaxWidth().height(240.dp), intensity = 0.5f)
+        Aurora(Modifier.backdropArea(240.dp), intensity = 0.5f)
         Column(
             Modifier
                 .fillMaxSize()

@@ -1,5 +1,11 @@
 package io.github.aeradawn.riptide.ui
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.Dp
+import io.github.aeradawn.riptide.Platform
+
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -8,7 +14,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
@@ -304,6 +309,13 @@ private fun LavaSky(modifier: Modifier, intensity: Float) {
 }
 
 /** The animated background behind screens: the theme's own, or the one picked in Settings. */
+/**
+ * Where a screen's backdrop goes: a band across the top on a phone ([phoneHeight]); the whole
+ * window on a PC, where the shapes (sized by the width) would otherwise be cut off at the band's edge.
+ */
+fun Modifier.backdropArea(phoneHeight: Dp): Modifier =
+    if (Platform.isDesktop) fillMaxSize() else fillMaxWidth().height(phoneHeight)
+
 @Composable
 fun Aurora(modifier: Modifier = Modifier, intensity: Float = 1f) {
     if (!ThemeState.aurora) return

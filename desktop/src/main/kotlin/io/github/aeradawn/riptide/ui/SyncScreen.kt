@@ -55,7 +55,7 @@ fun SyncScreen(onBack: () -> Unit) {
     var driveBusy by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
-        Aurora(Modifier.fillMaxWidth().height(260.dp), intensity = 0.6f)
+        Aurora(Modifier.backdropArea(260.dp), intensity = 0.6f)
         Column(
             Modifier
                 .fillMaxSize()

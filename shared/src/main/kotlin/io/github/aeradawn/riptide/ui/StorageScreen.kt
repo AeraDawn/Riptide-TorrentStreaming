@@ -75,7 +75,7 @@ fun StorageScreen(onBack: () -> Unit) {
     )
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
-        Aurora(Modifier.fillMaxWidth().height(260.dp), intensity = 0.6f)
+        Aurora(Modifier.backdropArea(260.dp), intensity = 0.6f)
         LazyColumn(
             Modifier.fillMaxSize().statusBarsPadding(),
             contentPadding = PaddingValues(16.dp),

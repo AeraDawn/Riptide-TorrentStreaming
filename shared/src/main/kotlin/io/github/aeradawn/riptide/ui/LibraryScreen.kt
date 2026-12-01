@@ -174,7 +174,7 @@ private fun LibraryScreenContent(
     }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
-        Aurora(Modifier.fillMaxWidth().height(380.dp))
+        Aurora(Modifier.backdropArea(380.dp))
 
         LazyVerticalGrid(
             columns = GridCells.Adaptive(

@@ -1,0 +1,578 @@
+package io.github.aeradawn.riptide.ui
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.BrightnessMedium
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.aeradawn.riptide.PlayerController
+import io.github.aeradawn.riptide.TrackType
+import io.github.aeradawn.riptide.Settings
+import io.github.aeradawn.riptide.TorrentStream
+import io.github.aeradawn.riptide.formatBytes
+import io.github.aeradawn.riptide.formatDuration
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.sin
+
+// The player's on-screen controls: bars, seek bar, buttons, meters, up-next card and side panels.
+
+@Composable
+internal fun TopBar(c: PlayerController, onBack: () -> Unit, onCast: () -> Unit, onLock: () -> Unit) {
+    Row(
+        Modifier
+            .introFade(0.5f)
+            .fillMaxWidth()
+            .safeDrawingPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircleIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = onBack)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(c.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            c.subtitle?.let {
+                Text(it, style = MaterialTheme.typography.labelMedium, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        CircleIconButton(Icons.Rounded.Cast, "Cast to TV", onClick = onCast)
+        Spacer(Modifier.width(10.dp))
+        val fs by WindowControl.fullscreen
+        CircleIconButton(if (fs) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (fs) "Exit full screen" else "Full screen", onClick = onLock)
+    }
+}
+
+@Composable
+internal fun BottomBar(
+    c: PlayerController,
+    position: Long,
+    duration: Long,
+    buffered: Long,
+    onScrub: (Long) -> Unit,
+    onSeek: (Long) -> Unit,
+    onSpeed: () -> Unit,
+    onTracks: () -> Unit,
+    onResize: () -> Unit,
+    onNext: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .safeDrawingPadding()
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+    ) {
+        Row(Modifier.introFade(0.45f), verticalAlignment = Alignment.CenterVertically) {
+            Text(formatDuration(position), color = Color.White, style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (duration > 0) "-" + formatDuration(duration - position) else "--:--",
+                color = Palette.TextDim,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(if (c.speed == 1f) "Speed" else "${c.speed}×", Icons.Rounded.Speed, onClick = onSpeed)
+            PillButton("Audio & subtitles", Icons.Rounded.Subtitles, onClick = onTracks)
+            PillButton(c.resizeLabel, Icons.Rounded.AspectRatio, onClick = onResize)
+            Spacer(Modifier.weight(1f))
+            c.next?.let { n ->
+                PillButton("Next · ${n.label}", Icons.Rounded.SkipNext, highlight = true, onClick = onNext)
+            }
+        }
+    }
+}
+
+/** Seek bar showing played (gradient), buffered (white) and downloaded torrent pieces (blue). */
+@Composable
+internal fun TorrentSeekBar(
+    position: Long,
+    duration: Long,
+    buffered: Long,
+    pieces: BooleanArray,
+    onScrub: (Long) -> Unit,
+    onSeek: (Long) -> Unit,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    val thickness by animateDpAsState(if (dragging) 8.dp else 4.dp, spring(dampingRatio = 0.6f), label = "t")
+    val thumb by animateDpAsState(if (dragging) 11.dp else 7.dp, spring(dampingRatio = 0.5f), label = "th")
+    val fraction = if (dragging) dragFraction else if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .pointerInput(duration) {
+                detectTapGestures { o -> if (duration > 0) onSeek(((o.x / size.width).coerceIn(0f, 1f) * duration).toLong()) }
+            }
+            .pointerInput(duration) {
+                detectHorizontalDragGestures(
+                    onDragStart = { o ->
+                        dragging = true
+                        dragFraction = (o.x / size.width).coerceIn(0f, 1f)
+                        onScrub((dragFraction * duration).toLong())
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        if (duration > 0) onSeek((dragFraction * duration).toLong())
+                    },
+                    onDragCancel = { dragging = false },
+                    onHorizontalDrag = { change, _ ->
+                        dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                        onScrub((dragFraction * duration).toLong())
+                    },
+                )
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val barWidth = maxWidth
+        val style = Settings.current.seekBarStyle
+        val phase = rememberSeekPhase(style)
+        val fg = videoFg()
+        Canvas(
+            Modifier.fillMaxSize().graphicsLayer {
+                // Intro: folds out from the middle.
+                val p = PlayerIntro.stage(0.05f, 0.6f)
+                scaleX = p
+                alpha = (p * 2.5f).coerceAtMost(1f)
+            }
+        ) {
+            val bf = if (duration > 0) (buffered.toFloat() / duration).coerceIn(0f, 1f) else 0f
+            drawSeekBar(style, fraction, bf, pieces, thickness.toPx(), thumb.toPx(), dragging, phase, fg)
+        }
+        if (dragging && duration > 0) {
+            Text(
+                formatDuration((dragFraction * duration).toLong()),
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier
+                    .offset(x = (barWidth * dragFraction - 34.dp).coerceIn(0.dp, barWidth - 68.dp), y = (-34).dp)
+                    .width(68.dp)
+                    .clip(RoundedCornerShape(r(10)))
+                    .background(BrandGradientH)
+                    .padding(vertical = 5.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PillButton(label: String, icon: ImageVector, highlight: Boolean = false, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .introFade(0.55f)
+            .height(38.dp)
+            .clip(CircleShape)
+            .background(if (highlight) BrandGradientH else if (ThemeState.opaqueButtons) Brush.linearGradient(listOf(Palette.Sheet, Palette.Sheet)) else Brush.linearGradient(listOf(videoFg().copy(alpha = 0.12f), videoFg().copy(alpha = 0.12f))))
+            .bouncyClickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = if (highlight) Color.White else videoFg(), modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(label, color = if (highlight) Color.White else videoFg(), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+    }
+}
+
+/** Play ⇄ pause morph inside a glowing gradient disc; a spinning ring while buffering. */
+@Composable
+internal fun PlayPauseButton(playing: Boolean, buffering: Boolean, ended: Boolean, onClick: () -> Unit) {
+    val p by animateFloatAsState(if (playing) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 560f), label = "morph")
+    val unravel = PlayerIntro.stage(0f, 0.55f)
+    Box(
+        Modifier.size(96.dp).graphicsLayer {
+            // Intro: spins open from nothing, with a ring drawing itself around it.
+            rotationZ = -270f * (1f - unravel)
+            scaleX = 0.2f + 0.8f * unravel
+            scaleY = 0.2f + 0.8f * unravel
+            alpha = (unravel * 3f).coerceAtMost(1f)
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (unravel < 1f) Canvas(Modifier.fillMaxSize()) {
+            drawArc(
+                Brush.sweepGradient(listOf(Palette.Coral, Palette.Violet, Palette.Coral)), -90f, 360f * unravel, false,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                alpha = 1f - PlayerIntro.stage(0.45f, 0.75f),
+            )
+        }
+        if (buffering) LoadingRing(Modifier.fillMaxSize())
+        Box(
+            Modifier
+                .size(78.dp)
+                .clip(CircleShape)
+                .background(BrandGradient)
+                .bouncyClickable(pressedScale = 0.88f, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (ended) {
+                Icon(Icons.Rounded.Replay, "Replay", tint = Color.White, modifier = Modifier.size(38.dp))
+            } else {
+                Canvas(
+                    Modifier
+                        .size(28.dp)
+                        .graphicsLayer { rotationZ = sin(p * PI).toFloat() * 20f }
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    fun mix(a: Offset, b: Offset) = Offset(a.x + (b.x - a.x) * p, a.y + (b.y - a.y) * p)
+                    val shift = 0.1f * (1f - p) * w
+                    val playLeft = listOf(Offset(0f, 0f), Offset(0.5f, 0.25f), Offset(0.5f, 0.75f), Offset(0f, 1f))
+                    val playRight = listOf(Offset(0.5f, 0.25f), Offset(1f, 0.5f), Offset(1f, 0.5f), Offset(0.5f, 0.75f))
+                    val pauseLeft = listOf(Offset(0.1f, 0f), Offset(0.38f, 0f), Offset(0.38f, 1f), Offset(0.1f, 1f))
+                    val pauseRight = listOf(Offset(0.62f, 0f), Offset(0.9f, 0f), Offset(0.9f, 1f), Offset(0.62f, 1f))
+                    for ((from, to) in listOf(playLeft to pauseLeft, playRight to pauseRight)) {
+                        val path = Path()
+                        from.indices.forEach { i ->
+                            val pt = mix(from[i], to[i])
+                            val x = pt.x * w + shift
+                            val y = pt.y * h
+                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        }
+                        path.close()
+                        drawPath(path, Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LoadingRing(modifier: Modifier = Modifier) {
+    val t = rememberInfiniteTransition(label = "ring")
+    val angle by t.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "a")
+    val sweep by t.animateFloat(40f, 250f, infiniteRepeatable(tween(630), RepeatMode.Reverse), label = "s")
+    Canvas(modifier.graphicsLayer { rotationZ = angle }) {
+        val stroke = 4.dp.toPx()
+        drawArc(
+            brush = Brush.sweepGradient(listOf(Palette.Violet, Palette.Coral, Palette.Violet)),
+            startAngle = 0f,
+            sweepAngle = sweep,
+            useCenter = false,
+            topLeft = Offset(stroke / 2, stroke / 2),
+            size = Size(size.width - stroke, size.height - stroke),
+            style = Stroke(stroke, cap = StrokeCap.Round),
+        )
+    }
+}
+
+/** Icon button that spins a full turn in [direction] when tapped. */
+@Composable
+internal fun SpinButton(icon: ImageVector, description: String, direction: Float, onClick: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val rotation = remember { Animatable(0f) }
+    Box(
+        Modifier
+            .introFade(0.4f)
+            .size(60.dp)
+            .clip(CircleShape)
+            .background(if (ThemeState.opaqueButtons) Palette.Sheet else videoFg().copy(alpha = 0.1f))
+            .bouncyClickable(pressedScale = 0.85f) {
+                onClick()
+                scope.launch {
+                    rotation.snapTo(0f)
+                    rotation.animateTo(direction * 360f, spring(dampingRatio = 0.6f, stiffness = 320f))
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, tint = videoFg(), modifier = Modifier.size(34.dp).graphicsLayer { rotationZ = rotation.value })
+    }
+}
+
+/** Download speed and peer count, centred under the play button. */
+@Composable
+internal fun StatsPill(stats: TorrentStream.Stats?) {
+    val t = rememberInfiniteTransition(label = "pulse")
+    val pulse by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(630), RepeatMode.Reverse), label = "p")
+    val active = (stats?.downloadRate ?: 0) > 0
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .background(videoChip())
+            .border(1.dp, videoFg().copy(alpha = 0.1f), CircleShape)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .graphicsLayer { alpha = if (active) pulse else 0.4f }
+                .clip(CircleShape)
+                .background(if (active) Palette.Mint else Palette.TextFaint)
+        )
+        Spacer(Modifier.width(10.dp))
+        Icon(Icons.Rounded.CloudDownload, null, tint = videoFg(), modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("${formatBytes((stats?.downloadRate ?: 0).toLong())}/s", color = videoFg(), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+        Spacer(Modifier.width(14.dp))
+        Icon(Icons.Rounded.Group, null, tint = videoFg(), modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("${stats?.peers ?: 0} peers", color = videoFg(), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+    }
+}
+
+@Composable
+internal fun SeekBubble(fx: SeekFx, modifier: Modifier = Modifier) {
+    val ripple = remember(fx.stamp) { Animatable(0f) }
+    LaunchedEffect(fx.stamp) { ripple.animateTo(1f, tween(420)) }
+    Box(modifier.size(140.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawCircle(Color.White.copy(alpha = 0.22f * (1f - ripple.value)), radius = size.minDimension / 2 * (0.4f + 0.6f * ripple.value))
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(if (fx.forward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind, null, tint = Color.White, modifier = Modifier.size(36.dp))
+            Text(
+                "${if (fx.forward) "+" else "−"}${fx.seconds}s",
+                color = Color.White,
+                fontWeight = FontWeight.Black,
+                fontSize = 18.sp,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LevelMeter(isVolume: Boolean, value: Float, modifier: Modifier = Modifier) {
+    val animated by animateFloatAsState(value, spring(stiffness = 960f), label = "lvl")
+    Column(
+        modifier
+            .clip(RoundedCornerShape(r(24)))
+            .background(Color.Black.copy(alpha = 0.55f))
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier
+                .width(10.dp)
+                .height(140.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.2f)),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(animated.coerceIn(0f, 1f))
+                    .clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(Palette.Violet, Palette.Coral)))
+            )
+        }
+        Icon(
+            if (isVolume) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.BrightnessMedium,
+            null,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+internal fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
+    val n = c.next ?: return
+    var cancelled by remember(n) { mutableStateOf(false) }
+    val countdown = remember(n) { Animatable(0f) }
+    LaunchedEffect(n) {
+        countdown.animateTo(1f, tween(Settings.current.upNextSeconds * 1000, easing = LinearEasing))
+        if (!cancelled) c.playNext()
+    }
+    if (cancelled) return
+    Column(
+        modifier
+            .width(320.dp)
+            .clip(RoundedCornerShape(r(22)))
+            .background(Palette.Night.copy(alpha = 0.95f))
+            .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(22)))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SectionCaption("Up next")
+        Text(
+            listOfNotNull(n.label, n.episodeTitle).joinToString(" · "),
+            style = MaterialTheme.typography.titleSmall,
+            color = Palette.Text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(r(14)))
+                    .background(Palette.glass(0.12f))
+                    .bouncyClickable { cancelled = true; c.playNext() },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(countdown.value).background(BrandGradientH))
+                Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.SkipNext, null, tint = Color.White)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Play now", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            CircleIconButton(Icons.Rounded.Close, "Cancel") { cancelled = true }
+        }
+    }
+}
+
+@Composable
+internal fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxHeight()
+            .width(340.dp)
+            .background(Palette.Night.copy(alpha = 0.97f))
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when (panel) {
+                    SidePanel.SPEED -> "Playback speed"
+                    SidePanel.TRACKS -> "Audio & subtitles"
+                    SidePanel.CAST -> "Cast to a TV"
+                },
+                style = MaterialTheme.typography.titleLarge,
+                color = Palette.Text,
+                modifier = Modifier.weight(1f),
+            )
+            CircleIconButton(Icons.Rounded.Close, "Close", onClick = onClose)
+        }
+        Spacer(Modifier.height(8.dp))
+        when (panel) {
+            SidePanel.SPEED -> listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { s ->
+                OptionRow(if (s == 1f) "Normal" else "$s×", selected = c.speed == s) { c.changeSpeed(s) }
+            }
+            SidePanel.CAST -> CastPicker(c, onClose)
+            SidePanel.TRACKS -> {
+                @Suppress("UNUSED_VARIABLE") val version = c.tracksVersion // recompose when tracks change
+                SectionCaption("Audio", Modifier.padding(vertical = 6.dp))
+                val audio = c.tracks(TrackType.AUDIO)
+                if (audio.isEmpty()) Text("No audio tracks", color = Palette.TextDim)
+                audio.forEach { o -> OptionRow(o.label, o.selected) { c.select(o) } }
+                Spacer(Modifier.height(10.dp))
+                SectionCaption("Subtitles", Modifier.padding(vertical = 6.dp))
+                val text = c.tracks(TrackType.TEXT)
+                val off = c.subtitlesDisabled || text.none { it.selected }
+                OptionRow("Off", off) { c.subtitlesOff() }
+                text.forEach { o -> OptionRow(o.label, o.selected && !c.subtitlesDisabled) { c.select(o) } }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(r(14)))
+            .background(if (selected) Palette.Coral.copy(alpha = 0.14f) else Color.Transparent)
+            .bouncyClickable(pressedScale = 0.97f, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = if (selected) Palette.Text else Palette.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        AnimatedVisibility(selected, enter = scaleIn(spring(dampingRatio = 0.5f)) + fadeIn(), exit = scaleOut() + fadeOut()) {
+            Icon(Icons.Rounded.Check, null, tint = Palette.Coral)
+        }
+    }
+}
+
+/** False where player widgets sit on a themed surface (the casting screen) instead of on video. */
+internal val LocalOverVideo = androidx.compose.runtime.compositionLocalOf { true }
+
+/** Foreground for player widgets: white over video, the theme's text colour elsewhere. */
+@Composable
+internal fun videoFg(): Color = if (LocalOverVideo.current) Color.White else Palette.Text
+
+@Composable
+internal fun videoChip(): Color = if (LocalOverVideo.current) Color.Black.copy(alpha = 0.45f) else Palette.Night
