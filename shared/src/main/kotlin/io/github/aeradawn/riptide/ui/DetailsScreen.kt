@@ -1,10 +1,10 @@
 package io.github.aeradawn.riptide.ui
 
+import io.github.aeradawn.riptide.Platform
+
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Search
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -80,7 +80,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,7 +102,6 @@ fun DetailsScreen(
     onFind: (String) -> Unit = {},
     onOpenSettings: () -> Unit,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var media by remember { mutableStateOf<MediaEntity?>(null) }
     var loaded by remember { mutableStateOf(false) }
@@ -129,7 +127,7 @@ fun DetailsScreen(
     val seasonList = io.github.aeradawn.riptide.Settings.current.seasonStyle != "TABS"
     var openSeason by rememberSaveable(mediaId) { mutableStateOf<Int?>(null) }
     var seasonToClear by remember { mutableStateOf<Int?>(null) }
-    androidx.activity.compose.BackHandler(enabled = seasonList && openSeason != null) { openSeason = null }
+    BackHandler(enabled = seasonList && openSeason != null) { openSeason = null }
     val upNext = remember(videos) { pickUpNext(m, videos) }
     LaunchedEffect(seasons, upNext) { if (season == null || season !in seasons) season = upNext?.season ?: seasons.firstOrNull() }
 
@@ -138,11 +136,11 @@ fun DetailsScreen(
     var confirmRemove by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
-        LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 60.dp)) {
+        LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 60.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             item { Hero(m, heroScroll) }
 
             item {
-                Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Column(Modifier.desktopContent().padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     if (io.github.aeradawn.riptide.Settings.current.showRatings) RatingBadges(m)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val v = upNext
@@ -161,7 +159,7 @@ fun DetailsScreen(
                         ) { v?.let { Playback.play(it) } }
                         m.trailerKey?.let { key ->
                             GhostButton("Trailer", Icons.Rounded.Theaters) {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$key")))
+                                Platform.openUrl("https://www.youtube.com/watch?v=$key")
                             }
                         }
                     }
@@ -192,7 +190,7 @@ fun DetailsScreen(
                         label = "seasons",
                     ) { open ->
                         if (open == null) {
-                            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(Modifier.desktopContent().padding(start = edge, end = edge, top = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 SectionCaption("Seasons")
                                 seasons.forEachIndexed { i, sn ->
                                     SeasonCard(
@@ -208,7 +206,7 @@ fun DetailsScreen(
                                 }
                             }
                         } else {
-                            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Column(Modifier.desktopContent().padding(start = edge, end = edge, top = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Chip("All seasons", selected = false, icon = Icons.AutoMirrored.Rounded.ArrowBack) { openSeason = null }
                                     Spacer(Modifier.width(12.dp))
@@ -218,7 +216,7 @@ fun DetailsScreen(
                                 }
                                 SeasonWatchedButton(episodes.filter { it.season == open }) { all -> scope.launch { Library.setSeasonWatched(m.id, open, all) } }
                                 DownloadGroupButton(episodes.filter { it.season == open }, "season")
-                                episodes.filter { it.season == open }.sortedBy { it.episode }.forEachIndexed { i, v ->
+                                EpisodeGrid(episodes.filter { it.season == open }.sortedBy { it.episode }) { i, v ->
                                     EpisodeRow(
                                         v, m,
                                         preparing = preparing == "${v.infoHash}:${v.fileIndex}",
@@ -232,9 +230,9 @@ fun DetailsScreen(
                 }
             } else if (m.kind == Kind.SHOW && seasons.isNotEmpty()) {
                 item {
-                    Column(Modifier.padding(top = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SectionCaption("Episodes", Modifier.padding(horizontal = 20.dp))
-                        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.desktopContent().padding(top = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SectionCaption("Episodes", Modifier.padding(horizontal = edge))
+                        LazyRow(contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(seasons) { s ->
                                 val list = episodes.filter { it.season == s }
                                 val watched = list.count { it.watched }
@@ -253,13 +251,13 @@ fun DetailsScreen(
                         },
                         label = "season",
                     ) { s ->
-                        Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(Modifier.desktopContent().padding(horizontal = edge, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             val seasonList = episodes.filter { it.season == s }
                             if (s != null && seasonList.isNotEmpty()) {
                                 SeasonWatchedButton(seasonList) { all -> scope.launch { Library.setSeasonWatched(m.id, s, all) } }
                                 DownloadGroupButton(seasonList, "season")
                             }
-                            episodes.filter { it.season == s }.sortedBy { it.episode }.forEachIndexed { i, v ->
+                            EpisodeGrid(episodes.filter { it.season == s }.sortedBy { it.episode }) { i, v ->
                                 EpisodeRow(
                                     v, m,
                                     preparing = preparing == "${v.infoHash}:${v.fileIndex}",
@@ -275,7 +273,7 @@ fun DetailsScreen(
             val extras = if (m.kind == Kind.SHOW) videos.filter { it.episode == null } else videos.drop(0).sortedByDescending { it.size }.drop(1)
             if (extras.isNotEmpty()) {
                 item {
-                    Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.desktopContent().padding(horizontal = edge, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionCaption(if (m.kind == Kind.SHOW) "Other videos" else "Extras")
                         extras.forEach { v ->
                             Row(
@@ -300,7 +298,7 @@ fun DetailsScreen(
             item {
                 val sources = torrents.filter { t -> allVideos.any { it.infoHash == t.infoHash } }
                 if (sources.isNotEmpty()) {
-                    Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.desktopContent().padding(horizontal = edge, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionCaption("Source")
                         sources.forEach { SourceRow(it) }
                         if (duplicateCount > 0) {
@@ -378,7 +376,7 @@ fun DetailsScreen(
             onDismissRequest = { confirmRemove = false },
             containerColor = Palette.Dusk,
             title = { Text("Remove ${m.title}?") },
-            text = { Text("This deletes its torrents and any downloaded video from this phone.") },
+            text = { Text("This deletes its torrents and any downloaded video from this ${Platform.deviceName}.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmRemove = false
@@ -436,6 +434,28 @@ private fun pickUpNext(m: MediaEntity, videos: List<VideoEntity>): VideoEntity? 
     return eps.drop(lastWatched + 1).firstOrNull { !it.watched } ?: eps.first()
 }
 
+/** Side margin of the page: roomier on a PC. */
+private val edge get() = if (Platform.isDesktop) 32.dp else 20.dp
+
+/** Episodes as a list, or two columns when the window is wide. */
+@Composable
+private fun EpisodeGrid(list: List<VideoEntity>, row: @Composable (Int, VideoEntity) -> Unit) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 860.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { list.forEachIndexed { i, v -> row(i, v) } }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                list.chunked(2).forEachIndexed { r, pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        pair.forEachIndexed { c, v -> Box(Modifier.weight(1f)) { row(r * 2 + c, v) } }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Hero(m: MediaEntity, scroll: Int) {
     var zoom = 1.08f
@@ -446,7 +466,7 @@ private fun Hero(m: MediaEntity, scroll: Int) {
         pan = t.animateFloat(-1f, 1f, infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Reverse), label = "p").value
     }
     // clipToBounds: the zoom and parallax must never push the artwork below the header.
-    Box(Modifier.fillMaxWidth().height(470.dp).clipToBounds()) {
+    Box(Modifier.fillMaxWidth().height(if (Platform.isDesktop) 540.dp else 470.dp).clipToBounds()) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -468,21 +488,22 @@ private fun Hero(m: MediaEntity, scroll: Int) {
         )
         Row(
             Modifier
-                .align(Alignment.BottomStart)
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .align(Alignment.BottomCenter)
+                .desktopContent()
+                .padding(horizontal = edge, vertical = 8.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             Box(
                 Modifier
-                    .width(118.dp)
+                    .width(if (Platform.isDesktop) 190.dp else 118.dp)
                     .aspectRatio(2f / 3f)
                     .sharedBounds("poster-${m.id}")
                     .clip(RoundedCornerShape(r(16)))
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(r(16)))
             ) { PosterImage(m, Modifier.fillMaxSize(), textSize = 14) }
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f).padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(m.title, style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(if (Platform.isDesktop) 28.dp else 16.dp))
+            Column(Modifier.weight(1f).padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(if (Platform.isDesktop) 8.dp else 6.dp)) {
+                Text(m.title, style = if (Platform.isDesktop) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 val meta = listOfNotNull(
                     m.year?.toString(),
                     if (m.kind == Kind.SHOW) "Series" else "Film",

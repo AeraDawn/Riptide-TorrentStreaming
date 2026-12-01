@@ -1270,15 +1270,53 @@ private fun CastDimLayer(c: PlayerController, position: Long, duration: Long, de
     }
 }
 
-/** Desktop screens manage their own brightness. */
+/** Turns the screen's backlight right down while [dim] (the blackout screen while casting). */
 @Composable
-private fun DimBrightness(@Suppress("UNUSED_PARAMETER") dim: Boolean) = Unit
+private fun DimBrightness(dim: Boolean) {
+    val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity ?: return
+    androidx.compose.runtime.DisposableEffect(dim) {
+        val window = activity.window
+        val before = window.attributes.screenBrightness
+        if (dim) window.attributes = window.attributes.apply { screenBrightness = 0.01f }
+        onDispose { window.attributes = window.attributes.apply { screenBrightness = before } }
+    }
+}
 
-/** Battery level and charging state (not shown on desktop). */
+/** Battery level and charging state, for the blackout screen while casting. */
 private data class BatteryInfo(val percent: Int, val charging: Boolean, val source: String?, val fullInMs: Long?)
 
+/** The phone's battery, updated as it changes (null until the first reading). */
 @Composable
-private fun rememberBattery(): BatteryInfo? = null
+private fun rememberBattery(): BatteryInfo? {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var info by remember { mutableStateOf<BatteryInfo?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val manager = context.getSystemService(android.os.BatteryManager::class.java)
+        fun read(i: android.content.Intent?) {
+            i ?: return
+            val level = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+            val scale = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+            if (level < 0) return
+            val status = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+            val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || status == android.os.BatteryManager.BATTERY_STATUS_FULL
+            val source = when (i.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0)) {
+                android.os.BatteryManager.BATTERY_PLUGGED_AC -> "charger"
+                android.os.BatteryManager.BATTERY_PLUGGED_USB -> "USB"
+                android.os.BatteryManager.BATTERY_PLUGGED_WIRELESS -> "wireless"
+                else -> null
+            }
+            val full = if (charging && android.os.Build.VERSION.SDK_INT >= 28) runCatching { manager?.computeChargeTimeRemaining() }.getOrNull()?.takeIf { it > 0 } else null
+            info = BatteryInfo(level * 100 / scale, charging, source, full)
+        }
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context, i: android.content.Intent) = read(i)
+        }
+        // ACTION_BATTERY_CHANGED is sticky: registering returns the current state straight away.
+        read(context.registerReceiver(receiver, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)))
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+    return info
+}
 
 /** False where player widgets sit on a themed surface (the casting screen) instead of on video. */
 private val LocalOverVideo = androidx.compose.runtime.compositionLocalOf { true }
