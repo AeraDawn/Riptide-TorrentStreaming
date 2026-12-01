@@ -230,10 +230,13 @@ object Library {
     /** The video after [current] for the same show (next episode), if any. */
     suspend fun nextAfter(current: VideoEntity): VideoEntity? {
         if (current.episode == null) return null
+        // The next episode number (skipping other copies of this one), preferring the same torrent.
         val all = dao.videosForNow(current.mediaId).filter { it.episode != null }
-            .sortedWith(compareBy({ it.season ?: 0 }, { it.episode }))
-        val i = all.indexOfFirst { it.infoHash == current.infoHash && it.fileIndex == current.fileIndex }
-        return all.getOrNull(i + 1)
+        val after = all.filter { compareValuesBy(it, current, { it.season ?: 0 }, { it.episode }) > 0 }
+        val next = after.minWithOrNull(compareBy({ it.season ?: 0 }, { it.episode })) ?: return null
+        val copies = after.filter { it.season == next.season && it.episode == next.episode }
+        return copies.firstOrNull { it.infoHash == current.infoHash }
+            ?: Duplicates.keepers(copies, dao.allTorrentsNow()).values.firstOrNull() ?: next
     }
 }
 
@@ -287,6 +290,10 @@ object AddController {
                 val t = load()
                 _state.value = State.Working("Adding to your library…")
                 val id = Library.add(t)
+                if (Settings.current.autoRemoveDuplicates) runCatching {
+                    val plan = Duplicates.plan(id)
+                    if (!plan.isEmpty) Duplicates.apply(plan)
+                }
                 _state.value = State.Idle
                 _added.emit(id)
             } catch (e: Exception) {

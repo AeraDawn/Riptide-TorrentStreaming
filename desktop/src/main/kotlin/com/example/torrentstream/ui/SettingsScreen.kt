@@ -1,5 +1,6 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.layout.layout
@@ -471,6 +472,31 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                 }
 
                 SettingsSection.LIBRARY -> {
+                    Group("Duplicates") {
+                        Hint("When several torrents have the same episode, the library shows one copy. Removing duplicates keeps season packs and the copies you've watched.")
+                        Toggle("Remove duplicates automatically", "When a torrent you add has episodes the library already has.", s.autoRemoveDuplicates) { s = s.copy(autoRemoveDuplicates = it) }
+                        val dupeScope = rememberCoroutineScope()
+                        var plan by remember { mutableStateOf<com.example.torrentstream.Duplicates.Plan?>(null) }
+                        var done by remember { mutableStateOf<String?>(null) }
+                        val p = plan
+                        if (p == null) {
+                            GhostButton("Find duplicates in the library") { done = null; dupeScope.launch { plan = com.example.torrentstream.Duplicates.plan(null) } }
+                            done?.let { Hint(it) }
+                        } else if (p.isEmpty) {
+                            Hint("No duplicates found.")
+                            LinkText("OK") { plan = null }
+                        } else {
+                            Text(com.example.torrentstream.Duplicates.describe(p), style = MaterialTheme.typography.bodyMedium)
+                            p.torrents.take(8).forEach { (_, name) -> Text("• $name", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                GhostButton("Cancel", modifier = Modifier.weight(1f)) { plan = null }
+                                GhostButton("Remove duplicates", modifier = Modifier.weight(1f)) {
+                                    plan = null
+                                    dupeScope.launch { com.example.torrentstream.Duplicates.apply(p); done = "Done: ${com.example.torrentstream.Duplicates.describe(p).replace(" will be ", " ")}" }
+                                }
+                            }
+                        }
+                    }
                     Group("Artwork & details") {
                         Hint("Posters, summaries, episodes, IMDb ratings and trailers work automatically, with nothing to set up.")
                         Toggle("Identify new torrents automatically", "Uses the torrent and file names.", s.autoMatch) { s = s.copy(autoMatch = it) }

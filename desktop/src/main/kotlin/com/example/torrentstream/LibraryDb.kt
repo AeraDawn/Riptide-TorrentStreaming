@@ -145,6 +145,7 @@ class LibraryDao(private val file: File) {
     }
     suspend fun deleteVideosFor(mediaId: Long) = edit { videos.value = videos.value.filter { it.mediaId != mediaId } }
     suspend fun deleteVideosOfTorrent(hash: String) = edit { videos.value = videos.value.filter { it.infoHash != hash } }
+    suspend fun deleteVideo(hash: String, index: Int) = edit { videos.value = videos.value.filter { !(it.infoHash == hash && it.fileIndex == index) } }
     suspend fun videoCount(hash: String): Int = videos.value.count { it.infoHash == hash }
 
     // ---------- torrents ----------

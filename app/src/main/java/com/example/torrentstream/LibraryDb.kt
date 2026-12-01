@@ -169,6 +169,9 @@ interface LibraryDao {
     @Query("DELETE FROM videos WHERE infoHash = :hash")
     suspend fun deleteVideosOfTorrent(hash: String)
 
+    @Query("DELETE FROM videos WHERE infoHash = :hash AND fileIndex = :index")
+    suspend fun deleteVideo(hash: String, index: Int)
+
     @Query("SELECT COUNT(*) FROM videos WHERE infoHash = :hash")
     suspend fun videoCount(hash: String): Int
 

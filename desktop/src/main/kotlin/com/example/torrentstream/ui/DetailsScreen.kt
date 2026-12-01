@@ -110,8 +110,12 @@ fun DetailsScreen(
     }
     LaunchedEffect(loaded, media) { if (loaded && media == null) onBack() }
 
-    val videos by remember(mediaId) { Library.dao.videosFor(mediaId) }.collectAsState(initial = emptyList())
+    val allVideos by remember(mediaId) { Library.dao.videosFor(mediaId) }.collectAsState(initial = emptyList())
     val torrents by remember { Library.dao.allTorrents() }.collectAsState(initial = emptyList())
+    // One copy of each episode, even when several torrents have it.
+    val videos = remember(allVideos, torrents) { com.example.torrentstream.Duplicates.visible(allVideos, torrents) }
+    val duplicateCount = allVideos.size - videos.size
+    var dupePlan by remember { mutableStateOf<com.example.torrentstream.Duplicates.Plan?>(null) }
     val matching by Library.matching.collectAsState()
     val preparing by Playback.preparing.collectAsState()
     val m = media ?: run { Box(Modifier.fillMaxSize().background(Palette.Ink)); return }
@@ -290,11 +294,20 @@ fun DetailsScreen(
             }
 
             item {
-                val sources = torrents.filter { t -> videos.any { it.infoHash == t.infoHash } }
+                val sources = torrents.filter { t -> allVideos.any { it.infoHash == t.infoHash } }
                 if (sources.isNotEmpty()) {
                     Column(Modifier.desktopContent().padding(horizontal = 32.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionCaption("Source")
                         sources.forEach { SourceRow(it) }
+                        if (duplicateCount > 0) {
+                            Text(
+                                "$duplicateCount episode${if (duplicateCount == 1) " is" else "s are"} in more than one torrent; only one copy of each is shown.",
+                                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+                            )
+                            Chip("Remove duplicates", selected = false, icon = Icons.Rounded.Delete) {
+                                scope.launch { dupePlan = com.example.torrentstream.Duplicates.plan(m.id) }
+                            }
+                        }
                     }
                 }
             }
@@ -364,6 +377,25 @@ fun DetailsScreen(
                 }) { Text("Remove", color = Palette.Coral) }
             },
             dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
+        )
+    }
+
+    dupePlan?.let { plan ->
+        AlertDialog(
+            onDismissRequest = { dupePlan = null },
+            containerColor = Palette.Sheet,
+            title = { Text("Remove duplicates?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (plan.isEmpty) "Nothing to remove." else com.example.torrentstream.Duplicates.describe(plan))
+                    plan.torrents.take(6).forEach { (_, name) -> Text("• $name", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    if (!plan.isEmpty) Text("Season packs and the copies you've watched are kept; watched marks and resume points carry over.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { val p = plan; dupePlan = null; if (!p.isEmpty) scope.launch { com.example.torrentstream.Duplicates.apply(p) } }) { Text(if (plan.isEmpty) "OK" else "Remove", color = Palette.Coral) }
+            },
+            dismissButton = { if (!plan.isEmpty) TextButton(onClick = { dupePlan = null }) { Text("Cancel") } },
         )
     }
 

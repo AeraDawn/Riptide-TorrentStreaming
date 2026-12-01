@@ -123,7 +123,10 @@ private fun LibraryScreenContent(
     bottomInset: androidx.compose.ui.unit.Dp,
 ) {
     val media by remember { Library.dao.allMedia() }.collectAsState(initial = null)
-    val videos by remember { Library.dao.allVideos() }.collectAsState(initial = emptyList())
+    val allVideos by remember { Library.dao.allVideos() }.collectAsState(initial = emptyList())
+    val allTorrents by remember { Library.dao.allTorrents() }.collectAsState(initial = emptyList())
+    // Episodes in several torrents count once.
+    val videos = remember(allVideos, allTorrents) { com.example.torrentstream.Duplicates.visible(allVideos, allTorrents) }
     val matching by Library.matching.collectAsState()
     val settings by Settings.flow.collectAsState()
 

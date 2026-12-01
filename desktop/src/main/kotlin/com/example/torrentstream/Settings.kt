@@ -131,6 +131,8 @@ data class AppSettings(
     // ---- Library ----
     val omdbKey: String = "",
     val autoMatch: Boolean = true,
+    /** After adding a torrent, drop episodes the library already had (see Duplicates). */
+    val autoRemoveDuplicates: Boolean = false,
     /** Cap on downloaded data, in GB. 0 = unlimited. */
     val storageLimitGb: Int = 0,
 
@@ -212,7 +214,7 @@ data class AppSettings(
         put("encryption", encryption.name); put("listenPort", listenPort); put("privateTrackerHosts", privateTrackerHosts)
         put("keepSeeding", keepSeeding); put("seedRatio", seedRatio.toDouble()); put("seedHours", seedHours)
         put("deleteAfterSeeding", deleteAfterSeeding)
-        put("omdbKey", omdbKey); put("autoMatch", autoMatch); put("storageLimitGb", storageLimitGb)
+        put("omdbKey", omdbKey); put("autoMatch", autoMatch); put("autoRemoveDuplicates", autoRemoveDuplicates); put("storageLimitGb", storageLimitGb)
         put("showDiagnostics", showDiagnostics)
     }.toString()
 
@@ -297,6 +299,7 @@ data class AppSettings(
                 deleteAfterSeeding = j.optBoolean("deleteAfterSeeding", d.deleteAfterSeeding),
                 omdbKey = j.optString("omdbKey", d.omdbKey),
                 autoMatch = j.optBoolean("autoMatch", d.autoMatch),
+                autoRemoveDuplicates = j.optBoolean("autoRemoveDuplicates", d.autoRemoveDuplicates),
                 storageLimitGb = j.optInt("storageLimitGb", d.storageLimitGb),
                 showDiagnostics = j.optBoolean("showDiagnostics", d.showDiagnostics),
             )
