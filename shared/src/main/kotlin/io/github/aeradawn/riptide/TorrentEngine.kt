@@ -326,6 +326,8 @@ object TorrentEngine {
      */
     suspend fun openStream(t: LoadedTorrent, fileIndex: Int): TorrentStream =
         withContext(Dispatchers.IO) {
+            // The previous video's torrent goes back to being queued like the others.
+            currentStream?.let { prev -> managed[prev.infoHash]?.takeIf { it.isValid }?.let { runCatching { it.setFlags(TorrentFlags.AUTO_MANAGED) } } }
             currentStream?.release()
             val ti = t.info
             val hash = TorrentStore.hashOf(ti)
@@ -350,6 +352,10 @@ object TorrentEngine {
                 .associateWith { Priority.LOW } + (fileIndex to Priority.TOP_PRIORITY)
 
             val th = addOrFind(t, wanted)
+            // Take the torrent being watched out of libtorrent's queue: with several other
+            // torrents in the session (restored downloads, passive seeding) the queue could keep
+            // it paused, stuck at 0 peers.
+            runCatching { th.unsetFlags(TorrentFlags.AUTO_MANAGED); th.resume() }
             if (Settings.current.sequential) th.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
             TorrentStream(th, ti, fileIndex, hash, torrentDir(hash)).also { currentStream = it }
         }

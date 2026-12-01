@@ -196,6 +196,12 @@ data class AppSettings(
         sp.setInteger(settings_pack.int_types.upload_rate_limit.swigValue(), uploadLimitKBps * 1024)
         sp.setInteger(settings_pack.int_types.download_rate_limit.swigValue(), downloadLimitKBps * 1024)
         sp.setInteger(settings_pack.int_types.connections_limit.swigValue(), maxConnections.coerceAtLeast(10))
+        // Queue limits: libtorrent's defaults (3 downloading, 5 seeding) are meant for a desktop
+        // client with many queued torrents; here restored downloads and passive seeding would
+        // fill them and leave new torrents paused. Connections stay capped by connections_limit.
+        sp.setInteger(settings_pack.int_types.active_downloads.swigValue(), 12)
+        sp.setInteger(settings_pack.int_types.active_seeds.swigValue(), 60)
+        sp.setInteger(settings_pack.int_types.active_limit.swigValue(), 100)
 
         val policy = when (encryption) {
             Encryption.REQUIRE -> settings_pack.enc_policy.pe_forced
