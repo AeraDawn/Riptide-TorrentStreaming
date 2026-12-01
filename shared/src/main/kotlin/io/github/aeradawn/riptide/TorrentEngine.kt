@@ -308,13 +308,22 @@ object TorrentEngine {
             if (runCatching { th.addTracker(AnnounceEntry(url)) }.isSuccess) added++
         }
         if (added > 0) log("APP", "Added $added of ${t.trackers.size} trackers to ${hash.take(8)}")
-        if (shouldRestrict(ti, t.trackers, Settings.current)) restrict(th)
+        val restricted = shouldRestrict(ti, t.trackers, Settings.current)
+        if (restricted) restrict(th)
+        else if (Settings.current.addPublicTrackers) {
+            // Public torrent: many carry only dead trackers; well-known open ones find far more peers.
+            val have = existing + t.trackers
+            var extra = 0
+            for (url in PUBLIC_TRACKERS) if (url !in have && runCatching { th.addTracker(AnnounceEntry(url)) }.isSuccess) extra++
+            if (extra > 0) log("APP", "Added $extra open trackers to ${hash.take(8)}")
+        }
         th.prioritizeFiles(Array(ti.numFiles()) { wanted[it] ?: Priority.IGNORE })
         applyConnectionLimit(th)
         th.resume()
         // Ask the trackers for peers straight away when it's new or has none. Re-announcing on
         // every episode change would hammer private trackers (they rate-limit announces).
         if (isNew || runCatching { th.status().numPeers() }.getOrDefault(0) == 0) runCatching { th.forceReannounce() }
+        if (!restricted && (isNew || runCatching { th.status().numPeers() }.getOrDefault(0) < 10)) runCatching { th.javaClass.methods.firstOrNull { it.name == "forceDHTAnnounce" && it.parameterCount == 0 }?.invoke(th) }
         managed[hash] = th
         return th
     }
@@ -408,6 +417,22 @@ object TorrentEngine {
             runCatching { addOrFind(e.torrent, e.files.associateWith { Priority.DEFAULT }) }
         }
     }
+
+    /** Open trackers that are reliably up (checked late 2026), for public torrents. */
+    private val PUBLIC_TRACKERS = listOf(
+        "udp://tracker.opentrackr.org:1337/announce",
+        "udp://open.demonii.com:1337/announce",
+        "udp://open.stealth.si:80/announce",
+        "udp://tracker.torrent.eu.org:451/announce",
+        "udp://exodus.desync.com:6969/announce",
+        "udp://explodie.org:6969/announce",
+        "udp://tracker.dler.org:6969/announce",
+        "udp://opentracker.io:6969/announce",
+        "udp://tracker.qu.ax:6969/announce",
+        "udp://open.free-tracker.ga:6969/announce",
+        "https://tracker.opentrackr.org:443/announce",
+        "http://tracker.opentrackr.org:1337/announce",
+    )
 
     /** Per-torrent peer limit (looked up by name so the build doesn't depend on the exact API). */
     private fun applyConnectionLimit(th: TorrentHandle) {

@@ -120,8 +120,8 @@ data class AppSettings(
     val readaheadMb: Int = 16,
     val sequential: Boolean = true,
     val prioritizeEdges: Boolean = true,
-    val maxConnections: Int = 200,
-    val maxConnectionsPerTorrent: Int = 80,
+    val maxConnections: Int = 400,
+    val maxConnectionsPerTorrent: Int = 150,
     val uploadLimitKBps: Int = 0,
     val downloadLimitKBps: Int = 0,
     val wifiOnly: Boolean = false,
@@ -133,7 +133,9 @@ data class AppSettings(
     val enableLsd: Boolean = true,
     val enableUpnp: Boolean = true,
     val enableUtp: Boolean = true,
-    val announceAllTrackers: Boolean = false,
+    val announceAllTrackers: Boolean = true,
+    /** Public torrents: also ask a set of well-known open trackers for peers. */
+    val addPublicTrackers: Boolean = true,
     val encryption: Encryption = Encryption.PREFER,
     /** 0 = automatic. A fixed, port-forwarded port makes you "connectable". */
     val listenPort: Int = 0,
@@ -205,6 +207,16 @@ data class AppSettings(
         sp.setInteger(settings_pack.int_types.active_seeds.swigValue(), 60)
         sp.setInteger(settings_pack.int_types.active_limit.swigValue(), 100)
 
+        // More peers, sooner: try connections faster and give up on dead ones quicker, remember
+        // more candidate peers, let a new torrent open more connections at once, accept peers on
+        // low ports (a few clients use them), and unchoke more peers so more trade with us.
+        sp.setInteger(settings_pack.int_types.connection_speed.swigValue(), 100)
+        sp.setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 7)
+        sp.setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 6000)
+        sp.setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 80)
+        sp.setBoolean(settings_pack.bool_types.no_connect_privileged_ports.swigValue(), false)
+        sp.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), 20)
+
         // Streaming: urgent pieces must not wait on one slow peer. Keep more requests in flight
         // (the "max outstanding piece requests reached" warning), give up on a stalled request
         // sooner, and let several peers be asked for the same urgent block.
@@ -254,7 +266,7 @@ data class AppSettings(
         put("maxConnections", maxConnections); put("maxConnectionsPerTorrent", maxConnectionsPerTorrent)
         put("uploadLimitKBps", uploadLimitKBps); put("downloadLimitKBps", downloadLimitKBps); put("wifiOnly", wifiOnly)
         put("privateOnlyMode", privateOnlyMode); put("enableDht", enableDht); put("enableLsd", enableLsd)
-        put("enableUpnp", enableUpnp); put("enableUtp", enableUtp); put("announceAllTrackers", announceAllTrackers)
+        put("enableUpnp", enableUpnp); put("enableUtp", enableUtp); put("announceAllTrackers", announceAllTrackers); put("addPublicTrackers", addPublicTrackers); put("peerTuning", 1)
         put("encryption", encryption.name); put("listenPort", listenPort); put("privateTrackerHosts", privateTrackerHosts)
         put("keepSeeding", keepSeeding); put("seedRatio", seedRatio.toDouble()); put("seedHours", seedHours)
         put("deleteAfterSeeding", deleteAfterSeeding)
@@ -342,8 +354,9 @@ data class AppSettings(
                 readaheadMb = j.optInt("readaheadMb", d.readaheadMb),
                 sequential = j.optBoolean("sequential", d.sequential),
                 prioritizeEdges = j.optBoolean("prioritizeEdges", d.prioritizeEdges),
-                maxConnections = j.optInt("maxConnections", d.maxConnections),
-                maxConnectionsPerTorrent = j.optInt("maxConnectionsPerTorrent", d.maxConnectionsPerTorrent),
+                // Settings saved before the peer tuning (peerTuning) move from the old defaults to the new ones.
+                maxConnections = j.optInt("maxConnections", d.maxConnections).let { if (!j.has("peerTuning") && it == 200) d.maxConnections else it },
+                maxConnectionsPerTorrent = j.optInt("maxConnectionsPerTorrent", d.maxConnectionsPerTorrent).let { if (!j.has("peerTuning") && it == 80) d.maxConnectionsPerTorrent else it },
                 uploadLimitKBps = j.optInt("uploadLimitKBps", d.uploadLimitKBps),
                 downloadLimitKBps = j.optInt("downloadLimitKBps", d.downloadLimitKBps),
                 wifiOnly = j.optBoolean("wifiOnly", d.wifiOnly),
@@ -352,7 +365,8 @@ data class AppSettings(
                 enableLsd = j.optBoolean("enableLsd", d.enableLsd),
                 enableUpnp = j.optBoolean("enableUpnp", d.enableUpnp),
                 enableUtp = j.optBoolean("enableUtp", d.enableUtp),
-                announceAllTrackers = j.optBoolean("announceAllTrackers", d.announceAllTrackers),
+                announceAllTrackers = if (j.has("peerTuning")) j.optBoolean("announceAllTrackers", d.announceAllTrackers) else d.announceAllTrackers,
+                addPublicTrackers = j.optBoolean("addPublicTrackers", d.addPublicTrackers),
                 encryption = runCatching { Encryption.valueOf(j.optString("encryption")) }.getOrDefault(d.encryption),
                 listenPort = j.optInt("listenPort", d.listenPort),
                 privateTrackerHosts = j.optString("privateTrackerHosts", d.privateTrackerHosts),

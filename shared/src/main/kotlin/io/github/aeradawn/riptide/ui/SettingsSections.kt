@@ -280,6 +280,7 @@ internal fun NetworkSettings(d: SettingsDraft) {
         Toggle("DHT", "Find peers without a tracker (public torrents).", s.enableDht && !s.privateOnlyMode, enabled = !s.privateOnlyMode) { s = s.copy(enableDht = it) }
         Toggle("Local peer discovery", "Find peers on your local network.", s.enableLsd && !s.privateOnlyMode, enabled = !s.privateOnlyMode) { s = s.copy(enableLsd = it) }
         Toggle("Announce to every tracker", "Contact all of a torrent's trackers instead of the first that works.", s.announceAllTrackers) { s = s.copy(announceAllTrackers = it) }
+        Toggle("Add open trackers", "Public torrents also ask well-known open trackers for peers (never private ones).", s.addPublicTrackers) { s = s.copy(addPublicTrackers = it) }
     }
     Group("Connectivity") {
         Toggle("UPnP / NAT-PMP", "Ask your router to open the port so peers can reach you.", s.enableUpnp) { s = s.copy(enableUpnp = it) }
