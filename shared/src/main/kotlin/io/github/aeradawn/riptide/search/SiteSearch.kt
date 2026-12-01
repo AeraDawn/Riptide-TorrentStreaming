@@ -108,7 +108,9 @@ object SiteSearch {
         var target = url
         val pass = Clearance.forUrl(url)
         val ua = pass?.userAgent ?: UA
-        val cookies = Cookies.merge(cookie, pass?.cookies)
+        // The site's own cookies from a passed check, then yours (a login wins), then the bot-check
+        // clearance itself (fresher than any copied with a login).
+        val cookies = Cookies.merge(pass?.cookies, cookie, pass?.cookies?.let { c -> Cookies.parse(c).filterKeys { it.startsWith("cf_") || it.startsWith("__cf") || it.startsWith("__ddg") }.entries.joinToString("; ") { "${it.key}=${it.value}" } })
         repeat(6) {
             val c = URL(target).openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
@@ -140,6 +142,12 @@ object SiteSearch {
                 // A bot check, or a bare "403 Forbidden" for anything that isn't a browser.
                 if (useBrowser && (BotCheck.isCheck(code, body) || (code == 403 && body.size < 4_000))) {
                     browserFetch(target, cookies, pass?.userAgent)?.let { return it }
+                }
+                // Sent to the site's own "checking your browser" page (e.g. /check.htm?returnto=…):
+                // let a browser engine go through it from the address we wanted.
+                if (useBrowser && target != url && code == 200 && body.size < 12_000 &&
+                    Regex("(?i)/(check|checking|verify|challenge)[a-z]*(\\.html?|\\.php)?([?/]|$)").containsMatchIn(URL(target).path + "?")) {
+                    browserFetch(url, cookies, pass?.userAgent)?.let { return it }
                 }
                 return Fetched(code, body, target, c.contentType)
             } finally {
@@ -179,6 +187,9 @@ object SiteSearch {
         note("Rendered $url in the browser engine: ${describe(r.html.toByteArray(), "text/html")}" +
             if (r.requests.isNotEmpty()) " · it fetched ${r.requests.size} address${if (r.requests.size == 1) "" else "es"}" else "")
         r.requests.forEach { lastRenderRequests.add(it); if (lastRenderRequests.size > 300) lastRenderRequests.poll() }
+        r.requests.filter { it != url }.take(8).forEach { note("   the page fetched $it") }
+        val text = r.html.replace(Regex("(?s)<script.*?</script>|<style.*?</style>|<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
+        if (text.length < 400) note("   its text: ${text.take(200)}")
         if (BotCheck.isCheck(r.html)) throw IllegalStateException("blocked by a bot check that needs a person (use “Log in here”, pass it, then try again)")
         return r.html
     }

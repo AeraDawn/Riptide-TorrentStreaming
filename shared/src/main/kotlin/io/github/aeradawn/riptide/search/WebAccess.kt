@@ -52,8 +52,10 @@ object Clearance {
     }
 
     /** Keeps the bot-check cookies a browser got for [url], with the identity it used. */
-    fun remember(url: String, cookies: String, userAgent: String) {
-        val keep = Cookies.parse(cookies).filterKeys { k -> k.startsWith("cf_") || k.startsWith("__cf") || k.startsWith("__ddg") || k == "__cfduid" }
+    fun remember(url: String, cookies: String, userAgent: String, everything: Boolean = false) {
+        // Normally just the bot-check cookies; [everything] for a site's own "checking your
+        // browser" page, whose pass is an ordinary cookie of its choosing.
+        val keep = Cookies.parse(cookies).filterKeys { k -> everything || k.startsWith("cf_") || k.startsWith("__cf") || k.startsWith("__ddg") || k == "__cfduid" }
         if (keep.isEmpty() || userAgent.isBlank()) return
         val p = Pass(keep.entries.joinToString("; ") { "${it.key}=${it.value}" }, userAgent, System.currentTimeMillis())
         val h = host(url)

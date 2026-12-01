@@ -53,16 +53,20 @@ object WebRenderer {
                 }
             }
             var page = ""
+            var sawCheck = false
             val began = System.currentTimeMillis()
             withTimeoutOrNull(timeoutMs) {
                 var lastLen = -1
                 var stableSince = 0L
                 var lastUrl = ""
+                val urls = mutableSetOf<String>()
                 while (true) {
                     delay(600)
                     if (!finished) continue
                     page = html()
                     val now = wv.url.orEmpty()
+                    if (now.isNotEmpty()) urls += now
+                    if (BotCheck.isCheck(page) || urls.size > 1 || Regex("(?i)check").containsMatchIn(now)) sawCheck = true
                     // Still checking, or just moved on (check pages redirect back when done).
                     if (BotCheck.isCheck(page) || now != lastUrl) { lastUrl = now; stableSince = 0; continue }
                     if (System.currentTimeMillis() - began < 2_500) continue
@@ -75,7 +79,8 @@ object WebRenderer {
             val finalUrl = wv.url ?: url
             val cookies = cm.getCookie(finalUrl).orEmpty()
             val ua = wv.settings.userAgentString
-            Clearance.remember(finalUrl, cookies, ua)
+            // Passed a site's own check page (it moved us on, and what's left isn't a check): keep all its cookies.
+                Clearance.remember(finalUrl, cookies, ua, everything = sawCheck && !BotCheck.isCheck(page))
             Rendered(page, finalUrl, cookies, ua, fetched.toList().distinct())
         } catch (e: Exception) {
             TorrentEngine.note("SEARCH", "Browser engine couldn't load $url: ${e.message}")

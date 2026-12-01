@@ -68,12 +68,16 @@ object WebRenderer {
                 var stableSince = 0L
                 var lastLen = -1
                 var lastHref = ""
+                var sawCheck = false
+                val hrefs = mutableSetOf<String>()
                 while (System.currentTimeMillis() < deadline) {
                     Thread.sleep(600)
                     val ready = b.eval(session, "document.readyState") as? String
                     val href = (b.eval(session, "location.href") as? String).orEmpty()
                     html = (b.eval(session, "document.documentElement ? document.documentElement.outerHTML : ''") as? String).orEmpty()
                     // Still loading, still checking, or just moved on (check pages redirect back).
+                    if (href.isNotEmpty() && href != "about:blank") hrefs += href
+                    if (BotCheck.isCheck(html) || hrefs.size > 1 || Regex("(?i)check").containsMatchIn(href)) sawCheck = true
                     if (ready != "complete" || BotCheck.isCheck(html) || href != lastHref) { lastHref = href; stableSince = 0; continue }
                     if (System.currentTimeMillis() - began < 2_500) continue
                     // Done once the page has stopped changing for a moment (scripts filled it in).
@@ -84,7 +88,8 @@ object WebRenderer {
                 val finalUrl = (b.eval(session, "location.href") as? String) ?: url
                 val fetched = b.drainRequests(session)
                 val cookies = b.cookiesFor(finalUrl)
-                Clearance.remember(finalUrl, cookies, ua)
+                // Passed a site's own check page (it moved us on, and what's left isn't a check): keep all its cookies.
+                Clearance.remember(finalUrl, cookies, ua, everything = sawCheck && !BotCheck.isCheck(html))
                 Rendered(html, finalUrl, cookies, ua, fetched)
             } finally {
                 runCatching { b.call("Target.closeTarget", JSONObject().put("targetId", target)) }

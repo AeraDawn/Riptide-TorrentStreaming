@@ -234,8 +234,13 @@ internal object SiteDetector {
             val rows = ResultParser.parse(pageHtml, pageUrl).count { it.magnet != null || it.torrentUrl != null }
             if (rows >= 1) leads += Lead(Site(id, name, "LIST", pageUrl), if (rows >= 3) 20 else 12, "a page listing $rows torrent${if (rows == 1) "" else "s"}")
         }
-        (listOf("/search?q={query}", "/?s={query}", "/search/{query}") + SiteSearch.TRACKER_PATHS.take(3))
-            .forEach { leads += Lead(Site(id, name, "PAGE", origin + it), 10, "a common search address") }
+        // Only addresses the site itself points at (its links or scripts name the page), so a site
+        // without them isn't sent requests for pages that don't exist.
+        val mentioned = (html + "\n" + first.text)
+        (listOf("/search?q={query}", "/?s={query}", "/search/{query}") + SiteSearch.TRACKER_PATHS)
+            .filter { p -> val page = p.substringBefore('?').substringBefore("{").trimEnd('/'); page.isEmpty() || Regex("[\"'/]" + Regex.escape(page.trimStart('/')) + "(?:[\"'?/]|$)").containsMatchIn(mentioned) }
+            .filter { p -> !p.startsWith("/?") || Regex("(?i)wp-content|wordpress|[?&]s=").containsMatchIn(mentioned) }
+            .forEach { leads += Lead(Site(id, name, "PAGE", origin + it), 10, "a search address the site links to") }
 
         // Test the leads, best first, only those on this site (not a share link to a social
         // network or a "search with Google" box).
