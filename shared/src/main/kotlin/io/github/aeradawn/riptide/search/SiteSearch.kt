@@ -64,14 +64,14 @@ object SiteSearch {
 
     /** When set, every request is written here (for the setup diagnostics). */
     private val trace = ThreadLocal<MutableList<String>?>()
-    @Volatile private var traceAll: MutableList<String>? = null
+    @Volatile internal var traceAll: MutableList<String>? = null
 
-    private fun note(line: String) {
+    internal fun note(line: String) {
         (trace.get() ?: traceAll)?.let { synchronized(it) { if (it.size < 400) it += line } }
     }
 
     /** Short description of what came back: bot checks, JavaScript-only pages, and so on. */
-    private fun describe(body: ByteArray, type: String?): String {
+    internal fun describe(body: ByteArray, type: String?): String {
         val t = body.decodeToString(0, minOf(body.size, 200_000))
         val hints = mutableListOf<String>()
         if (Regex("(?i)just a moment|cf-chl|challenge-platform|cf_clearance|attention required").containsMatchIn(t)) hints += "Cloudflare bot check"
@@ -92,16 +92,32 @@ object SiteSearch {
             if (hints.isEmpty()) "" else " · " + hints.joinToString(", ")
     }
 
-    fun fetch(url: String, cookie: String = ""): Pair<Int, ByteArray> {
+    /** A response: status, body, the address it finally came from (after redirects), its type. */
+    class Fetched(val code: Int, val body: ByteArray, val finalUrl: String, val contentType: String?) {
+        val text: String get() = body.decodeToString()
+    }
+
+    fun fetch(url: String, cookie: String = ""): Pair<Int, ByteArray> = fetchFull(url, cookie).let { it.code to it.body }
+
+    /**
+     * GET [url] with [cookie], following redirects. Sites behind a bot check (Cloudflare) are
+     * opened once in a real browser engine (see WebRenderer); its clearance is then reused for
+     * ordinary requests to that site.
+     */
+    fun fetchFull(url: String, cookie: String = "", useBrowser: Boolean = true): Fetched {
         var target = url
-        repeat(5) {
+        val pass = Clearance.forUrl(url)
+        val ua = pass?.userAgent ?: UA
+        val cookies = Cookies.merge(cookie, pass?.cookies)
+        repeat(6) {
             val c = URL(target).openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
             c.connectTimeout = 12_000
             c.readTimeout = 20_000
-            c.setRequestProperty("User-Agent", UA)
-            c.setRequestProperty("Accept", "*/*")
-            if (cookie.isNotBlank()) c.setRequestProperty("Cookie", cookie)
+            c.setRequestProperty("User-Agent", ua)
+            c.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7")
+            c.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+            if (cookies.isNotBlank()) c.setRequestProperty("Cookie", cookies)
             try {
                 val code = try { c.responseCode } catch (e: Exception) {
                     note("GET $target → failed: ${e.javaClass.simpleName}: ${e.message}")
@@ -110,13 +126,21 @@ object SiteSearch {
                 if (code in 300..399) {
                     val loc = c.getHeaderField("Location").orEmpty()
                     note("GET $target → $code redirect to ${loc.take(120)}")
-                    if (loc.startsWith("magnet:")) return 299 to loc.toByteArray()
+                    if (loc.startsWith("magnet:")) return Fetched(299, loc.toByteArray(), target, null)
                     target = URL(URL(target), loc).toString()
                     return@repeat
                 }
                 val body = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
                 note("GET $target → $code · ${describe(body, c.contentType)}")
-                return code to body
+                if (code == 429) {
+                    // Rate limited: wait as asked (a little) and try once more.
+                    val wait = c.getHeaderField("Retry-After")?.toLongOrNull()?.coerceIn(1, 15) ?: 5
+                    if (it == 0) { note("Waiting ${wait}s as the site asks…"); Thread.sleep(wait * 1000); return@repeat }
+                }
+                if (useBrowser && BotCheck.isCheck(code, body)) {
+                    browserFetch(target, cookies, pass?.userAgent)?.let { return it }
+                }
+                return Fetched(code, body, target, c.contentType)
             } finally {
                 c.disconnect()
             }
@@ -124,15 +148,45 @@ object SiteSearch {
         throw IllegalStateException("Too many redirects")
     }
 
-    private fun page(url: String, cookie: String): String {
-        val (code, body) = fetch(url, cookie)
-        if (code == 403 || code == 503) throw IllegalStateException("blocked the request (code $code; it may need a browser check)")
-        if (code == 429) throw RateLimited()
-        if (code >= 400) throw IllegalStateException("answered with code $code")
-        return body.decodeToString()
+    /** Opens [url] in the browser engine (bot checks, JavaScript); null if it didn't get past. */
+    private fun browserFetch(url: String, cookie: String, userAgent: String?): Fetched? {
+        if (!WebRenderer.available) {
+            note("$url shows a bot check, and there's no browser engine here to pass it")
+            return null
+        }
+        note("$url shows a bot check: opening it in a browser engine…")
+        val r = kotlinx.coroutines.runBlocking { WebRenderer.render(url, cookie, userAgent) } ?: return null
+        return if (BotCheck.isCheck(r.html)) {
+            note("Still a bot check after waiting (it may need a person: use “Log in here”, pass the check, then try again)")
+            Clearance.forget(url)
+            null
+        } else {
+            note("Passed the check in the browser engine (${r.html.length / 1024} KB)")
+            Fetched(200, r.html.toByteArray(), r.finalUrl, "text/html")
+        }
     }
 
-    private fun unescape(s: String) = s.replace("&amp;", "&").replace("&#38;", "&").replace("&quot;", "\"").replace("&#039;", "'").replace("&lt;", "<").replace("&gt;", ">")
+    /** The page after its scripts have run (sites built by JavaScript). */
+    internal fun rendered(url: String, cookie: String): String {
+        if (!WebRenderer.available) throw IllegalStateException("this site needs a browser engine (JavaScript), which isn't available here")
+        val pass = Clearance.forUrl(url)
+        val r = kotlinx.coroutines.runBlocking { WebRenderer.render(url, Cookies.merge(cookie, pass?.cookies), pass?.userAgent) }
+            ?: throw IllegalStateException("the browser engine couldn't load the page")
+        note("Rendered $url in the browser engine: ${describe(r.html.toByteArray(), "text/html")}")
+        if (BotCheck.isCheck(r.html)) throw IllegalStateException("blocked by a bot check that needs a person (use “Log in here”, pass it, then try again)")
+        return r.html
+    }
+
+    private fun page(url: String, cookie: String): String {
+        val f = fetchFull(url, cookie)
+        if (f.code == 403 || f.code == 503) throw IllegalStateException("blocked the request (code ${f.code}; it may need a browser check)")
+        if (f.code == 429) throw RateLimited()
+        if (f.code == 404 || f.code == 410) throw NotFound(f.code)
+        if (f.code >= 400) throw IllegalStateException("answered with code ${f.code}")
+        return f.text
+    }
+
+    internal fun unescape(s: String) = s.replace("&amp;", "&").replace("&#38;", "&").replace("&quot;", "\"").replace("&#039;", "'").replace("&lt;", "<").replace("&gt;", ">")
 
     private fun magnetName(m: String): String? =
         Regex("[?&]dn=([^&]+)").find(m)?.groupValues?.get(1)?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
@@ -171,8 +225,31 @@ object SiteSearch {
             "ARCHIVE" -> archive(query)
             "JSON" -> json(site, query)
             "RSS" -> rss(site, query)
+            "JS" -> pageResults(site, query, render = true)
             else -> pageResults(site, query)
         }
+    }
+
+    private val repaired = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /**
+     * Searches [site]; when its search address has stopped existing (sites move them), works out
+     * the new one from the site itself, using this search as the test, saves it and carries on.
+     * Tried once per site per run.
+     */
+    suspend fun searchOrRepair(site: Site, query: String): List<TorrentSearch.Result> = try {
+        search(site, query)
+    } catch (e: NotFound) {
+        if (site.type == "ARCHIVE" || !repaired.add(site.id)) throw e
+        val origin = runCatching { URL(site.url).let { "${it.protocol}://${it.authority}/" } }.getOrNull() ?: throw e
+        io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "${site.name}: ${site.url} doesn't exist any more; looking for its new search address…")
+        val d = SiteDetector.detect(origin, query, site.cookie)
+        val fixed = d.site?.takeIf { d.results > 0 } ?: throw IllegalStateException("its search address moved and a new one couldn't be found (${e.message})")
+        val updated = site.copy(type = fixed.type, url = fixed.url, detailPattern = fixed.detailPattern)
+        val now = Settings.current
+        Settings.update(now.copy(searchSites = encode(sites(now.searchSites).map { if (it.id == site.id) updated else it })))
+        io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "${site.name}: now searching ${updated.url} (${updated.type})")
+        search(updated, query)
     }
 
     private fun archive(query: String): List<TorrentSearch.Result> {
@@ -192,6 +269,8 @@ object SiteSearch {
 
     private fun rss(site: Site, query: String): List<TorrentSearch.Result> {
         val (code, body) = fetch(url(site, query), site.cookie)
+        if (code == 404 || code == 410) throw NotFound(code)
+        if (code == 429) throw RateLimited()
         if (code >= 400) throw IllegalStateException("answered with code $code")
         val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = false }.newDocumentBuilder().parse(body.inputStream())
         val items = doc.getElementsByTagName("item")
@@ -242,6 +321,8 @@ object SiteSearch {
      */
     private fun json(site: Site, query: String): List<TorrentSearch.Result> {
         val (code, body) = fetch(url(site, query), site.cookie)
+        if (code == 404 || code == 410) throw NotFound(code)
+        if (code == 429) throw RateLimited()
         if (code >= 400) throw IllegalStateException("answered with code $code")
         val root: Any = org.json.JSONTokener(body.decodeToString().trim()).nextValue()
         fun objects(a: JSONArray) = (0 until a.length()).mapNotNull { a.optJSONObject(it) }
@@ -286,9 +367,9 @@ object SiteSearch {
      * A results page in any layout (see [ResultParser]). Results that only link to their own
      * page get their magnet / .torrent from there; seeders and sizes come from the list.
      */
-    private suspend fun pageResults(site: Site, query: String): List<TorrentSearch.Result> = coroutineScope {
+    private suspend fun pageResults(site: Site, query: String, render: Boolean = false): List<TorrentSearch.Result> = coroutineScope {
         var searchUrl = url(site, query)
-        var html = page(searchUrl, site.cookie)
+        var html = if (render) rendered(searchUrl, site.cookie) else page(searchUrl, site.cookie)
         var rows = ResultParser.parse(html, searchUrl, if (site.type == "DETAILS") site.detailPattern else "", query)
         if (rows.isEmpty() && site.url.contains('#') && site.url.substringAfter('#').contains("{query}")) {
             // An address like https://site/#torrents?q={query}: everything after '#' stays in the
@@ -344,163 +425,15 @@ object SiteSearch {
         }.awaitAll().filterNotNull()
     }
 
-    // ---------------- Automatic setup ----------------
+    // ---------------- Automatic setup (see SiteDetector) ----------------
 
     data class Detection(val site: Site?, val log: List<String>, val results: Int, val requests: List<String> = emptyList())
 
-    private fun attr(tag: String, name: String): String? =
-        Regex("""\b$name\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)?.let(::unescape)
-
-    /** Put {query} into a URL in place of a search parameter's value (or the test word). */
-    private fun templated(url: String, testWord: String): String? {
-        val enc = URLEncoder.encode(testWord, "UTF-8")
-        if (url.contains(enc)) return url.replace(enc, "{query}")
-        for (p in listOf("q", "query", "search", "s", "searchTerm", "term", "keyword", "keywords", "k", "f", "name", "title")) {
-            val r = Regex("([?&;]$p=)[^&;]*", RegexOption.IGNORE_CASE)
-            if (r.containsMatchIn(url)) return r.replace(url) { it.groupValues[1] + "{query}" }
-        }
-        return null
-    }
-
-    /**
-     * Works out how to search a site from its address: OpenSearch descriptions, RSS feeds,
-     * then the site's search form, tested with [testWord]. Runs the real search to confirm.
-     */
-    suspend fun detect(address: String, testWord: String, cookie: String = ""): Detection {
-        val requests = mutableListOf<String>()
-        traceAll = requests
-        val d = try { detectInner(address, testWord, cookie) } finally { traceAll = null }
-        val r = synchronized(requests) { requests.toList() }
-        // Also into the Diagnostics log, so it can be shared from there.
-        runCatching {
-            io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "Setup for $address (test “$testWord”): ${d.log.lastOrNull().orEmpty()}")
-            r.forEach { io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", it) }
-        }
-        return d.copy(requests = r)
-    }
-
-    private suspend fun detectInner(address: String, testWord: String, cookie: String = ""): Detection = withContext(Dispatchers.IO) {
-        val log = mutableListOf<String>()
-        val home = address.trim().substringBefore('#').let { if (it.startsWith("http")) it else "https://$it" }
-        val name = runCatching { URL(home).host.removePrefix("www.").substringBefore('.').replaceFirstChar { it.uppercase() } }.getOrDefault("Site")
-        val html = try { page(home, cookie) } catch (e: Exception) {
-            return@withContext Detection(null, listOf("Couldn't open $home: ${e.message}"), 0)
-        }
-        if (Regex("(?i)<input[^>]+type=[\"']?password").containsMatchIn(html)) {
-            log += if (cookie.isBlank()) "The site shows a login page. Add your cookie (or use “Log in here”) and try again."
-            else "The site still shows a login page, so the cookie may have expired. Get a fresh one and try again."
-        }
-        val heads = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html).map { it.value }.toList()
-        val candidates = mutableListOf<Site>()
-        val id = java.util.UUID.randomUUID().toString().take(8)
-
-        // 1. OpenSearch description: the site's own search template.
-        heads.filter { attr(it, "type")?.contains("opensearchdescription") == true }.mapNotNull { attr(it, "href") }.forEach { href ->
-            runCatching {
-                val xml = page(URL(URL(home), href).toString(), cookie)
-                Regex("<Url\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(xml).forEach { u ->
-                    val tpl = attr(u.value, "template")?.replace("{searchTerms}", "{query}") ?: return@forEach
-                    val type = attr(u.value, "type").orEmpty()
-                    if ("{query}" in tpl) {
-                        candidates += Site(id, name, if ("rss" in type || "atom" in type || "x-bittorrent" in type) "RSS" else "PAGE", URL(URL(home), tpl.replace(Regex("\\{[a-zA-Z:]+\\?\\}"), "")).toString())
-                        log += "Found the site's search description (${if ("rss" in type) "feed" else "page"})."
-                    }
-                }
-            }
-        }
-        // 2. RSS/Atom feeds linked from the page.
-        heads.filter { attr(it, "type")?.let { t -> "rss" in t || "atom" in t } == true }.mapNotNull { attr(it, "href") }.forEach { href ->
-            val abs = URL(URL(home), href).toString()
-            val tpl = templated(abs, testWord)
-            if (tpl != null) { candidates += Site(id, name, "RSS", tpl); log += "Found a searchable RSS feed." }
-            else log += "Found an RSS feed without search ($abs)."
-        }
-        // 3. The site's search form.
-        Regex("<form\\b[^>]*>(.*?)</form>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).findAll(html).forEach { f ->
-            val tag = f.value.substringBefore('>')
-            if (attr(tag, "method")?.equals("post", true) == true) return@forEach
-            val inputs = Regex("<input\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(f.groupValues[1]).map { it.value }.toList()
-            val field = inputs.firstOrNull { (attr(it, "type") ?: "text").lowercase() in setOf("search", "text") && attr(it, "name") != null } ?: return@forEach
-            val action = URL(URL(home), attr(tag, "action")?.ifBlank { null } ?: home).toString().substringBefore('#')
-            val hidden = inputs.filter { attr(it, "type")?.lowercase() == "hidden" && attr(it, "name") != null }
-                .joinToString("") { "&" + attr(it, "name") + "=" + URLEncoder.encode(attr(it, "value").orEmpty(), "UTF-8") }
-            candidates += Site(id, name, "PAGE", action + (if ('?' in action) "&" else "?") + attr(field, "name") + "={query}" + hidden)
-            log += "Found a search box."
-        }
-        // 4. Pages built by JavaScript: look in the site's scripts for search-API addresses.
-        val scripts = Regex("<script\\b[^>]*\\bsrc\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).findAll(html)
-            .map { URL(URL(home), unescape(it.groupValues[1])).toString() }.take(8).toList()
-        val code = buildString {
-            append(html)
-            scripts.forEach { src -> runCatching { append('\n').append(page(src, cookie).take(800_000)) } }
-        }
-        // Search paths in the scripts, e.g. "/api/search?q=" + words. Sites often serve their API
-        // from a separate address kept in a variable, so pair relative paths with every web
-        // address the scripts mention, as well as the site itself.
-        val pathHits = Regex("[\"'`]((?:https?:)?//[^\"'`\\s]+|/?[A-Za-z0-9_./-]*)\\?([A-Za-z_]+)=", RegexOption.IGNORE_CASE).findAll(code)
-            .filter { it.groupValues[2].lowercase() in setOf("q", "query", "search", "s", "term", "keyword", "keywords", "name", "f", "search_query", "searchterm") }
-            .map { it.groupValues[1] to it.groupValues[2] }
-            .filter { (path, _) -> path.isNotBlank() && !path.endsWith(".js") && !path.endsWith(".css") }
-            .distinct().take(8).toList()
-        val origins = (listOf(URL(home).let { "${it.protocol}://${it.authority}" }) +
-            Regex("[\"'`](https?://[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?::\\d+)?)/?[\"'`]").findAll(code).map { it.groupValues[1] }
-                .filter { o -> listOf("google", "facebook", "twitter", "cloudflare", "jquery", "gstatic", "w3.org", "schema.org", "youtube").none { it in o } }
-                .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.take(5)).distinct()
-        val apiUrls = pathHits.flatMap { (path, param) ->
-            val p2 = when {
-                path.startsWith("//") -> listOf("https:$path")
-                path.startsWith("http") -> listOf(path)
-                else -> origins.map { o -> o + (if (path.startsWith("/")) path else "/$path") }
-            }
-            p2.map { "$it?$param={query}" }
-        }.distinct().take(24)
-        if (apiUrls.isNotEmpty()) log += "Found ${pathHits.size} search path${if (pathHits.size == 1) "" else "s"} in the site's scripts" +
-            (if (origins.size > 1) " and ${origins.size - 1} other address${if (origins.size == 2) "" else "es"} they use" else "") + "; testing them…"
-        // Test these together (they're quick to rule out).
-        val apiHit = kotlinx.coroutines.coroutineScope {
-            apiUrls.map { u ->
-                async {
-                    val site = Site(id, name, "JSON", u, cookie = cookie)
-                    val n = runCatching { withTimeoutOrNull(15_000) { search(site, testWord).size } ?: 0 }.getOrDefault(0)
-                    if (n > 0) site to n else null
-                }
-            }.awaitAll().filterNotNull().maxByOrNull { it.second }
-        }
-        if (apiHit != null) {
-            log += "Test search for “$testWord” found ${apiHit.second} result${if (apiHit.second == 1) "" else "s"} through the site's search API."
-            return@withContext Detection(apiHit.first, log, apiHit.second)
-        }
-        apiUrls.take(6).forEach { candidates += Site(id, name, "PAGE", it) }
-
-        // 5. Common search addresses, as a fallback.
-        (listOf("/search?q={query}", "/search/{query}", "/search/{query}/1/", "/?s={query}", "/search.php?q={query}", "/s/?q={query}", "/?q={query}", "/rss?q={query}") + TRACKER_PATHS).forEach {
-            candidates += Site(id, name, "PAGE", URL(URL(home), it).toString())
-        }
-
-        // Test each candidate with a real search; pick the first that returns results.
-        for (c in candidates.distinctBy { it.url }) {
-            val site = c.copy(cookie = cookie)
-            run {
-                val t = site
-                val result = runCatching { withTimeoutOrNull(40_000) { search(t, testWord).size } ?: 0 }
-                if (result.exceptionOrNull() is RateLimited) {
-                    log += "The site is limiting how fast it's asked (code 429), so testing stopped. Wait a minute and try again, " +
-                        "or set the site up by hand (private trackers usually offer an RSS feed with search; see the site's RSS page)."
-                    return@withContext Detection(candidates.firstOrNull()?.copy(cookie = cookie), log, 0)
-                }
-                val n = result.getOrElse { log += "${t.url}: ${it.message}"; 0 }
-                if (n > 0) {
-                    log += "Test search for “$testWord” found $n result${if (n == 1) "" else "s"}" + when (t.type) {
-                        "RSS" -> " in the feed."; "JSON" -> " through the site's search API."; "DETAILS" -> " (via result pages)."; else -> " on the results page."
-                    }
-                    return@withContext Detection(t, log, n)
-                }
-            }
-        }
-        log += "None of the search options returned results for “$testWord”. Try another test word, or set the site up by hand."
-        Detection(candidates.firstOrNull()?.copy(cookie = cookie), log, 0)
-    }
+    suspend fun detect(address: String, testWord: String, cookie: String = ""): Detection = SiteDetector.detect(address, testWord, cookie)
 }
 
 /** The site answered 429 Too Many Requests. */
-private class RateLimited : IllegalStateException("the site is rate-limiting requests (code 429)")
+internal class RateLimited : IllegalStateException("the site is rate-limiting requests (code 429)")
+
+/** The address doesn't exist on the site (404/410). */
+internal class NotFound(code: Int) : IllegalStateException("answered with code $code (no such page)")

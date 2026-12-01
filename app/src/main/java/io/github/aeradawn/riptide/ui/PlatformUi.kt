@@ -1,5 +1,7 @@
 package io.github.aeradawn.riptide.ui
 
+import io.github.aeradawn.riptide.Platform
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -98,7 +100,10 @@ internal fun LoginBrowser(start: String, onDone: (String) -> Unit, onCancel: () 
                 GradientButton("Use this login", loading = false) {
                     val cm = android.webkit.CookieManager.getInstance()
                     cm.flush()
-                    onDone(cm.getCookie(current) ?: cm.getCookie(start) ?: "")
+                    val cookies = cm.getCookie(current) ?: cm.getCookie(start) ?: ""
+                    // A passed bot check (Cloudflare) only works with this WebView's identity.
+                    io.github.aeradawn.riptide.search.Clearance.remember(current, cookies, android.webkit.WebSettings.getDefaultUserAgent(Platform.context))
+                    onDone(cookies)
                 }
             }
             if (loading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth(), color = Palette.Coral, trackColor = Palette.Haze)

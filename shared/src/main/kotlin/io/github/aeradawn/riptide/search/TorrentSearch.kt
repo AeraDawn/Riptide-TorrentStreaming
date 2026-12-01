@@ -78,7 +78,7 @@ object TorrentSearch {
             val direct = SiteSearch.sites().filter { it.enabled }.map { site ->
                 async<List<Result>> {
                     kotlinx.coroutines.withTimeoutOrNull(45_000) {
-                        runCatching { SiteSearch.search(site, query) }.onFailure { problems += "${site.name}: ${it.message}" }.getOrDefault(emptyList())
+                        runCatching { SiteSearch.searchOrRepair(site, query) }.onFailure { problems += "${site.name}: ${it.message}" }.getOrDefault(emptyList())
                     } ?: emptyList<Result>().also { problems += "${site.name}: took too long" }
                 }
             }

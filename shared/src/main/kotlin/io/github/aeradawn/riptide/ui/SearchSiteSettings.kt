@@ -137,6 +137,7 @@ internal fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
                     "RSS" -> "RSS feed"
                     "JSON" -> "Search API"
                     "DETAILS" -> "Search page + detail pages"
+                    "JS" -> "Search page (read with a browser engine)"
                     else -> "Search page with magnet links"
                 } + if (site.cookie.isNotBlank()) " · logged in" else "", site.enabled) { on ->
                     save(sites.map { if (it.id == site.id) it.copy(enabled = on) else it })
@@ -219,6 +220,7 @@ internal fun SiteEditor(
                     LoginBrowser(start, onDone = { c -> if (c.isNotBlank()) cookie = c; loginAt = null }, onCancel = { loginAt = null })
                 }
                 CookieHelp()
+                Hint("Enter the site's address, or paste the address of a search results page from your browser (search for something on the site, then copy the address).")
                 androidx.compose.material3.OutlinedTextField(address, { address = it.trim() }, label = { Text("Site address") },
                     placeholder = { Text("example.org") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
                 androidx.compose.material3.OutlinedTextField(testWord, { testWord = it }, label = { Text("Test search word") },
@@ -260,11 +262,12 @@ internal fun SiteEditor(
                 }
                 Label(if (found != null && found!! > 0) "Found: check and save" else "Site details")
                 androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                Choice(listOf("RSS" to "RSS feed", "JSON" to "Search API", "PAGE" to "Search page", "DETAILS" to "Page + details"), type) { type = it }
+                Choice(listOf("RSS" to "RSS feed", "JSON" to "Search API", "PAGE" to "Search page", "JS" to "Page (JavaScript)", "DETAILS" to "Page + details"), type) { type = it }
                 Hint(
                     when (type) {
                         "RSS" -> "The site's RSS search feed. Put {query} where the search words go. Private trackers usually include your key in the feed address (copy it from the site's RSS page)."
                         "JSON" -> "A search address that answers with JSON (what many modern sites use behind the scenes), with {query} for the words. Titles, sizes, seeders and magnets or info-hashes are picked up automatically."
+                        "JS" -> "A search results page that's built by JavaScript, with {query} where the words go. It's loaded in a browser engine (slower than a plain page), which also gets past Cloudflare-style checks."
                         "DETAILS" -> "The search results page, with {query} for the words, plus a pattern that links to each result's page (for example /torrent/\\d+/). The app opens those pages to find the magnet or .torrent."
                         else -> "The search results page, with {query} where the words go. Results need magnet links on that page."
                     }
@@ -308,12 +311,17 @@ internal fun CookieHelp() {
             "Under Request Headers, find the line called \"cookie\". Right-click its value → Copy value.",
             "Paste it into the Cookie box here. It looks like uid=12345; pass=abc123…",
         ).forEachIndexed { i, t -> Text("${i + 1}. $t", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
-        Text(if (LoginBrowserAvailable) "On this phone (easiest):" else "On a phone:", style = MaterialTheme.typography.labelLarge, color = Palette.Text)
+        Text(if (LoginBrowserAvailable) "In Riptide (easiest):" else "On a phone:", style = MaterialTheme.typography.labelLarge, color = Palette.Text)
         Text(
-            if (LoginBrowserAvailable) "Tap \"Log in here to get the cookie\", log in to the site in the page that opens, then tap \"Use this login\". " +
-                "The app copies the cookie for you."
-            else "Mobile browsers hide cookies. The easiest way is to copy it on a computer as above and send it to yourself " +
-                "(for example in a note or email to yourself), then paste it here.",
+            when {
+                LoginBrowserAvailable && io.github.aeradawn.riptide.Platform.isDesktop ->
+                    "Click \"Log in here to get the cookie\". A separate Edge/Chrome window opens: log in to the site there (and pass any " +
+                        "\"verify you are human\" check), then press \"Use this login\". The app copies the cookie for you."
+                LoginBrowserAvailable -> "Tap \"Log in here to get the cookie\", log in to the site in the page that opens, then tap \"Use this login\". " +
+                    "The app copies the cookie for you."
+                else -> "Mobile browsers hide cookies. The easiest way is to copy it on a computer as above and send it to yourself " +
+                    "(for example in a note or email to yourself), then paste it here."
+            },
             style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
         )
         Text(

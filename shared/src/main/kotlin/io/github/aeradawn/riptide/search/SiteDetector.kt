@@ -1,0 +1,271 @@
+package io.github.aeradawn.riptide.search
+
+import io.github.aeradawn.riptide.search.SiteSearch.Detection
+import io.github.aeradawn.riptide.search.SiteSearch.Site
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.URL
+import java.net.URLEncoder
+
+/**
+ * Works out how to search a site from just its address, then proves it with a real search.
+ *
+ * It gathers every lead it can find, each with a confidence: an address you pasted that already
+ * holds a search, the site's OpenSearch description, its RSS feeds, search boxes (on the home
+ * page and on its Search / Browse pages), links that carry a search word, search APIs named in
+ * its scripts, and finally the addresses common tracker software uses. Leads are tested best
+ * first, gently (one at a time, waiting when the site asks, skipping addresses already known
+ * not to exist), and a lead only wins if its results actually match the test word. Pages that
+ * are built by JavaScript, or hidden behind a bot check, are loaded in a browser engine.
+ */
+internal object SiteDetector {
+
+    private class Lead(val site: Site, val score: Int, val why: String)
+    private class Outcome(val results: Int, val relevant: Int, val error: Throwable?)
+
+    suspend fun detect(address: String, testWord: String, cookie: String): Detection {
+        val requests = mutableListOf<String>()
+        SiteSearch.traceAll = requests
+        val d = try { inner(address, testWord, cookie) } finally { SiteSearch.traceAll = null }
+        val r = synchronized(requests) { requests.toList() }
+        runCatching {
+            io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "Setup for $address (test “$testWord”): ${d.log.lastOrNull().orEmpty()}")
+            r.forEach { io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", it) }
+        }
+        return d.copy(requests = r)
+    }
+
+    private val QUERY_PARAMS = listOf("q", "query", "search", "s", "searchstr", "searchTerm", "searchterm", "term", "keyword", "keywords", "k", "f", "name", "title", "search_query", "what", "text", "wd", "kw")
+
+    /** [url] with {query} where a search value is: the test word, or a known search parameter. */
+    fun templated(url: String, testWord: String): String? {
+        for (w in listOf(URLEncoder.encode(testWord, "UTF-8"), URLEncoder.encode(testWord, "UTF-8").replace("+", "%20"), testWord)) {
+            if (w.isNotBlank() && url.contains(w)) return url.replace(w, "{query}")
+        }
+        for (p in QUERY_PARAMS) {
+            val r = Regex("([?&;]${Regex.escape(p)}=)[^&;#]*", RegexOption.IGNORE_CASE)
+            if (r.containsMatchIn(url)) return r.replaceFirst(url, "$1{query}")
+        }
+        return null
+    }
+
+    private fun attr(tag: String, name: String): String? =
+        Regex("""\b$name\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)?.let(SiteSearch::unescape)
+            ?: Regex("""\b$name\s*=\s*([^\s"'>]+)""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)?.let(SiteSearch::unescape)
+
+    private fun abs(base: String, href: String): String? = runCatching { URL(URL(base), href.trim()).toString() }.getOrNull()
+
+    private fun path(url: String) = runCatching { URL(url).let { it.host + it.path.trimEnd('/') } }.getOrDefault(url)
+
+    /** Very little readable text but plenty of script: the page is filled in by JavaScript. */
+    private fun scripted(html: String): Boolean {
+        val scripts = Regex("<script", RegexOption.IGNORE_CASE).findAll(html).count()
+        val text = html.replace(Regex("(?s)<script.*?</script>|<style.*?</style>|<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
+        val links = Regex("<a\\b", RegexOption.IGNORE_CASE).findAll(html).count()
+        return scripts > 0 && (text.length < 600 || links < 5) ||
+            Regex("<div id=[\"'](root|app|__next|__nuxt)[\"']>\\s*</div>", RegexOption.IGNORE_CASE).containsMatchIn(html)
+    }
+
+    private fun relevant(title: String, words: List<String>) = words.any { title.lowercase().contains(it) }
+
+    private suspend fun inner(address: String, testWord: String, cookie: String): Detection = withContext(Dispatchers.IO) {
+        val log = mutableListOf<String>()
+        val leads = mutableListOf<Lead>()
+        val id = java.util.UUID.randomUUID().toString().take(8)
+        val raw = address.trim().let { if (it.startsWith("http")) it else "https://$it" }.substringBefore('#')
+        val words = testWord.lowercase().split(Regex("\\W+")).filter { it.length >= 2 }.ifEmpty { listOf(testWord.lowercase()) }
+
+        // 0. A pasted results address ("…/search?q=ubuntu") already says how to search.
+        templated(raw, testWord)?.takeIf { it != raw && "{query}" in it }?.let {
+            leads += Lead(Site(id, "", if (Regex("(?i)rss|feed|xml|torznab").containsMatchIn(it)) "RSS" else "PAGE", it), 120, "the address you gave")
+        }
+
+        // 1. The site itself (falling back to plain http, and to the site's root).
+        val first = listOf(raw, raw.replaceFirst("https://", "http://"), runCatching { URL(raw).let { "${it.protocol}://${it.authority}/" } }.getOrNull())
+            .filterNotNull().distinct().firstNotNullOfOrNull { u -> runCatching { SiteSearch.fetchFull(u, cookie) }.getOrNull()?.takeIf { it.code < 400 } }
+            ?: return@withContext Detection(null, listOf("Couldn't open $raw (check the address, or whether the site is up)."), 0)
+        val base = first.finalUrl
+        val origin = URL(base).let { "${it.protocol}://${it.authority}" }
+        val name = URL(base).host.removePrefix("www.").substringBefore('.').replaceFirstChar { it.uppercase() }
+        var html = first.text
+        if (base != raw) log += "The site sent us on to $base."
+
+        if (BotCheck.isCheck(html)) log += "The site shows a bot check (Cloudflare or similar) that couldn't be passed automatically. " +
+            "Use “Log in here”, complete the check in the page that opens, then try again."
+        if (Regex("(?i)<input[^>]+type=[\"']?password").containsMatchIn(html)) {
+            log += if (cookie.isBlank()) "The site shows a login form: for a private site, add your cookie (or use “Log in here”) first."
+            else "The site still shows a login form, so the cookie may not be valid any more. Get a fresh one (“Log in here”)."
+        }
+
+        // Pages built by JavaScript: look at them as a browser would.
+        var jsSite = false
+        if (scripted(html) && WebRenderer.available) {
+            runCatching { SiteSearch.rendered(base, cookie) }.onSuccess { r ->
+                jsSite = true
+                html = r
+                log += "The site is built by JavaScript; reading it with a browser engine."
+            }
+        }
+
+        // 2. What the page itself offers.
+        fun discover(page: String, pageUrl: String, bonus: Int) {
+            val links = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(page).map { it.value }.toList()
+            links.filter { attr(it, "type")?.contains("opensearchdescription") == true }.mapNotNull { attr(it, "href") }.forEach { href ->
+                runCatching {
+                    val xml = SiteSearch.fetchFull(abs(pageUrl, href)!!, cookie).text
+                    Regex("<Url\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(xml).forEach { u ->
+                        val tpl = attr(u.value, "template")?.replace("{searchTerms}", "{query}")?.replace(Regex("\\{[a-zA-Z:]+\\?}"), "") ?: return@forEach
+                        val type = attr(u.value, "type").orEmpty()
+                        if ("{query}" in tpl) leads += Lead(
+                            Site(id, name, if ("rss" in type || "atom" in type || "x-bittorrent" in type) "RSS" else "PAGE", abs(pageUrl, tpl) ?: tpl),
+                            100 + bonus, "the site's search description",
+                        )
+                    }
+                }
+            }
+            links.filter { attr(it, "type")?.let { t -> "rss" in t || "atom" in t } == true }.mapNotNull { attr(it, "href") }.forEach { href ->
+                val u = abs(pageUrl, href) ?: return@forEach
+                templated(u, testWord)?.let { leads += Lead(Site(id, name, "RSS", it), 90 + bonus, "an RSS feed with search") }
+                    ?: run {
+                        // A feed without search: many accept one anyway.
+                        leads += Lead(Site(id, name, "RSS", u + (if ('?' in u) "&" else "?") + "q={query}"), 40 + bonus, "the site's RSS feed")
+                        leads += Lead(Site(id, name, "RSS", u + (if ('?' in u) "&" else "?") + "search={query}"), 38 + bonus, "the site's RSS feed")
+                    }
+            }
+            Regex("<form\\b[^>]*>(.*?)</form>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).findAll(page).forEach { f ->
+                val tag = f.value.substringBefore('>')
+                if (attr(tag, "method")?.equals("post", true) == true) return@forEach
+                val inputs = Regex("<(input|select)\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(f.groupValues[1]).map { it.value }.toList()
+                val field = inputs.firstOrNull { (attr(it, "type") ?: "text").lowercase() in setOf("search", "text") && attr(it, "name") != null && !it.startsWith("<select", true) }
+                    ?: return@forEach
+                val fieldName = attr(field, "name")!!
+                if (fieldName.lowercase() in setOf("username", "user", "login", "email", "password")) return@forEach
+                val action = (abs(pageUrl, attr(tag, "action")?.ifBlank { null } ?: pageUrl) ?: return@forEach).substringBefore('#')
+                val extras = inputs.filter { (attr(it, "type")?.lowercase() == "hidden") && attr(it, "name") != null && attr(it, "name") != fieldName }
+                    .joinToString("") { "&" + attr(it, "name") + "=" + URLEncoder.encode(attr(it, "value").orEmpty(), "UTF-8") }
+                val looksSearch = Regex("(?i)search|query|find|torrent|browse").containsMatchIn(tag + field) || fieldName.lowercase() in QUERY_PARAMS.map { it.lowercase() }
+                leads += Lead(
+                    Site(id, name, "PAGE", action.substringBefore('?') + "?" + (action.substringAfter('?', "").let { if (it.isBlank()) "" else "$it&" }) + "$fieldName={query}$extras"),
+                    (if (looksSearch) 85 else 60) + bonus, "a search box",
+                )
+            }
+            // Links that already carry a search word, e.g. /browse.php?search=… or ?cat=1&q=…
+            Regex("<a\\b[^>]*\\bhref\\s*=\\s*[\"']([^\"'#]+\\?[^\"'#]+)[\"']", RegexOption.IGNORE_CASE).findAll(page).map { it.groupValues[1] }
+                .mapNotNull { href -> abs(pageUrl, SiteSearch.unescape(href)) }
+                .filter { u -> QUERY_PARAMS.any { p -> Regex("[?&;]${Regex.escape(p)}=", RegexOption.IGNORE_CASE).containsMatchIn(u) } }
+                .mapNotNull { u -> templated(u, "\u0000")?.let { it.replace(Regex("([?&;])(page|p|start|offset)=\\d+"), "$1") } }
+                .distinct().take(6).forEach { leads += Lead(Site(id, name, "PAGE", it), 70 + bonus, "a search link on the site") }
+        }
+        discover(html, base, 0)
+
+        // 3. The site's own Search / Browse / Torrents pages, for their search boxes.
+        Regex("<a\\b[^>]*\\bhref\\s*=\\s*[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).findAll(html)
+            .filter { m -> Regex("(?i)\\b(search|browse|torrents?|advanced search)\\b").containsMatchIn(m.groupValues[2].replace(Regex("<[^>]+>"), " ") + " " + m.groupValues[1]) }
+            .mapNotNull { abs(base, SiteSearch.unescape(it.groupValues[1])) }
+            .filter { it.startsWith(origin) && it.substringBefore('#') != base }
+            .distinct().take(2).toList()
+            .forEach { u ->
+                runCatching { SiteSearch.fetchFull(u, cookie) }.getOrNull()?.takeIf { it.code < 400 }?.let { p ->
+                    discover(if (scripted(p.text) && jsSite) runCatching { SiteSearch.rendered(u, cookie) }.getOrDefault(p.text) else p.text, p.finalUrl, -5)
+                }
+            }
+
+        // 4. Search APIs named in the site's scripts (pages built by JavaScript).
+        val scripts = Regex("<script\\b[^>]*\\bsrc\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).findAll(html)
+            .mapNotNull { abs(base, SiteSearch.unescape(it.groupValues[1])) }.filter { it.startsWith(origin) || "/static/" in it || "/assets/" in it }.take(6).toList()
+        val code = buildString {
+            append(html)
+            scripts.forEach { src -> runCatching { append('\n').append(SiteSearch.fetchFull(src, cookie, useBrowser = false).text.take(800_000)) } }
+        }
+        val pathHits = Regex("[\"'`]((?:https?:)?//[^\"'`\\s]+|/?[A-Za-z0-9_./-]*)\\?([A-Za-z_]+)=", RegexOption.IGNORE_CASE).findAll(code)
+            .filter { it.groupValues[2].lowercase() in QUERY_PARAMS.map(String::lowercase) }
+            .map { it.groupValues[1] to it.groupValues[2] }
+            .filter { (p, _) -> p.isNotBlank() && !p.endsWith(".js") && !p.endsWith(".css") }
+            .distinct().take(8).toList()
+        val apiUrls = pathHits.flatMap { (p, param) ->
+            when {
+                p.startsWith("//") -> listOf("https:$p")
+                p.startsWith("http") -> listOf(p)
+                else -> listOf(origin + (if (p.startsWith("/")) p else "/$p"))
+            }.map { "$it?$param={query}" }
+        }.distinct().take(12)
+        if (apiUrls.isNotEmpty()) {
+            log += "Found ${apiUrls.size} search address${if (apiUrls.size == 1) "" else "es"} in the site's scripts; testing them…"
+            val hit = coroutineScope {
+                apiUrls.map { u ->
+                    async {
+                        val s = Site(id, name, "JSON", u, cookie = cookie)
+                        val r = runCatching { withTimeoutOrNull(15_000) { SiteSearch.search(s, testWord) } }.getOrNull().orEmpty()
+                        val rel = r.count { relevant(it.title, words) }
+                        if (rel > 0) Triple(s, r.size, rel) else null
+                    }
+                }.awaitAll().filterNotNull().maxByOrNull { it.third }
+            }
+            if (hit != null) {
+                log += "Test search for “$testWord” found ${hit.second} result${if (hit.second == 1) "" else "s"} (${hit.third} matching) through the site's search API."
+                return@withContext Detection(hit.first.copy(name = name), log, hit.second)
+            }
+            apiUrls.take(4).forEach { leads += Lead(Site(id, name, "PAGE", it), 30, "a search address in the site's scripts") }
+        }
+
+        // 5. The usual addresses of common site and tracker software, last.
+        (listOf("/search?q={query}", "/search/{query}", "/search/{query}/1/", "/?s={query}", "/search.php?q={query}", "/?q={query}", "/rss?q={query}") + SiteSearch.TRACKER_PATHS)
+            .forEach { leads += Lead(Site(id, name, "PAGE", origin + it), 10, "a common search address") }
+
+        // Test the leads, best first.
+        val ordered = leads.distinctBy { it.site.type + it.site.url }.sortedByDescending { it.score }
+        log += "Found ${ordered.count { it.score > 10 }} lead${if (ordered.count { it.score > 10 } == 1) "" else "s"} on the site" +
+            (if (ordered.any { it.score > 10 }) " (${ordered.filter { it.score > 10 }.map { it.why }.distinct().joinToString(", ")})" else "") + "; testing…"
+        val dead = mutableSetOf<String>()
+        var best: Pair<Site, Outcome>? = null
+        var jsTries = 0
+        var tested = 0
+        suspend fun test(s: Site): Outcome {
+            val r = runCatching { withTimeoutOrNull(if (s.type == "JS") 50_000 else 35_000) { SiteSearch.search(s, testWord) } ?: emptyList() }
+            return r.fold({ list -> Outcome(list.size, list.count { relevant(it.title, words) }, null) }, { Outcome(0, 0, it) })
+        }
+        for (lead in ordered) {
+            val s = lead.site.copy(name = name, cookie = cookie)
+            if (path(s.url) in dead) continue
+            if (tested++ > 0) delay(350) // gently: one request after another
+            var o = test(s)
+            when (o.error) {
+                is RateLimited -> {
+                    log += "The site is limiting how fast it's asked (code 429), so testing stopped. Wait a minute and try again, or set it up by hand " +
+                        "(private trackers usually offer an RSS feed with search; see the site's RSS page)."
+                    return@withContext Detection(best?.first ?: s, log, best?.second?.results ?: 0)
+                }
+                is NotFound -> { dead += path(s.url); continue }
+            }
+            var site = s
+            // Nothing found on a page that may be filled in by JavaScript: look again with a browser engine.
+            if (o.relevant == 0 && s.type == "PAGE" && WebRenderer.available && (jsSite || lead.score >= 60) && jsTries < 3) {
+                jsTries++
+                val js = s.copy(type = "JS")
+                val oj = test(js)
+                if (oj.relevant > o.relevant) { o = oj; site = js }
+            }
+            if (o.relevant > 0 && (best == null || o.relevant > best.second.relevant)) best = site to o
+            if (best != null && best.second.relevant >= 3) break
+        }
+        val found = best
+        if (found != null) {
+            val (site, o) = found
+            log += "Test search for “$testWord” found ${o.results} result${if (o.results == 1) "" else "s"}" +
+                (if (o.relevant < o.results) " (${o.relevant} matching)" else "") + when (site.type) {
+                    "RSS" -> " in the feed."; "JSON" -> " through the site's search API."; "JS" -> " (page read with a browser engine)."; else -> " on the results page."
+                }
+            return@withContext Detection(site, log, o.results)
+        }
+        log += when {
+            dead.size >= ordered.size / 2 -> "Most search addresses don't exist on this site. Paste the address of a search results page from your browser instead (search for something there, then copy the address)."
+            else -> "None of the search options returned results for “$testWord”. Try another test word, paste a search results address from your browser, or set the site up by hand."
+        }
+        Detection(ordered.firstOrNull { it.score > 10 }?.site?.copy(name = name, cookie = cookie), log, 0)
+    }
+}

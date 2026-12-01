@@ -1,5 +1,7 @@
 package io.github.aeradawn.riptide.ui
 
+import kotlinx.coroutines.launch
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -27,12 +29,66 @@ import io.github.aeradawn.riptide.addFile
 @Composable
 fun SheetSurface(onDismiss: () -> Unit, content: @Composable () -> Unit) = ModalCard(onDismiss = onDismiss, content = content)
 
-/** Android can show a log-in page in the app and read its cookies; Windows can't. */
-const val LoginBrowserAvailable = false
+/** Windows logs in through Edge (or Chrome), opened in its own window and profile. */
+val LoginBrowserAvailable: Boolean get() = io.github.aeradawn.riptide.search.Cdp.findBrowser() != null
 
-/** Not available on Windows (see [LoginBrowserAvailable]). */
+/**
+ * Opens [start] in a separate Edge/Chrome window (its own profile, so logins are remembered for
+ * next time but kept apart from your usual browser). After logging in (and passing any bot
+ * check), "Use this login" reads that site's cookies from it.
+ */
 @Composable
-internal fun LoginBrowser(start: String, onDone: (String) -> Unit, onCancel: () -> Unit) = Unit
+internal fun LoginBrowser(start: String, onDone: (String) -> Unit, onCancel: () -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var cdp by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<io.github.aeradawn.riptide.search.Cdp?>(null) }
+    var error by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var reading by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(start) {
+        cdp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                io.github.aeradawn.riptide.search.Cdp.launch(
+                    java.io.File(io.github.aeradawn.riptide.Platform.dataDir, "login-browser"), headless = false, startUrl = start,
+                )
+            }.onFailure { error = it.message }.getOrNull()
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { cdp?.let { c -> Thread { c.close() }.start() } } }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onCancel,
+        containerColor = Palette.Sheet,
+        title = { androidx.compose.material3.Text("Log in in the browser window") },
+        text = {
+            androidx.compose.material3.Text(
+                error?.let { "Couldn't open the browser: $it" }
+                    ?: if (cdp == null) "Opening a browser window…"
+                    else "A browser window opened at $start. Log in there (and complete any \"verify you are human\" check), " +
+                        "then come back here and press Use this login. That window uses its own profile, so you stay logged in for next time.",
+                color = Palette.TextDim,
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = cdp != null && !reading, onClick = {
+                val c = cdp ?: return@TextButton
+                reading = true
+                scope.launch {
+                    val cookie = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            val tab = c.firstTab()
+                            val here = tab?.let { c.eval(it.second, "location.href") as? String } ?: start
+                            val ua = tab?.let { c.eval(it.second, "navigator.userAgent") as? String }.orEmpty()
+                            val cookies = c.cookiesFor(here).ifBlank { c.cookiesFor(start) }
+                            io.github.aeradawn.riptide.search.Clearance.remember(here, cookies, ua)
+                            cookies
+                        }.getOrDefault("")
+                    }
+                    reading = false
+                    onDone(cookie)
+                }
+            }) { androidx.compose.material3.Text(if (reading) "Reading…" else "Use this login", color = Palette.Coral) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onCancel) { androidx.compose.material3.Text("Cancel", color = Palette.TextDim) } },
+    )
+}
 
 /** Windows has no permissions to set up on first run. */
 const val PermissionsSetupAvailable = false

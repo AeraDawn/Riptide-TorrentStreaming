@@ -1,0 +1,31 @@
+name: Site check
+
+# Live test of automatic search-site setup against real, legal torrent sites (needs the
+# network, so it's separate from the normal build). Run by hand, or by pushing to site-check.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Only sites whose address contains this
+        required: false
+  push:
+    branches: [site-check]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check sites
+        env:
+          SITE_CHECK: "1"
+          SITE_CHECK_ONLY: ${{ github.event.inputs.only }}
+        run: |
+          chmod +x gradlew
+          which google-chrome || true
+          ./gradlew -p desktop test --tests '*SiteCheckTest*' --rerun-tasks

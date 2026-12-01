@@ -23,7 +23,9 @@ kotlin {
 
 tasks.test {
     useJUnitPlatform()
-    testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+    testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL; showStandardStreams = System.getenv("SITE_CHECK") == "1" }
+    environment("SITE_CHECK", System.getenv("SITE_CHECK") ?: "")
+    environment("SITE_CHECK_ONLY", System.getenv("SITE_CHECK_ONLY") ?: "")
 }
 
 val libtorrent4j = "2.1.0-39"
