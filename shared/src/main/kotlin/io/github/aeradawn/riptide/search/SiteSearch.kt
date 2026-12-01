@@ -83,6 +83,11 @@ object SiteSearch {
         if (type?.contains("html") == true && scripts > 0 && text.length < 400) hints += "page is built by JavaScript ($scripts scripts, almost no text)"
         if (t.trimStart().startsWith("{") || t.trimStart().startsWith("[")) hints += "JSON"
         if (t.contains("<rss") || t.contains("<feed")) hints += "RSS/Atom feed"
+        // The page's title says a lot when results are missing ("Login", "Just a moment…").
+        Regex("(?is)<title[^>]*>(.*?)</title>").find(t)?.groupValues?.get(1)
+            ?.replace(Regex("\\s+"), " ")?.trim()?.take(60)?.takeIf { it.isNotEmpty() }
+            ?.let { hints += "titled “${unescape(it)}”" }
+        if (Regex("(?i)type=[\"']?password").containsMatchIn(t)) hints += "has a password field (not logged in? check the cookie)"
         return listOfNotNull(type?.substringBefore(';'), "${body.size / 1024} KB").joinToString(", ") +
             if (hints.isEmpty()) "" else " · " + hints.joinToString(", ")
     }
@@ -122,6 +127,7 @@ object SiteSearch {
     private fun page(url: String, cookie: String): String {
         val (code, body) = fetch(url, cookie)
         if (code == 403 || code == 503) throw IllegalStateException("blocked the request (code $code; it may need a browser check)")
+        if (code == 429) throw RateLimited()
         if (code >= 400) throw IllegalStateException("answered with code $code")
         return body.decodeToString()
     }
@@ -476,7 +482,13 @@ object SiteSearch {
             val site = c.copy(cookie = cookie)
             run {
                 val t = site
-                val n = runCatching { withTimeoutOrNull(40_000) { search(t, testWord).size } ?: 0 }.getOrElse { log += "${t.url}: ${it.message}"; 0 }
+                val result = runCatching { withTimeoutOrNull(40_000) { search(t, testWord).size } ?: 0 }
+                if (result.exceptionOrNull() is RateLimited) {
+                    log += "The site is limiting how fast it's asked (code 429), so testing stopped. Wait a minute and try again, " +
+                        "or set the site up by hand (private trackers usually offer an RSS feed with search; see the site's RSS page)."
+                    return@withContext Detection(candidates.firstOrNull()?.copy(cookie = cookie), log, 0)
+                }
+                val n = result.getOrElse { log += "${t.url}: ${it.message}"; 0 }
                 if (n > 0) {
                     log += "Test search for “$testWord” found $n result${if (n == 1) "" else "s"}" + when (t.type) {
                         "RSS" -> " in the feed."; "JSON" -> " through the site's search API."; "DETAILS" -> " (via result pages)."; else -> " on the results page."
@@ -489,3 +501,6 @@ object SiteSearch {
         Detection(candidates.firstOrNull()?.copy(cookie = cookie), log, 0)
     }
 }
+
+/** The site answered 429 Too Many Requests. */
+private class RateLimited : IllegalStateException("the site is rate-limiting requests (code 429)")

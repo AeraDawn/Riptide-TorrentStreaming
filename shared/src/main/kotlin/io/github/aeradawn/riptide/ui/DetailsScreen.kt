@@ -1,5 +1,6 @@
 package io.github.aeradawn.riptide.ui
 
+import io.github.aeradawn.riptide.key
 import io.github.aeradawn.riptide.Platform
 
 import androidx.compose.material.icons.rounded.Download
@@ -121,6 +122,9 @@ fun DetailsScreen(
     val m = media ?: run { Box(Modifier.fillMaxSize().background(Palette.Ink)); return }
 
     val episodes = videos.filter { it.episode != null }
+    // Press and hold an episode or season to select; see SelectionBar.
+    val selection = rememberSelection<String>()
+    fun selectedVideos() = videos.filter { it.key in selection }
     val seasons = episodes.mapNotNull { it.season }.distinct().sorted()
     var season by rememberSaveable(mediaId) { mutableStateOf<Int?>(null) }
     // Season list (default) vs tabs; in list mode, which season's episodes are open.
@@ -202,7 +206,12 @@ fun DetailsScreen(
                                         onToggleWatched = { all ->
                                             if (all) scope.launch { Library.setSeasonWatched(m.id, sn, true) } else seasonToClear = sn
                                         },
-                                    ) { openSeason = sn }
+                                        selecting = selection.active,
+                                        selected = episodes.filter { it.season == sn }.let { l -> l.isNotEmpty() && l.all { it.key in selection } },
+                                        onLongClick = { selection.toggleAll(episodes.filter { it.season == sn }.map { it.key }) },
+                                    ) {
+                                        if (selection.active) selection.toggleAll(episodes.filter { it.season == sn }.map { it.key }) else openSeason = sn
+                                    }
                                 }
                             }
                         } else {
@@ -221,8 +230,11 @@ fun DetailsScreen(
                                         v, m,
                                         preparing = preparing == "${v.infoHash}:${v.fileIndex}",
                                         modifier = Modifier.entrance(i),
+                                        selecting = selection.active,
+                                        selected = v.key in selection,
+                                        onLongClick = { selection.toggle(v.key) },
                                         onToggleWatched = { scope.launch { Library.setWatched(v, !v.watched) } },
-                                    ) { Playback.play(v) }
+                                    ) { selection.click(v.key) { Playback.play(v) } }
                                 }
                             }
                         }
@@ -262,8 +274,11 @@ fun DetailsScreen(
                                     v, m,
                                     preparing = preparing == "${v.infoHash}:${v.fileIndex}",
                                     modifier = Modifier.entrance(i),
+                                    selecting = selection.active,
+                                    selected = v.key in selection,
+                                    onLongClick = { selection.toggle(v.key) },
                                     onToggleWatched = { scope.launch { Library.setWatched(v, !v.watched) } },
-                                ) { Playback.play(v) }
+                                ) { selection.click(v.key) { Playback.play(v) } }
                             }
                         }
                     }
@@ -369,6 +384,19 @@ fun DetailsScreen(
                 }
             }
         }
+        SelectionBar(
+            selection,
+            listOf(
+                SelectionAction("Mark watched") { val v = selectedVideos(); scope.launch { Library.setWatched(v, true) } },
+                SelectionAction("Mark unwatched") { val v = selectedVideos(); scope.launch { Library.setWatched(v, false) } },
+                SelectionAction("Download") { val v = selectedVideos(); scope.launch { io.github.aeradawn.riptide.DownloadPins.download(v) } },
+                SelectionAction(
+                    "Remove from library",
+                    confirm = "Removes the selected episodes from your library (and their downloads, when nothing else uses the torrent).",
+                ) { val v = selectedVideos(); scope.launch { Library.removeVideos(v) } },
+            ),
+            onSelectAll = { selection.toggleAll(videos.map { it.key }) },
+        )
     }
 
     if (confirmRemove) {
@@ -597,15 +625,19 @@ private fun EpisodeRow(
     m: MediaEntity,
     preparing: Boolean,
     modifier: Modifier = Modifier,
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onToggleWatched: () -> Unit,
     onPlay: () -> Unit,
 ) {
-    Row(modifier.fillMaxWidth().bouncyClickable(pressedScale = 0.97f, onClick = onPlay), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().bouncyClickable(pressedScale = 0.97f, onLongClick = onLongClick, onClick = onPlay), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
                 .width(148.dp)
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(r(12)))
+                .selectedOutline(selected)
         ) {
             PosterImage(m, Modifier.fillMaxSize(), textSize = 11)
             NetImage(v.stillUrl ?: m.backdropUrl, Modifier.fillMaxSize())
@@ -622,6 +654,7 @@ private fun EpisodeRow(
                 else Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(22.dp))
             }
             if (v.positionMs > 0 && !v.watched) ProgressLine(v.progress, Modifier.align(Alignment.BottomCenter).padding(6.dp))
+            SelectionMark(selecting, selected, Modifier.align(Alignment.TopEnd).padding(6.dp))
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -701,6 +734,9 @@ private fun SeasonCard(
     isUpNext: Boolean,
     modifier: Modifier = Modifier,
     onToggleWatched: ((Boolean) -> Unit)? = null,
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val watched = episodes.count { it.watched }
@@ -710,8 +746,8 @@ private fun SeasonCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(r(18)))
             .background(Palette.Night)
-            .border(1.dp, Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(18)))
-            .bouncyClickable(pressedScale = 0.97f, onClick = onClick)
+            .border(if (selected) 3.dp else 1.dp, if (selected) Palette.Coral else Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(18)))
+            .bouncyClickable(pressedScale = 0.97f, onLongClick = onLongClick, onClick = onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -724,6 +760,7 @@ private fun SeasonCard(
             PosterImage(media, Modifier.fillMaxSize(), textSize = 11)
             NetImage(thumb ?: media.backdropUrl, Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Palette.Scrim.copy(alpha = 0.25f)))
+            SelectionMark(selecting, selected, Modifier.align(Alignment.TopEnd).padding(6.dp))
             Text(
                 "S$season",
                 color = Color.White,

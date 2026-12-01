@@ -1,5 +1,9 @@
 package io.github.aeradawn.riptide.ui
 
+import kotlinx.coroutines.launch
+
+import androidx.compose.runtime.rememberCoroutineScope
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -173,6 +177,9 @@ private fun LibraryScreenContent(
             .take(12)
     }
 
+    val selection = rememberSelection<Long>()
+    val selectionScope = rememberCoroutineScope()
+
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         Aurora(Modifier.backdropArea(380.dp))
 
@@ -314,12 +321,30 @@ private fun LibraryScreenContent(
                         videos = byMedia[m.id].orEmpty(),
                         loading = m.id in matching,
                         modifier = Modifier.animateItem().entrance(i, animate),
-                    ) { onOpen(m.id) }
+                        selecting = selection.active,
+                        selected = m.id in selection,
+                        onLongClick = { selection.toggle(m.id) },
+                    ) { selection.click(m.id) { onOpen(m.id) } }
                 }
             }
         }
 
-        AddButton(
+        SelectionBar(
+            selection,
+            listOf(
+                SelectionAction("Mark watched") { selectionScope.launch { Library.setMediaWatched(selection.items, true) } },
+                SelectionAction("Mark unwatched") { selectionScope.launch { Library.setMediaWatched(selection.items, false) } },
+                SelectionAction("Download") { val ids = selection.items; selectionScope.launch { io.github.aeradawn.riptide.DownloadPins.download(Library.videosOf(ids)) } },
+                SelectionAction(
+                    "Remove from library",
+                    confirm = "Removes the selected shows and movies, their torrents and anything downloaded from this ${Platform.deviceName}.",
+                ) { val ids = selection.items; selectionScope.launch { ids.forEach { Library.remove(it) } } },
+            ),
+            Modifier.align(Alignment.TopCenter),
+            onSelectAll = { selection.toggleAll(filtered.map { it.id }) },
+        )
+
+        if (!selection.active) AddButton(
             Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
@@ -458,19 +483,23 @@ private fun PosterTile(
     videos: List<VideoEntity>,
     loading: Boolean,
     modifier: Modifier = Modifier,
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val inProgress = videos.filter { it.positionMs > 0 && !it.watched }.maxByOrNull { it.lastPlayedAt }
     val unwatchedEpisodes = if (media.kind == Kind.SHOW) videos.count { !it.watched && it.episode != null } else 0
     val allWatched = videos.isNotEmpty() && videos.all { it.watched }
     val group = LocalPosterGroup.current
-    Column(modifier.bouncyClickable { PosterFlight.from = group; onClick() }) {
+    Column(modifier.bouncyClickable(onLongClick = onLongClick) { if (!selecting) PosterFlight.from = group; onClick() }) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .sharedBounds(if (LocalPosterGroup.current == PosterFlight.from) "poster-${media.id}" else "poster-${LocalPosterGroup.current}-${media.id}", durationMs = 170) // the trip back home: quick
                 .clip(RoundedCornerShape(r(16)))
+                .selectedOutline(selected)
                 .then(if (loading) Modifier.shimmer() else Modifier)
         ) {
             PosterImage(media, Modifier.fillMaxSize())
@@ -486,7 +515,8 @@ private fun PosterTile(
                     highlight = unwatchedEpisodes > 0,
                 )
             }
-            if (allWatched) TileBadge("✓ Watched", Modifier.align(Alignment.TopEnd).padding(7.dp))
+            if (selecting) SelectionMark(true, selected, Modifier.align(Alignment.TopEnd).padding(7.dp))
+            else if (allWatched) TileBadge("✓ Watched", Modifier.align(Alignment.TopEnd).padding(7.dp))
             inProgress?.let {
                 ProgressLine(it.progress, Modifier.align(Alignment.BottomCenter).padding(8.dp))
             }

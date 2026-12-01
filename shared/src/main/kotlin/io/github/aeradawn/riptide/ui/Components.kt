@@ -1,5 +1,11 @@
 package io.github.aeradawn.riptide.ui
 
+import io.github.aeradawn.riptide.Platform
+
+import androidx.compose.ui.input.pointer.pointerInput
+
+import androidx.compose.foundation.combinedClickable
+
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -97,7 +103,14 @@ fun Modifier.sharedBounds(key: String, durationMs: Int = 250): Modifier {
 // ---------- Motion helpers ----------
 
 /** Springy press feedback instead of a ripple. */
-fun Modifier.bouncyClickable(enabled: Boolean = true, pressedScale: Float = 0.94f, onClick: () -> Unit): Modifier = composed {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+fun Modifier.bouncyClickable(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.94f,
+    /** Press and hold (right-click on Windows): used to start selecting items. */
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     // Remote / keyboard focus (TV, Chromebook, Windows): grow a little and draw an accent ring.
@@ -117,7 +130,24 @@ fun Modifier.bouncyClickable(enabled: Boolean = true, pressedScale: Float = 0.94
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx()),
             )
         }
-        .clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
+        .then(
+            if (onLongClick == null) Modifier.clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
+            else Modifier.combinedClickable(interactionSource = source, indication = null, enabled = enabled, onLongClick = onLongClick, onClick = onClick)
+        )
+        .then(if (onLongClick != null && Platform.isDesktop) Modifier.secondaryClick(onLongClick) else Modifier)
+}
+
+/** Right mouse button (Windows): does what press-and-hold does on a phone. */
+private fun Modifier.secondaryClick(action: () -> Unit): Modifier = pointerInput(action) {
+    awaitPointerEventScope {
+        while (true) {
+            val e = awaitPointerEvent()
+            if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Press && e.buttons.isSecondaryPressed) {
+                e.changes.forEach { it.consume() }
+                action()
+            }
+        }
+    }
 }
 
 /** Fly-in for list/grid items, staggered by [index]. Skipped when [animate] is false. */

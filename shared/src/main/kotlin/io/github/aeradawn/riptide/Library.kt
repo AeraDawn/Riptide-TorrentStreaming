@@ -221,6 +221,36 @@ object Library {
         io.github.aeradawn.riptide.sync.SyncManager.requestSync()
     }
 
+    /** Mark several videos watched or not (multi-select). */
+    suspend fun setWatched(videos: Collection<VideoEntity>, watched: Boolean) = withContext(Dispatchers.IO) {
+        videos.forEach { dao.setWatched(it.infoHash, it.fileIndex, watched) }
+        io.github.aeradawn.riptide.sync.SyncManager.requestSync()
+    }
+
+    /** Mark every video of these shows/movies watched or not (multi-select). */
+    suspend fun setMediaWatched(mediaIds: Collection<Long>, watched: Boolean) =
+        setWatched(mediaIds.flatMap { dao.videosForNow(it) }, watched)
+
+    /**
+     * Take these videos out of the library (multi-select). A show or movie left with nothing is
+     * removed too, and a torrent nothing uses any more is deleted with its downloaded data.
+     */
+    suspend fun removeVideos(videos: Collection<VideoEntity>) = withContext(Dispatchers.IO) {
+        videos.forEach { dao.deleteVideo(it.infoHash, it.fileIndex) }
+        for (id in videos.map { it.mediaId }.distinct()) if (dao.videosForNow(id).isEmpty()) dao.deleteMedia(id)
+        for (hash in videos.map { it.infoHash }.distinct()) {
+            if (dao.videoCount(hash) == 0) {
+                TorrentEngine.deleteData(hash)
+                TorrentStore.deleteTorrentFile(hash)
+                dao.deleteTorrent(hash)
+            }
+        }
+        io.github.aeradawn.riptide.sync.SyncManager.requestSync()
+    }
+
+    /** All the videos of these shows/movies. */
+    suspend fun videosOf(mediaIds: Collection<Long>): List<VideoEntity> = withContext(Dispatchers.IO) { mediaIds.flatMap { dao.videosForNow(it) } }
+
     /** Mark every episode of a season watched or not. */
     suspend fun setSeasonWatched(mediaId: Long, season: Int, watched: Boolean) {
         dao.videosForNow(mediaId).filter { it.season == season && it.episode != null }
@@ -353,3 +383,6 @@ object Playback {
         }
     }
 }
+
+/** Identifies a video across the app: its torrent and file. */
+val VideoEntity.key: String get() = "$infoHash:$fileIndex"
