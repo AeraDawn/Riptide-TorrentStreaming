@@ -210,10 +210,11 @@ object Library {
         dao.deleteTorrent(hash)
     }
 
-    suspend fun saveProgress(video: VideoEntity, positionMs: Long, durationMs: Long) {
+    suspend fun saveProgress(video: VideoEntity, positionMs: Long, durationMs: Long, creditsStartMs: Long? = null) {
         if (durationMs <= 0) return
         val now = System.currentTimeMillis()
-        val watched = positionMs >= durationMs * 0.92
+        // Finished once the end credits start (when known), otherwise near the end.
+        val watched = if (creditsStartMs != null) positionMs >= creditsStartMs - 2_000 else positionMs >= durationMs * 0.92
         dao.saveProgress(video.infoHash, video.fileIndex, if (watched) 0 else positionMs, durationMs, watched || video.watched, now)
         dao.touchTorrent(video.infoHash, now)
         dao.touchMedia(video.mediaId, now)

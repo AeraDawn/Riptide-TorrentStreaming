@@ -104,6 +104,8 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         })
         scope.launch {
             while (isActive) {
+                lookUpCredits()
+                if (!castSuspended) checkCredits(player.currentPosition)
                 stream?.let { s ->
                     stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
                     pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
@@ -120,7 +122,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         }
     }
 
-    fun open(s: TorrentStream, hash: String, index: Int) {
+    fun open(s: TorrentStream, hash: String, index: Int, forCast: Boolean = false) {
         stream = s
         subtitlesChecked = false
         autoChecked = false
@@ -136,6 +138,9 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         externalSubs = ExternalSubtitles.saved(activity, hash, index)
         firstCueLogged = false
         prefetchedNext = false
+        creditsStartMs = null
+        creditsReached = false
+        creditsLooked = false
         applyPreferences()
         scope.launch {
             // Look up where you left off first, and start the player there. (Starting at 0 and
@@ -144,9 +149,10 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             val m = v?.let { withContext(Dispatchers.IO) { Library.dao.mediaNow(it.mediaId) } }
             val resume = v?.takeIf { it.positionMs > 10_000 && !it.watched && Settings.current.resumeMode != "NEVER" }?.positionMs
             if (stream !== s) return@launch // another video was opened meanwhile
-            player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs), resume ?: 0L)
+            player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs), if (forCast) 0L else resume ?: 0L)
             player.prepare()
-            player.playWhenReady = true
+            // For the TV: load (to learn the tracks and length) but don't play here.
+            player.playWhenReady = !forCast
             resumedFrom = resume
             video = v
             media = m
@@ -158,6 +164,34 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
 
     private var preferencesApplied = false
     private var prefetchedNext = false
+
+    /** When the end credits start (TheIntroDB), once known. */
+    var creditsStartMs by mutableStateOf<Long?>(null)
+        private set
+    /** Playback has reached the end credits. */
+    var creditsReached by mutableStateOf(false)
+        private set
+    private var creditsLooked = false
+
+    private fun lookUpCredits() {
+        if (creditsLooked) return
+        val dur = player.duration.takeIf { it > 0 && it != C.TIME_UNSET }
+            ?: com.example.torrentstream.cast.CastManager.durationMs.value.takeIf { it > 0 } ?: return
+        val v = video ?: return
+        creditsLooked = true
+        val m = media
+        scope.launch { creditsStartMs = runCatching { Credits.startMs(m, v, dur) }.getOrNull() }
+    }
+
+    /** Called every second: notices the credits starting (on the phone, or the TV's [positionMs]). */
+    fun checkCredits(positionMs: Long) {
+        val start = creditsStartMs ?: return
+        if (creditsReached || positionMs < start) return
+        creditsReached = true
+        val v = video ?: return
+        TorrentEngine.note("PLAYER", "Reached the end credits; marked as watched")
+        ioScope.launch { runCatching { Library.setWatched(v, true) } }
+    }
 
     /** Near the end of an episode, start fetching the next one (same torrent) so it starts at once. */
     private fun prefetchNextIfNear() {
@@ -478,7 +512,8 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         val pos = player.currentPosition
         val dur = player.duration
         if (dur <= 0 || dur == C.TIME_UNSET) return
-        ioScope.launch { runCatching { Library.saveProgress(v, pos, dur) } }
+        val credits = creditsStartMs
+        ioScope.launch { runCatching { Library.saveProgress(v, pos, dur, credits) } }
     }
 
     private var castSuspended = false
@@ -549,6 +584,35 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Stretch"
             else -> "Fit"
         }
+
+    /**
+     * While casting: send the next episode to the same TV. The phone loads it (to learn its
+     * length and tracks, so subtitles carry over) without playing, then hands it to the TV.
+     */
+    fun castNext(context: Context) {
+        val n = next ?: return
+        val device = com.example.torrentstream.cast.CastManager.currentDevice ?: return
+        video?.let { v -> ioScope.launch { runCatching { Library.setWatched(v, true) } } }
+        resumedFrom = null
+        scope.launch {
+            try {
+                val t = withContext(Dispatchers.IO) { TorrentStore.load(n.infoHash) } ?: return@launch
+                val s = TorrentEngine.openStream(t, n.fileIndex)
+                castSuspended = false
+                open(s, n.infoHash, n.fileIndex, forCast = true)
+                // Wait until the player knows the video (length and tracks), at most 30 s.
+                val deadline = System.currentTimeMillis() + 30_000
+                while (System.currentTimeMillis() < deadline && (player.duration <= 0 || player.duration == C.TIME_UNSET || player.currentTracks.isEmpty)) delay(250)
+                val media = castMedia(context)?.copy(startMs = 0) ?: return@launch
+                suspendForCast()
+                com.example.torrentstream.cast.StreamServer.stream = s
+                com.example.torrentstream.cast.CastManager.cast(context, device, media)
+                TorrentEngine.note("CAST", "Sent the next episode to ${device.name}")
+            } catch (e: Exception) {
+                error = e.message
+            }
+        }
+    }
 
     fun playNext() {
         val n = next ?: return

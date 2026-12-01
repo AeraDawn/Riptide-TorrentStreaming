@@ -378,8 +378,10 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
             }
         }
 
-        if (c.playbackState == Player.STATE_ENDED && c.next != null && Settings.current.autoPlayNext) {
-            UpNext(c, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(24.dp))
+        // At the end, or as soon as the end credits start (when their time is known).
+        val atCredits = c.creditsReached && Settings.current.upNextAtCredits
+        if ((c.playbackState == Player.STATE_ENDED || atCredits) && c.next != null && Settings.current.autoPlayNext) {
+            UpNext(c, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(24.dp)) { c.playNext() }
         }
 
         c.error?.let { err ->
@@ -791,15 +793,17 @@ private fun LevelMeter(isVolume: Boolean, value: Float, modifier: Modifier = Mod
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
+private fun UpNext(c: PlayerController, modifier: Modifier = Modifier, onPlay: () -> Unit) {
     val n = c.next ?: return
     var cancelled by remember(n) { mutableStateOf(false) }
+    val seconds = Settings.current.upNextSeconds
     val countdown = remember(n) { Animatable(0f) }
     LaunchedEffect(n) {
-        countdown.animateTo(1f, tween(Settings.current.upNextSeconds * 1000, easing = LinearEasing))
-        if (!cancelled) c.playNext()
+        countdown.animateTo(1f, tween(seconds * 1000, easing = LinearEasing))
+        if (!cancelled) onPlay()
     }
     if (cancelled) return
+    val left = kotlin.math.ceil(seconds * (1f - countdown.value)).toInt().coerceAtLeast(0)
     Column(
         modifier
             .width(320.dp)
@@ -809,7 +813,7 @@ private fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SectionCaption("Up next")
+        SectionCaption(if (left > 0) "Playing next episode in $left" else "Up next")
         Text(
             listOfNotNull(n.label, n.episodeTitle).joinToString(" · "),
             style = MaterialTheme.typography.titleSmall,
@@ -824,7 +828,7 @@ private fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
                     .height(44.dp)
                     .clip(RoundedCornerShape(r(14)))
                     .background(Palette.glass(0.12f))
-                    .bouncyClickable { cancelled = true; c.playNext() },
+                    .bouncyClickable { cancelled = true; onPlay() },
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(countdown.value).background(BrandGradientH))
@@ -1156,6 +1160,12 @@ private fun CastingOverlay(c: PlayerController, state: CastManager.State, onBack
                     }
                 }
             }
+        }
+        // The TV reached the end credits: mark watched and offer the next episode on the TV.
+        LaunchedEffect(position) { c.checkCredits(position) }
+        val castContext = androidx.compose.ui.platform.LocalContext.current
+        if (c.creditsReached && Settings.current.upNextAtCredits && Settings.current.autoPlayNext && c.next != null && !connecting) {
+            UpNext(c, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(24.dp)) { c.castNext(castContext) }
         }
         CastDimLayer(c, position, duration, device?.name, lastTouch) { lastTouch = System.currentTimeMillis() }
     }

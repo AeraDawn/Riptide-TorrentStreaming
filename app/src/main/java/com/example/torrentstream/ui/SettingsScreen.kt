@@ -347,6 +347,11 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                         Toggle("Pause other audio", "Music and podcast apps pause when a video starts.", s.pauseOtherAudio) { s = s.copy(pauseOtherAudio = it) }
                         Toggle("Play next episode automatically", null, s.autoPlayNext) { s = s.copy(autoPlayNext = it) }
                         if (s.autoPlayNext) {
+                            Toggle(
+                                "Count down at the end credits",
+                                "Shows “Playing next episode in 5” as soon as the credits start (times from TheIntroDB, when known), on the phone and when casting.",
+                                s.upNextAtCredits,
+                            ) { s = s.copy(upNextAtCredits = it) }
                             Steps("Countdown before next episode", listOf(3, 5, 8, 10, 15), s.upNextSeconds, { "${it}s" }) { s = s.copy(upNextSeconds = it) }
                         }
                         Steps("Default speed", listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f), s.defaultSpeed, { if (it == 1f) "Normal" else "${it}×" }) { s = s.copy(defaultSpeed = it) }

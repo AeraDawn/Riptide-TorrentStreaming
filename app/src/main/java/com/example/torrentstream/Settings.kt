@@ -61,7 +61,9 @@ data class AppSettings(
 
     // ---- Player ----
     val autoPlayNext: Boolean = true,
-    val upNextSeconds: Int = 8,
+    val upNextSeconds: Int = 5,
+    /** Offer the next episode as soon as the end credits start (when their time is known). */
+    val upNextAtCredits: Boolean = true,
     /** ALWAYS or NEVER resume from the last position. */
     val resumeMode: String = "ALWAYS",
     val skipSeconds: Int = 10,
@@ -207,7 +209,7 @@ data class AppSettings(
         put("searchSites", searchSites)
         put("gridSize", gridSize); put("showContinueWatching", showContinueWatching)
         put("showRatings", showRatings); put("seasonStyle", seasonStyle)
-        put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("resumeMode", resumeMode)
+        put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("upNextAtCredits", upNextAtCredits); put("resumeMode", resumeMode)
         put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize)
         put("orientation", orientation); put("gestureBrightness", gestureBrightness); put("gestureVolume", gestureVolume)
         put("doubleTapSeek", doubleTapSeek); put("controlsTimeoutSec", controlsTimeoutSec)
@@ -265,6 +267,7 @@ data class AppSettings(
                 seasonStyle = j.optString("seasonStyle", d.seasonStyle),
                 autoPlayNext = j.optBoolean("autoPlayNext", d.autoPlayNext),
                 upNextSeconds = j.optInt("upNextSeconds", d.upNextSeconds),
+                upNextAtCredits = j.optBoolean("upNextAtCredits", d.upNextAtCredits),
                 resumeMode = j.optString("resumeMode", d.resumeMode),
                 skipSeconds = j.optInt("skipSeconds", d.skipSeconds),
                 defaultSpeed = j.optDouble("defaultSpeed", d.defaultSpeed.toDouble()).toFloat(),

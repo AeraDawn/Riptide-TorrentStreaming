@@ -68,6 +68,8 @@ object CastManager {
     private var converting = false
     private var appContext: Context? = null
     private var lastDevice: Device? = null
+    /** The TV being cast to (for sending it the next episode). */
+    val currentDevice: Device? get() = (_state.value as? State.Casting)?.device ?: lastDevice
     private var lastMedia: Media? = null
 
     /** Whether this file has to be converted for this kind of TV. */
