@@ -19,6 +19,7 @@ Downloads: [latest release](../../releases/latest) (`.apk` for Android, `.msi` o
 - **Torrent search:** searches sites and private trackers you add yourself, no Jackett or Prowlarr needed.
 - **Google Drive sync:** library torrents and settings are stored in your Drive, so everything carries over to other devices.
 - **Watch sync:** Trakt, Simkl or Google Drive.
+- **Backup:** export the library, settings and watch history to a file, and restore it anywhere.
 - **Built-in player:** plays while downloading, with seeking, wide audio format support (AC-3, DTS, TrueHD) and subtitles.
 - **Subtitles:** embedded, from the torrent, from a file, or searched online.
 - **Casting:** Chromecast and AirPlay; files the TV can't play are converted on the fly, with subtitles burned in.

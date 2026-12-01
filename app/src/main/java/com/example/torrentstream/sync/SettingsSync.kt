@@ -12,7 +12,7 @@ import org.json.JSONObject
  */
 object SettingsSync {
     /** Per-device options, never synced. */
-    private val local = setOf(
+    val local = setOf(
         "storageLimitGb", "listenPort", "wifiOnly", "enableUpnp", "maxConnections", "maxConnectionsPerTorrent",
         "uploadLimitKBps", "downloadLimitKBps", "readaheadMb", "bufferSeconds", "preferFfmpegAudio",
         "castAudioOffsetMs", "orientation", "textScale", "iconFollowsTheme", "passiveSeeding", "showDiagnostics",

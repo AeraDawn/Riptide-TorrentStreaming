@@ -194,6 +194,39 @@ fun SyncScreen(onBack: () -> Unit) {
                 } else SignedInActions(Service.TRAKT)
             }
 
+            // ---------------- Backup file ----------------
+            Panel {
+                SectionCaption("Backup file")
+                Hint("Save your library's torrents, settings and watch history to a file, or restore from one. Restoring adds what's missing; nothing is removed. The file includes your keys and cookies, so keep it private.")
+                var backupNote by remember { mutableStateOf<String?>(null) }
+                val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+                    if (uri != null) scope.launch {
+                        backupNote = runCatching {
+                            val (bytes, summary) = com.example.torrentstream.Backup.export()
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                context.contentResolver.openOutputStream(uri)!!.use { it.write(bytes) }
+                            }
+                            com.example.torrentstream.Backup.describe(summary, exported = true)
+                        }.getOrElse { "Couldn't save the backup: ${it.message}" }
+                    }
+                }
+                val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) scope.launch {
+                        backupNote = "Restoring…"
+                        backupNote = runCatching {
+                            val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                            }
+                            com.example.torrentstream.Backup.describe(com.example.torrentstream.Backup.import(bytes), exported = false)
+                        }.getOrElse { it.message ?: "Couldn't restore that file." }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GhostButton("Export", modifier = Modifier.weight(1f)) { exportLauncher.launch(com.example.torrentstream.Backup.fileName()) }
+                    GhostButton("Import", modifier = Modifier.weight(1f)) { importLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream", "*/*")) }
+                }
+                backupNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
+            }
             Spacer(Modifier.height(24.dp))
         }
     }

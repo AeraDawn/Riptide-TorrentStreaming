@@ -181,6 +181,39 @@ fun SyncScreen(onBack: () -> Unit) {
                 } else SignedInActions(Service.TRAKT)
             }
 
+            // ---------------- Backup file ----------------
+            Panel {
+                SectionCaption("Backup file")
+                Hint("Save your library's torrents, settings and watch history to a file, or restore from one. Restoring adds what's missing; nothing is removed. The file includes your keys and cookies, so keep it private.")
+                var backupNote by remember { mutableStateOf<String?>(null) }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GhostButton("Export", modifier = Modifier.weight(1f)) {
+                        val d = java.awt.FileDialog(null as java.awt.Frame?, "Save backup", java.awt.FileDialog.SAVE).apply { file = com.example.torrentstream.Backup.fileName(); isVisible = true }
+                        val name = d.file ?: return@GhostButton
+                        val target = java.io.File(d.directory, name)
+                        scope.launch {
+                            backupNote = runCatching {
+                                val (bytes, summary) = com.example.torrentstream.Backup.export()
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { target.writeBytes(bytes) }
+                                com.example.torrentstream.Backup.describe(summary, exported = true)
+                            }.getOrElse { "Couldn't save the backup: ${it.message}" }
+                        }
+                    }
+                    GhostButton("Import", modifier = Modifier.weight(1f)) {
+                        val d = java.awt.FileDialog(null as java.awt.Frame?, "Restore backup", java.awt.FileDialog.LOAD).apply { isVisible = true }
+                        val name = d.file ?: return@GhostButton
+                        val source = java.io.File(d.directory, name)
+                        scope.launch {
+                            backupNote = "Restoring…"
+                            backupNote = runCatching {
+                                val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { source.readBytes() }
+                                com.example.torrentstream.Backup.describe(com.example.torrentstream.Backup.import(bytes), exported = false)
+                            }.getOrElse { it.message ?: "Couldn't restore that file." }
+                        }
+                    }
+                }
+                backupNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
+            }
             Spacer(Modifier.height(24.dp))
         }
     }

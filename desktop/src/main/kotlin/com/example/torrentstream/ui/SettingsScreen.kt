@@ -1,5 +1,7 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
@@ -1006,7 +1008,13 @@ private fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
     var editing by remember { mutableStateOf<com.example.torrentstream.search.SiteSearch.Site?>(null) }
     fun save(list: List<com.example.torrentstream.search.SiteSearch.Site>) =
         onChange(s.copy(searchSites = com.example.torrentstream.search.SiteSearch.encode(list)))
-    sites.forEach { site ->
+    fun move(index: Int, by: Int) {
+        val to = index + by
+        if (to !in sites.indices) return
+        save(sites.toMutableList().apply { add(to, removeAt(index)) })
+    }
+    if (sites.size > 1) Hint("Sites are searched in this order: when the same torrent is on several sites, the higher one is used, and it comes first among equals. Use the arrows to reorder.")
+    sites.forEachIndexed { index, site ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Cog on the left opens the site's settings (the built-in Internet Archive has none).
             Box(
@@ -1034,6 +1042,18 @@ private fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
                 } + if (site.cookie.isNotBlank()) " · logged in" else "", site.enabled) { on ->
                     save(sites.map { if (it.id == site.id) it.copy(enabled = on) else it })
                 }
+            }
+            if (sites.size > 1) Column(Modifier.padding(start = 6.dp)) {
+                Icon(
+                    Icons.Rounded.KeyboardArrowUp, "Move ${site.name} up",
+                    tint = if (index > 0) Palette.TextDim else Palette.TextFaint.copy(alpha = 0.3f),
+                    modifier = Modifier.size(26.dp).clip(CircleShape).bouncyClickable(enabled = index > 0) { move(index, -1) },
+                )
+                Icon(
+                    Icons.Rounded.KeyboardArrowDown, "Move ${site.name} down",
+                    tint = if (index < sites.lastIndex) Palette.TextDim else Palette.TextFaint.copy(alpha = 0.3f),
+                    modifier = Modifier.size(26.dp).clip(CircleShape).bouncyClickable(enabled = index < sites.lastIndex) { move(index, 1) },
+                )
             }
         }
     }
