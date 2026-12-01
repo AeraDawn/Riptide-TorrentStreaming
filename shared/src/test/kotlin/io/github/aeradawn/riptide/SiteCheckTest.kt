@@ -39,7 +39,7 @@ class SiteCheckTest {
             if (address.startsWith("def:")) {
                 val id = address.removePrefix("def:")
                 println("\n================ definition $id  (test “$word”) ================")
-                val entry = runCatching { io.github.aeradawn.riptide.search.Definitions.all().firstOrNull { it.id == id } }
+                val entry = runCatching { runBlocking { io.github.aeradawn.riptide.search.Definitions.all() }.firstOrNull { it.id == id } }
                     .onFailure { println("LIST FAILED: $it"); it.printStackTrace(System.out) }.getOrNull()
                 if (entry == null) { summary += "%-50s no such definition".format(address); continue }
                 val site = SiteSearch.Site("t", entry.name, "DEF", entry.links.first(), definition = id)
