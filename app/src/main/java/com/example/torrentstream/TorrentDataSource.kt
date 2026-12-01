@@ -34,7 +34,7 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
         closed = false
         transferInitializing(dataSpec)
 
-        patch = MkvCues.patchFor(stream.file, stream.isComplete())
+        patch = stream.seekIndexPatch()
         position = dataSpec.position
         if (position > virtualLength) {
             throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)

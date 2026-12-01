@@ -147,6 +147,32 @@ class TorrentStream(
         private const val TAIL_BYTES = 2L * 1024 * 1024
     }
 
+    private var cuesDecided = false
+    private var cuesPatch: MkvCues.Patch? = null
+
+    /**
+     * The seek index added for MKVs that lack one, decided once for this stream so every read
+     * sees the same file layout. (Deciding per read went wrong: a first read while the torrent
+     * was still being checked saw "incomplete" and no index, later reads saw the index, and the
+     * player got a file whose layout changed under it, so resuming and skipping broke.)
+     */
+    fun seekIndexPatch(): MkvCues.Patch? = synchronized(this) {
+        if (!cuesDecided) {
+            // Right after the app starts the torrent is re-checked, and until that finishes
+            // libtorrent reports no pieces at all. Wait for the check (it takes a few seconds).
+            val deadline = System.currentTimeMillis() + 15_000
+            while (!released && handle.isValid && System.currentTimeMillis() < deadline && isChecking()) Thread.sleep(100)
+            cuesPatch = MkvCues.patchFor(file, isComplete())
+            cuesDecided = true
+        }
+        cuesPatch
+    }
+
+    private fun isChecking(): Boolean = runCatching {
+        val st = handle.status().state()
+        st == org.libtorrent4j.TorrentStatus.State.CHECKING_FILES || st == org.libtorrent4j.TorrentStatus.State.CHECKING_RESUME_DATA
+    }.getOrDefault(false)
+
     /** True once every piece of this file is downloaded. */
     fun isComplete(): Boolean = !released && handle.isValid && (firstPiece..lastPiece).all { handle.havePiece(it) }
 
