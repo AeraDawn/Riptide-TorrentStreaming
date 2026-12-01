@@ -115,6 +115,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             while (isActive) {
                 delay(5000)
                 if (isPlaying) saveProgress()
+                prefetchNextIfNear()
             }
         }
     }
@@ -133,27 +134,44 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         openedHash = hash
         openedIndex = index
         externalSubs = ExternalSubtitles.saved(activity, hash, index)
-        player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs))
-        player.prepare()
         firstCueLogged = false
-        player.playWhenReady = true
+        prefetchedNext = false
         applyPreferences()
         scope.launch {
-            val v = Library.dao.video(hash, index)
-            val m = v?.let { Library.dao.mediaNow(it.mediaId) }
+            // Look up where you left off first, and start the player there. (Starting at 0 and
+            // jumping later downloaded and decoded the opening for nothing, and needed a seek.)
+            val v = withContext(Dispatchers.IO) { Library.dao.video(hash, index) }
+            val m = v?.let { withContext(Dispatchers.IO) { Library.dao.mediaNow(it.mediaId) } }
+            val resume = v?.takeIf { it.positionMs > 10_000 && !it.watched && Settings.current.resumeMode != "NEVER" }?.positionMs
+            if (stream !== s) return@launch // another video was opened meanwhile
+            player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs), resume ?: 0L)
+            player.prepare()
+            player.playWhenReady = true
+            resumedFrom = resume
             video = v
             media = m
             title = m?.title ?: s.fileName
             subtitle = v?.takeIf { it.episode != null }?.let { listOfNotNull(it.label, it.episodeTitle).joinToString("  ·  ") }
             next = v?.let { Library.nextAfter(it) }
-            if (v != null && v.positionMs > 10_000 && !v.watched && Settings.current.resumeMode != "NEVER") {
-                player.seekTo(v.positionMs)
-                resumedFrom = v.positionMs
-            }
         }
     }
 
     private var preferencesApplied = false
+    private var prefetchedNext = false
+
+    /** Near the end of an episode, start fetching the next one (same torrent) so it starts at once. */
+    private fun prefetchNextIfNear() {
+        if (prefetchedNext) return
+        val dur = player.duration.takeIf { it > 0 } ?: return
+        if (player.currentPosition < dur * 0.8) return
+        val n = next ?: return
+        val s = stream ?: return
+        prefetchedNext = true
+        if (n.infoHash == s.infoHash) {
+            ioScope.launch { s.prefetchOther(n.fileIndex) }
+            TorrentEngine.note("PLAYER", "Getting the start of the next episode ready")
+        }
+    }
     private var openedHash = ""
     private var openedIndex = 0
     private var firstCueLogged = false

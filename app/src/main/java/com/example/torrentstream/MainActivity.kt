@@ -92,6 +92,8 @@ class MainActivity : ComponentActivity() {
             handleIntent(intent)
         }
 
+        // Downloads you asked for carry on in the background after a restart.
+        runCatching { if (DownloadPins.hashes().isNotEmpty()) SeedService.start(this) }
         com.example.torrentstream.ui.AppVersion.name = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
         setContent {
             // Status/navigation bar icons follow the app theme, not the phone's.

@@ -129,7 +129,7 @@ fun main(args: Array<String>) {
     com.example.torrentstream.sync.SyncManager.init()
     if (Settings.current.autoMatch) Library.matchAllPending(onlyNew = true)
     TorrentEngine.init()
-    if (Settings.current.keepSeeding && !CrashLog.previousRunCrashed) SeedService.start()
+    if ((Settings.current.keepSeeding || runCatching { DownloadPins.hashes().isNotEmpty() }.getOrDefault(false)) && !CrashLog.previousRunCrashed) SeedService.start()
     SingleInstance.listen { handleArgs(it) }
     handleArgs(args.toList())
 

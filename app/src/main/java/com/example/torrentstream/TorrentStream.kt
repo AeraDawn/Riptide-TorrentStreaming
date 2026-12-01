@@ -33,6 +33,11 @@ class TorrentStream(
     private val windowPieces = (Settings.current.readaheadMb * 1024L * 1024 / pieceLength).toInt().coerceIn(2, 128)
 
     @Volatile private var windowStart = -1
+    @Volatile private var windowEnd = -1
+    /** Once the whole file is on disk there's nothing to prioritise; reads skip all of it. */
+    @Volatile private var completeCached = false
+    @Volatile private var lastResume = 0L
+    private fun complete(): Boolean = completeCached || isComplete().also { if (it) completeCached = true }
     @Volatile private var released = false
     @Volatile var readPosition = 0L
         private set
@@ -43,8 +48,10 @@ class TorrentStream(
     init {
         // Fast start: fetch the very start of the file before anything else, in order, with
         // tight deadlines so libtorrent asks several peers for them at once.
-        prioritizeHead()
-        prioritizeTail()
+        if (!complete()) {
+            prioritizeHead()
+            prioritizeTail()
+        }
     }
 
     /** Containers keep their index at the start; the first frames follow right after. */
@@ -71,9 +78,14 @@ class TorrentStream(
     /** Called when the player opens the stream at a position (start or seek). */
     fun seekTo(position: Long) {
         readPosition = position
+        if (complete()) return
+        // Already reading from here (the player reopens at the same place, e.g. after reading
+        // a header): keep the deadlines that are set.
+        val piece = pieceAt(position)
+        if (windowStart >= 0 && piece in windowStart..windowEnd) { moveWindow(piece); return }
         handle.clearPieceDeadlines()
         windowStart = -1
-        moveWindow(pieceAt(position))
+        moveWindow(piece)
         // Opening (or re-reading the header) still needs the file's ends; keep them queued.
         if (pieceAt(position) <= firstPiece + headPieces) prioritizeHead()
         prioritizeTail()
@@ -81,10 +93,16 @@ class TorrentStream(
 
     private fun moveWindow(start: Int) {
         if (start == windowStart) return
-        windowStart = start
         val end = min(lastPiece, start + windowPieces - 1)
-        for ((i, piece) in (start..end).withIndex()) {
-            if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, 150 + i * 120)
+        // Moving forward through the window (normal playback): only the pieces that just came
+        // into it need a deadline, plus a refresh of the next few. A jump re-issues them all.
+        val sliding = windowStart in 0..start && start <= windowEnd
+        val from = if (sliding) maxOf(start, windowEnd + 1) else start
+        windowStart = start
+        windowEnd = end
+        if (sliding) for (piece in start..min(end, start + 2)) if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, 150 + (piece - start) * 120)
+        for (piece in from..end) {
+            if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, 150 + (piece - start) * 120)
         }
     }
 
@@ -95,10 +113,17 @@ class TorrentStream(
     fun awaitData(position: Long, maxLen: Int, isClosed: () -> Boolean): Int {
         readPosition = position
         val piece = pieceAt(position)
-        moveWindow(piece)
-        // The player is waiting on this exact piece right now: make it the most urgent.
-        if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, 0)
-        TorrentEngine.awaitPiece(handle, piece) { isClosed() || released }
+        if (!complete()) {
+            moveWindow(piece)
+            // The player is waiting on this exact piece right now: make it the most urgent.
+            if (!handle.havePiece(piece)) {
+                handle.setPieceDeadline(piece, 0)
+                // A paused torrent (e.g. seeding was stopped) would never deliver it.
+                val now = System.currentTimeMillis()
+                if (now - lastResume > 5_000) { lastResume = now; runCatching { handle.resume() } }
+                TorrentEngine.awaitPiece(handle, piece) { isClosed() || released }
+            }
+        }
         val pieceEndInFile = (piece + 1) * pieceLength - fileOffset
         return min(maxLen.toLong(), min(pieceEndInFile, length) - position).toInt()
     }
@@ -119,7 +144,7 @@ class TorrentStream(
         // havePiece() is bounds-safe; the raw piece bitfield can be empty and crash natively.
         var ahead = pieceAt(readPosition)
         val limit = min(lastPiece, ahead + 256)
-        while (ahead <= limit && handle.havePiece(ahead)) ahead++
+        if (completeCached) ahead = lastPiece + 1 else while (ahead <= limit && handle.havePiece(ahead)) ahead++
         val bufferedEnd = min(length, ahead.toLong() * pieceLength - fileOffset)
         val wanted = st.totalWanted()
         return Stats(
@@ -136,6 +161,7 @@ class TorrentStream(
     /** Which parts of the file are downloaded, sampled into [segments] slots (for the seek bar). */
     fun pieceMap(segments: Int = 120): BooleanArray {
         if (released || !handle.isValid || length <= 0) return BooleanArray(segments)
+        if (completeCached) return BooleanArray(segments) { true }
         return BooleanArray(segments) { i ->
             val pos = ((i + 0.5) / segments * length).toLong().coerceIn(0, length - 1)
             runCatching { handle.havePiece(pieceAt(pos)) }.getOrDefault(false)
@@ -174,7 +200,23 @@ class TorrentStream(
     }.getOrDefault(false)
 
     /** True once every piece of this file is downloaded. */
-    fun isComplete(): Boolean = !released && handle.isValid && (firstPiece..lastPiece).all { handle.havePiece(it) }
+    fun isComplete(): Boolean = completeCached || (!released && handle.isValid && (firstPiece..lastPiece).all { handle.havePiece(it) })
+
+    /**
+     * Get the start of another file in this torrent ready (the next episode), quietly, so
+     * playing it next starts at once. Does nothing for files already downloaded.
+     */
+    fun prefetchOther(index: Int) {
+        if (released || !handle.isValid) return
+        runCatching {
+            val f = handle.torrentFile()?.files() ?: return
+            if (index !in 0 until f.numFiles() || index == fileIndex) return
+            if (handle.filePriority(index) == org.libtorrent4j.Priority.IGNORE) handle.filePriority(index, org.libtorrent4j.Priority.LOW)
+            val first = ((f.fileOffset(index)) / pieceLength).toInt()
+            val last = ((f.fileOffset(index) + minOf(f.fileSize(index), HEAD_BYTES) - 1) / pieceLength).toInt()
+            for (p in first..last) if (!handle.havePiece(p)) handle.setPieceDeadline(p, 60_000 + (p - first) * 2_000)
+        }
+    }
 
     fun release() {
         released = true

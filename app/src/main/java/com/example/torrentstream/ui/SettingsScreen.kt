@@ -1,5 +1,6 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.heightIn
@@ -109,6 +110,7 @@ enum class SettingsSection(val key: String, val title: String) {
     SUBTITLES("subtitles", "Subtitles & audio"),
     STREAMING("streaming", "Streaming & downloads"),
     NETWORK("network", "Network & privacy"),
+    TRANSFERS("transfers", "Transfers"),
     SEEDING("seeding", "Seeding"),
     LIBRARY("library", "Library & artwork"),
     SYNC("sync", "Watch sync"),
@@ -123,6 +125,7 @@ enum class SettingsSection(val key: String, val title: String) {
             SUBTITLES -> Icons.Rounded.ClosedCaption
             STREAMING -> Icons.Rounded.Speed
             NETWORK -> Icons.Rounded.Security
+            TRANSFERS -> Icons.Rounded.SwapVert
             SEEDING -> Icons.Rounded.CloudUpload
             LIBRARY -> Icons.Rounded.Image
             SYNC -> Icons.Rounded.Sync
@@ -141,6 +144,7 @@ enum class SettingsSection(val key: String, val title: String) {
             "encryption ${s.encryption.name.lowercase()}",
             if (s.listenPort > 0) "port ${s.listenPort}" else "auto port",
         ).joinToString(" · ")
+        TRANSFERS -> "Downloading and seeding, live"
         SEEDING -> if (!s.keepSeeding) "Off" else "Until ${if (s.seedRatio > 0) "ratio ${s.seedRatio}" else "stopped"}${if (s.seedHours > 0) " or ${s.seedHours}h" else ""}"
         LIBRARY -> listOfNotNull(if (s.autoMatch) "Auto-identify" else "Manual", if (s.omdbKey.isNotBlank()) "Rotten Tomatoes on" else null).joinToString(" · ")
         SEARCH -> com.example.torrentstream.search.SiteSearch.sites(s.searchSites).count { it.enabled }.let { n -> "$n site${if (n == 1) "" else "s"} on" } +
@@ -476,6 +480,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                     }
                 }
 
+                SettingsSection.TRANSFERS -> TransfersPage()
                 SettingsSection.SEEDING -> {
                     Group("After you watch") {
                         Toggle("Keep seeding", "Finishes the download and keeps uploading in the background. Avoids hit-and-run warnings on private trackers.", s.keepSeeding) { s = s.copy(keepSeeding = it) }
@@ -531,6 +536,13 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                 }
 
                 SettingsSection.STORAGE -> {
+                    Group("Your downloads") {
+                        Toggle(
+                            "Keep downloads",
+                            "Episodes, seasons and films you download (Download buttons) don't count towards the storage limit, and are never deleted to make room or after seeding.",
+                            s.keepDownloads,
+                        ) { s = s.copy(keepDownloads = it) }
+                    }
                     Group("Download size limit") {
                         Steps("Limit", listOf(0, 2, 5, 10, 20, 30, 50, 75, 100, 200, 500), s.storageLimitGb, { if (it == 0) "No limit" else "$it GB" }) { s = s.copy(storageLimitGb = it) }
                         Hint("When full, the least recently watched downloads are deleted. They stay in your library and download again when played.")

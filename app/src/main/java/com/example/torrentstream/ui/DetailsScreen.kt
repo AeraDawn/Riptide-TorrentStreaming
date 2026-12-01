@@ -1,5 +1,6 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Search
 
 import android.content.Intent
@@ -219,6 +220,7 @@ fun DetailsScreen(
                                     Text("${list.count { it.watched }}/${list.size} watched", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
                                 }
                                 SeasonWatchedButton(episodes.filter { it.season == open }) { all -> scope.launch { Library.setSeasonWatched(m.id, open, all) } }
+                                DownloadGroupButton(episodes.filter { it.season == open }, "season")
                                 episodes.filter { it.season == open }.sortedBy { it.episode }.forEachIndexed { i, v ->
                                     EpisodeRow(
                                         v, m,
@@ -258,6 +260,7 @@ fun DetailsScreen(
                             val seasonList = episodes.filter { it.season == s }
                             if (s != null && seasonList.isNotEmpty()) {
                                 SeasonWatchedButton(seasonList) { all -> scope.launch { Library.setSeasonWatched(m.id, s, all) } }
+                                DownloadGroupButton(seasonList, "season")
                             }
                             episodes.filter { it.season == s }.sortedBy { it.episode }.forEachIndexed { i, v ->
                                 EpisodeRow(
@@ -338,6 +341,11 @@ fun DetailsScreen(
                 var menu by remember { mutableStateOf(false) }
                 CircleIconButton(Icons.Rounded.MoreVert, "More") { menu = true }
                 DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = Palette.Dusk) {
+                    DropdownMenuItem(
+                        text = { Text(if (m.kind == Kind.SHOW) "Download every episode" else "Download") },
+                        leadingIcon = { Icon(Icons.Rounded.Download, null) },
+                        onClick = { menu = false; scope.launch { com.example.torrentstream.DownloadPins.download(if (m.kind == Kind.SHOW) videos.filter { it.episode != null } else videos.sortedByDescending { it.size }.take(1)) } },
+                    )
                     DropdownMenuItem(
                         text = { Text("Find more torrents") },
                         leadingIcon = { Icon(Icons.Rounded.Search, null) },
@@ -605,6 +613,7 @@ private fun EpisodeRow(
                 Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
+        DownloadIcon(listOf(v), Modifier.padding(start = 6.dp))
         Icon(
             Icons.Rounded.CheckCircle,
             if (v.watched) "Watched" else "Mark watched",

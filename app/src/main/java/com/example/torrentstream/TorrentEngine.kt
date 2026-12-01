@@ -239,6 +239,7 @@ object TorrentEngine {
         val ti = t.info
         val hash = TorrentStore.hashOf(ti)
         var handle = session.find(ti.infoHash())
+        val isNew = handle == null || !handle.isValid
         if (handle == null || !handle.isValid) {
             session.download(ti, torrentDir(hash).apply { mkdirs() })
             val deadline = System.currentTimeMillis() + 15_000
@@ -253,16 +254,20 @@ object TorrentEngine {
         trackersByHash[hash] = t.trackers
         // libtorrent 2.1 doesn't take announce URLs from the .torrent's metadata, so add them here
         // (read from the file / magnet ourselves). Without this, trackers are never contacted.
+        val existing = runCatching { th.trackers().map { it.url() }.toSet() }.getOrDefault(emptySet())
         var added = 0
         for (url in t.trackers) {
+            if (url in existing) continue
             if (runCatching { th.addTracker(AnnounceEntry(url)) }.isSuccess) added++
         }
-        log("APP", "Added $added of ${t.trackers.size} trackers to ${hash.take(8)}")
+        if (added > 0) log("APP", "Added $added of ${t.trackers.size} trackers to ${hash.take(8)}")
         if (shouldRestrict(ti, t.trackers, Settings.current)) restrict(th)
         th.prioritizeFiles(Array(ti.numFiles()) { wanted[it] ?: Priority.IGNORE })
         applyConnectionLimit(th)
         th.resume()
-        runCatching { th.forceReannounce() }
+        // Ask the trackers for peers straight away when it's new or has none. Re-announcing on
+        // every episode change would hammer private trackers (they rate-limit announces).
+        if (isNew || runCatching { th.status().numPeers() }.getOrDefault(0) == 0) runCatching { th.forceReannounce() }
         managed[hash] = th
         return th
     }
@@ -301,6 +306,29 @@ object TorrentEngine {
             if (Settings.current.sequential) th.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
             TorrentStream(th, ti, fileIndex, hash, torrentDir(hash)).also { currentStream = it }
         }
+
+    /**
+     * Download whole files in the background (the Download buttons), alongside whatever else
+     * this torrent already has. The file being watched keeps top priority.
+     */
+    suspend fun downloadFiles(hash: String, files: List<Int>) = withContext(Dispatchers.IO) {
+        val t = TorrentStore.load(hash) ?: throw IOException("This torrent's file isn't saved on this device")
+        files.forEach { TorrentStore.remember(t, it) }
+        val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }.associateWith { Priority.DEFAULT }.toMutableMap()
+        currentStream?.takeIf { it.infoHash == hash }?.let { wanted[it.fileIndex] = Priority.TOP_PRIORITY }
+        addOrFind(t, wanted)
+        log("APP", "Downloading ${files.size} file${if (files.size == 1) "" else "s"} of ${hash.take(8)}")
+        SeedService.start(appContext)
+    }
+
+    /** How much of a file is downloaded (0..1), or null when its torrent isn't loaded. */
+    fun fileProgress(hash: String, index: Int): Float? {
+        val th = managed[hash]?.takeIf { it.isValid } ?: return null
+        val ti = th.torrentFile() ?: return null
+        if (index !in 0 until ti.numFiles()) return null
+        val size = ti.files().fileSize(index).coerceAtLeast(1)
+        return runCatching { th.fileProgress()[index].toFloat() / size }.getOrNull()
+    }
 
     /** Re-add torrents from previous runs that haven't reached their seeding target. */
     suspend fun restoreSaved() = withContext(Dispatchers.IO) {
@@ -399,6 +427,7 @@ object TorrentEngine {
         managed.remove(hash)?.takeIf { it.isValid }?.let { session.remove(it, SessionHandle.DELETE_FILES) }
         trackersByHash.remove(hash)
         TorrentStore.forgetSeeding(hash)
+        DownloadPins.forgetTorrent(hash)
         File(saveDir, hash).deleteRecursively()
         log("APP", "Deleted downloaded data for ${hash.take(8)}")
     }
@@ -412,10 +441,13 @@ object TorrentEngine {
         if (limit <= 0) return
         val usage = diskUsage().toMutableMap()
         var total = usage.values.sum() + reserveBytes - (keepHash?.let { usage[it] } ?: 0)
+        if (Settings.current.keepDownloads) total -= DownloadPins.hashes().sumOf { usage[it] ?: 0L }
         if (total <= limit) return
         val lastPlayed = runCatching { Library.dao.allTorrentsNow().associate { it.infoHash to it.lastPlayedAt } }
             .getOrDefault(emptyMap())
-        val protected = setOfNotNull(keepHash, currentStream?.infoHash)
+        // Downloads you chose to keep aren't cleared (unless "Keep downloads" is off).
+        val pinned = if (Settings.current.keepDownloads) DownloadPins.hashes() else emptySet()
+        val protected = setOfNotNull(keepHash, currentStream?.infoHash) + pinned
         val victims = usage.keys.filter { it !in protected }.sortedBy { lastPlayed[it] ?: 0L }
         for (hash in victims) {
             if (total <= limit) break

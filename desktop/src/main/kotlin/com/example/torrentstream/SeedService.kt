@@ -65,7 +65,7 @@ object SeedService {
                     if ((ratioMet || timeMet) && hash != streamingHash) {
                         th.pause()
                         TorrentStore.markDone(hash)
-                        if (s.deleteAfterSeeding) TorrentEngine.deleteData(hash)
+                        if (s.deleteAfterSeeding && !(s.keepDownloads && DownloadPins.isPinnedTorrent(hash))) TorrentEngine.deleteData(hash)
                         continue
                     }
                     seeding++
