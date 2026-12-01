@@ -205,6 +205,15 @@ data class AppSettings(
         sp.setInteger(settings_pack.int_types.active_seeds.swigValue(), 60)
         sp.setInteger(settings_pack.int_types.active_limit.swigValue(), 100)
 
+        // Streaming: urgent pieces must not wait on one slow peer. Keep more requests in flight
+        // (the "max outstanding piece requests reached" warning), give up on a stalled request
+        // sooner, and let several peers be asked for the same urgent block.
+        sp.setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 1500)
+        sp.setInteger(settings_pack.int_types.max_allowed_in_request_queue.swigValue(), 2000)
+        sp.setInteger(settings_pack.int_types.request_timeout.swigValue(), 10)
+        sp.setInteger(settings_pack.int_types.piece_timeout.swigValue(), 10)
+        sp.setBoolean(settings_pack.bool_types.strict_end_game_mode.swigValue(), false)
+
         val policy = when (encryption) {
             Encryption.REQUIRE -> settings_pack.enc_policy.pe_forced
             Encryption.PREFER -> settings_pack.enc_policy.pe_enabled

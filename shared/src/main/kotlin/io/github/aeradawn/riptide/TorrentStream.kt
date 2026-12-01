@@ -93,6 +93,31 @@ class TorrentStream(
         prioritizeTail()
     }
 
+    /**
+     * The viewer jumped to [fraction] (0..1) of the video: request the pieces there right away,
+     * before the player gets round to asking for them. The exact byte isn't known yet (bitrate
+     * varies), so the window starts a little before the estimate and the first pieces get the
+     * tightest deadlines. The player's own read moves it to the exact place moments later.
+     */
+    fun expect(fraction: Double) {
+        if (released || !handle.isValid || complete()) return
+        val estimate = (length * fraction.coerceIn(0.0, 1.0)).toLong()
+        val margin = (length / 100).coerceAtMost(pieceLength * (windowPieces / 3).coerceAtLeast(1))
+        val start = pieceAt((estimate - margin).coerceAtLeast(0))
+        TorrentEngine.debug("STREAM") { "jump to ${(fraction * 100).toInt()}% (≈byte $estimate, piece ${pieceAt(estimate)}): requesting from piece $start" }
+        handle.clearPieceDeadlines()
+        windowStart = -1
+        val end = min(lastPiece, start + windowPieces - 1)
+        val centre = pieceAt(estimate)
+        for (piece in start..end) {
+            // Pieces nearest the estimate first, then outwards.
+            if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, 50 + kotlin.math.abs(piece - centre) * 80)
+        }
+        windowStart = start
+        windowEnd = end
+        prioritizeTail()
+    }
+
     private fun moveWindow(start: Int) {
         if (start == windowStart) return
         val end = min(lastPiece, start + windowPieces - 1)

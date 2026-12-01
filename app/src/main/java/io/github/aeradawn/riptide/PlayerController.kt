@@ -584,10 +584,15 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
 
     fun seekBy(ms: Long) {
         val dur = player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-        player.seekTo((player.currentPosition + ms).coerceIn(0, dur))
+        seekTo((player.currentPosition + ms).coerceIn(0, dur))
     }
 
-    fun seekTo(ms: Long) = player.seekTo(ms)
+    fun seekTo(ms: Long) {
+        // Ask for the pieces at the new place now, rather than when the player gets round to reading there.
+        val dur = player.duration
+        if (dur > 0) stream?.let { st -> Thread { runCatching { st.expect(ms.toDouble() / dur) } }.start() }
+        player.seekTo(ms)
+    }
 
     fun changeSpeed(value: Float) {
         player.setPlaybackSpeed(value)

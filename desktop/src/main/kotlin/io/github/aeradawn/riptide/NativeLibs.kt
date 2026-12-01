@@ -82,3 +82,65 @@ object WindowsTitleBar {
         }
     }
 }
+
+/**
+ * Full screen on Windows the way browsers and video players do it: the window loses its title
+ * bar and border and covers its monitor (taskbar included); turning it off puts both back.
+ * Compose's own full-screen placement doesn't take on Windows here.
+ */
+object WindowsFullscreen {
+    private interface User32 : com.sun.jna.Library {
+        fun GetWindowLongPtrW(hwnd: com.sun.jna.Pointer, index: Int): Long
+        fun SetWindowLongPtrW(hwnd: com.sun.jna.Pointer, index: Int, value: Long): Long
+        fun SetWindowPos(hwnd: com.sun.jna.Pointer, after: com.sun.jna.Pointer?, x: Int, y: Int, cx: Int, cy: Int, flags: Int): Boolean
+        fun GetWindowRect(hwnd: com.sun.jna.Pointer, rect: IntArray): Boolean
+        fun MonitorFromWindow(hwnd: com.sun.jna.Pointer, flags: Int): com.sun.jna.Pointer?
+        fun GetMonitorInfoW(monitor: com.sun.jna.Pointer, info: IntArray): Boolean
+    }
+
+    private const val GWL_STYLE = -16
+    private const val WS_CAPTION = 0x00C00000L
+    private const val WS_THICKFRAME = 0x00040000L
+    private const val SWP_NOZORDER = 0x0004
+    private const val SWP_FRAMECHANGED = 0x0020
+    private const val SWP_NOOWNERZORDER = 0x0200
+
+    private val user32: User32? by lazy {
+        if (!System.getProperty("os.name").orEmpty().startsWith("Windows")) null
+        else runCatching { com.sun.jna.Native.load("user32", User32::class.java) }.getOrNull()
+    }
+    val available: Boolean get() = user32 != null
+
+    private var savedStyle = 0L
+    private var savedRect: IntArray? = null
+    private var maximizedBefore = false
+
+    /** Returns false if it couldn't (not Windows, or the call failed): use Compose's placement then. */
+    fun set(window: java.awt.Frame, on: Boolean): Boolean {
+        val u = user32 ?: return false
+        return runCatching {
+            val hwnd = com.sun.jna.Native.getComponentPointer(window) ?: return false
+            if (on) {
+                if (savedRect != null) return true
+                maximizedBefore = window.extendedState and java.awt.Frame.MAXIMIZED_BOTH == java.awt.Frame.MAXIMIZED_BOTH
+                if (maximizedBefore) window.extendedState = java.awt.Frame.NORMAL
+                savedStyle = u.GetWindowLongPtrW(hwnd, GWL_STYLE)
+                savedRect = IntArray(4).also { u.GetWindowRect(hwnd, it) }
+                // MONITORINFO: cbSize, rcMonitor (4), rcWork (4), dwFlags.
+                val info = IntArray(10).also { it[0] = 40 }
+                val mon = u.MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */) ?: error("no monitor")
+                if (!u.GetMonitorInfoW(mon, info)) error("no monitor info")
+                u.SetWindowLongPtrW(hwnd, GWL_STYLE, savedStyle and (WS_CAPTION or WS_THICKFRAME).inv())
+                u.SetWindowPos(hwnd, null, info[1], info[2], info[3] - info[1], info[4] - info[2], SWP_NOZORDER or SWP_NOOWNERZORDER or SWP_FRAMECHANGED)
+            } else {
+                val r = savedRect ?: return true
+                savedRect = null
+                u.SetWindowLongPtrW(hwnd, GWL_STYLE, savedStyle)
+                u.SetWindowPos(hwnd, null, r[0], r[1], r[2] - r[0], r[3] - r[1], SWP_NOZORDER or SWP_NOOWNERZORDER or SWP_FRAMECHANGED)
+                if (maximizedBefore) window.extendedState = java.awt.Frame.MAXIMIZED_BOTH
+            }
+            window.validate()
+            true
+        }.getOrElse { e -> runCatching { TorrentEngine.note("APP", "Full screen failed: $e") }; false }
+    }
+}

@@ -73,10 +73,11 @@ class PlayerController {
             return (currentPosition + duration * (s.bufferedAheadBytes.toDouble() / len)).toLong().coerceAtMost(duration)
         }
         val isPlaying: Boolean get() = !released && polledPlaying
-        fun play() { if (!released) { if (playbackState == PState.ENDED) restartAt(0) else vlc("play") { mp.controls().play() } } }
-        fun pause() { if (!released) vlc("pause") { mp.controls().setPause(true) } }
+        fun play() { if (!released) { userPaused = false; if (playbackState == PState.ENDED) restartAt(0) else vlc("play") { mp.controls().play() } } }
+        fun pause() { if (!released) { userPaused = true; vlc("pause") { mp.controls().setPause(true) } } }
     }
 
+    @Volatile private var userPaused = false
     @Volatile private var polledTime = 0L
     @Volatile private var polledLength = 0L
     @Volatile private var polledPlaying = false
@@ -261,6 +262,32 @@ class PlayerController {
                 if (isPlaying) saveProgress()
             }
         }
+        // Frozen playback: VLC should be playing, the position hasn't moved for a while, yet the
+        // data at that point is downloaded. Reopen the video where it stopped.
+        scope.launch {
+            var lastTime = -1L
+            var since = System.currentTimeMillis()
+            var lastRestart = 0L
+            while (isActive) {
+                delay(1000)
+                val now = System.currentTimeMillis()
+                val t = polledTime
+                val casting = CastManager.state.value.let { it is CastManager.State.Casting || it is CastManager.State.Connecting }
+                val shouldMove = stream != null && !casting && !userPaused && error == null && playbackState != PState.ENDED && playbackState != PState.IDLE
+                if (!shouldMove || t != lastTime) { lastTime = t; since = now; continue }
+                val stalledFor = now - since
+                val s = stats
+                val dataReady = stream?.isComplete() == true || (s != null && s.bufferedAheadBytes > 4L * 1024 * 1024)
+                if (stalledFor > 12_000 && dataReady && now - lastRestart > 30_000) {
+                    lastRestart = now
+                    TorrentEngine.note("PLAYER", "Playback stuck at ${t / 1000}s for ${stalledFor / 1000}s with the data downloaded (state=$playbackState); reopening there. ${runCatching { stream?.debugState() }.getOrNull().orEmpty()}")
+                    restartAt(t)
+                    since = now
+                } else if (stalledFor > 20_000 && !dataReady && (stalledFor / 1000) % 20 == 0L) {
+                    TorrentEngine.note("PLAYER", "Waiting on data at ${t / 1000}s for ${stalledFor / 1000}s. ${runCatching { stream?.debugState() }.getOrNull().orEmpty()}")
+                }
+            }
+        }
     }
 
     private fun ui(block: () -> Unit) { javax.swing.SwingUtilities.invokeLater { if (!released) block() } }
@@ -353,8 +380,8 @@ class PlayerController {
     fun togglePlay() {
         when {
             playbackState == PState.ENDED -> restartAt(0)
-            player.isPlaying -> vlc("pause") { mp.controls().setPause(true) }
-            else -> vlc("play") { mp.controls().play() }
+            player.isPlaying -> { userPaused = true; vlc("pause") { mp.controls().setPause(true) } }
+            else -> { userPaused = false; vlc("play") { mp.controls().play() } }
         }
     }
 
@@ -367,6 +394,9 @@ class PlayerController {
         if (playbackState == PState.ENDED) { restartAt(ms); return }
         if (!player.isPlaying && playbackState == PState.BUFFERING && player.duration <= 0) { pendingSeek = ms; return }
         polledTime = ms
+        // Ask for the pieces at the new place now, rather than when VLC gets round to reading there.
+        val dur = polledLength
+        if (dur > 0) stream?.let { st -> ioScope.launch { runCatching { st.expect(ms.toDouble() / dur) } } }
         val token = ++seekToken
         vlc("seek $ms") {
             val seekable = mp.status().isSeekable

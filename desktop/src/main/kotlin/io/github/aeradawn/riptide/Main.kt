@@ -136,9 +136,6 @@ fun main(args: Array<String>) {
         val icon = remember { BitmapPainter(Thread.currentThread().contextClassLoader.getResourceAsStream("icon.png")!!.use { loadImageBitmap(it) }) }
         val state = rememberWindowState(size = DpSize(1360.dp, 880.dp), position = WindowPosition(Alignment.Center))
         val fullscreen by WindowControl.fullscreen
-        LaunchedEffect(fullscreen) {
-            state.placement = if (fullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating
-        }
         Window(
             onCloseRequest = {
                 Updater.applyOnExit() // a downloaded update goes in once the app has closed
@@ -161,6 +158,12 @@ fun main(args: Array<String>) {
             },
         ) {
             window.minimumSize = java.awt.Dimension(900, 600)
+            LaunchedEffect(fullscreen) {
+                // Windows: drop the frame and cover the monitor ourselves; elsewhere Compose's placement.
+                if (!WindowsFullscreen.set(window, fullscreen)) {
+                    state.placement = if (fullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating
+                }
+            }
             DisposableEffect(Unit) {
                 // Drop .torrent files (or a magnet link) anywhere on the window.
                 window.contentPane.dropTarget = object : DropTarget() {
