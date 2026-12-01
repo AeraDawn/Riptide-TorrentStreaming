@@ -24,8 +24,11 @@ object Updater {
     private val ctx: Context get() = Platform.context
     private fun dir() = File(ctx.cacheDir, "updates")
     private val prefs by lazy { Prefs("updates") }
-    fun currentBuild(): Int =
-        UpdateCheck.buildOf(runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty())
+    /** This install's build number (its versionCode; 1 for a local build). */
+    fun currentBuild(): Int = runCatching {
+        val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt() else @Suppress("DEPRECATION") info.versionCode
+    }.getOrDefault(0).takeIf { it > 1 } ?: 0
 
     /** Build the user said "Later" to, so the prompt doesn't come back for it every launch. */
     fun dismissedBuild() = prefs.getInt("dismissed", 0)

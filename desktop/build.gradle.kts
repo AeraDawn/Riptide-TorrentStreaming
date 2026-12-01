@@ -10,8 +10,18 @@ plugins {
 group = "io.github.aeradawn.riptide"
 // MSI versions must be MAJOR.MINOR.BUILD with BUILD <= 65535.
 val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt().coerceIn(1, 65535)
-val appVersion = rootProject.file("../VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "1.0"
-version = "$appVersion.$buildNumber"
+fun riptideVersion(build: Int): String {
+    // VERSION: "1.6.0 at build 120". Builds before that were 1.5.<build>.
+    val m = Regex("""(\d+)\.(\d+)\.(\d+) at build (\d+)""").find(listOf(rootProject.file("../VERSION"), rootProject.file("VERSION")).firstOrNull { it.exists() }?.readText().orEmpty())
+        ?: return "1.0.$build"
+    val (ma, mi, pa, first) = m.destructured
+    if (build < first.toInt()) return "1.5.$build"
+    val total = (ma.toInt() * 20 + mi.toInt()) * 20 + pa.toInt() + (build - first.toInt())
+    return "${total / 400}.${total / 20 % 20}.${total % 20}"
+}
+version = riptideVersion(buildNumber)
+// For the release name in CI.
+rootProject.file("../.riptide-version").writeText(version.toString())
 
 kotlin {
     jvmToolchain(17)

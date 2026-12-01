@@ -7,9 +7,20 @@ plugins {
 
 // Set by GitHub Actions. Each build gets a higher versionCode so Android installs it as an update.
 val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-// Version: MAJOR.MINOR from the VERSION file (raise it for big releases), then the build number.
-val appVersion = rootProject.file("../VERSION").takeIf { it.exists() }?.readText()?.trim()
-    ?: rootProject.file("VERSION").takeIf { it.exists() }?.readText()?.trim() ?: "1.0"
+// Version from the build number: the last part counts 0–19, then the middle goes up; 20 of
+// those and the first goes up (see VERSION).
+fun riptideVersion(build: Int): String {
+    // VERSION: "1.6.0 at build 120". Builds before that were 1.5.<build>.
+    val m = Regex("""(\d+)\.(\d+)\.(\d+) at build (\d+)""").find(listOf(rootProject.file("../VERSION"), rootProject.file("VERSION")).firstOrNull { it.exists() }?.readText().orEmpty())
+        ?: return "1.0.$build"
+    val (ma, mi, pa, first) = m.destructured
+    if (build < first.toInt()) return "1.5.$build"
+    val total = (ma.toInt() * 20 + mi.toInt()) * 20 + pa.toInt() + (build - first.toInt())
+    return "${total / 400}.${total / 20 % 20}.${total % 20}"
+}
+val appVersion = riptideVersion(buildNumber)
+// For the release name in CI.
+rootProject.file(".riptide-version").writeText(appVersion)
 // Permanent signing key, decoded from the SIGNING_KEYSTORE_B64 repo secret by the workflow.
 val keystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")?.takeIf { file(it).exists() }
 
@@ -26,7 +37,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = buildNumber
-        versionName = "$appVersion.$buildNumber"
+        versionName = appVersion
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")

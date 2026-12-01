@@ -65,7 +65,7 @@ jobs:
       - name: Rename APK
         run: |
           cp "${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/app-release.apk" Riptide.apk
-          echo "APP_VERSION=$(cat VERSION).${{ github.run_number }}" >> $GITHUB_ENV
+          echo "APP_VERSION=$(cat "${{ env.PROJECT_DIR }}/.riptide-version")" >> $GITHUB_ENV
 
       # Publishes the APK as a release so you can download it straight to your phone
       - name: Publish release
@@ -172,7 +172,9 @@ jobs:
           Get-ChildItem Riptide-update-*.zip, Riptide-update.json | Format-Table Name, Length
           Compress-Archive -Path desktop/build/compose/binaries/main/app/Riptide -DestinationPath Riptide-Windows-portable.zip
           Get-ChildItem Riptide-Setup.msi, Riptide-Windows-portable.zip | Format-Table Name, Length
-          "APP_VERSION=$((Get-Content VERSION).Trim()).${{ github.run_number }}" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $v = (Get-Content .riptide-version -ErrorAction SilentlyContinue)
+          if (-not $v) { $v = "build ${{ github.run_number }}" }
+          "APP_VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
