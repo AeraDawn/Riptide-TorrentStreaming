@@ -77,6 +77,8 @@ object WebRenderer {
             }
             if (page.isEmpty()) page = runCatching { html() }.getOrDefault("")
             val finalUrl = wv.url ?: url
+            // The browser's own error page (chrome-error://, about:blank…): the site didn't load.
+            if (!finalUrl.startsWith("http")) error("the page didn't load ($finalUrl)")
             val cookies = cm.getCookie(finalUrl).orEmpty()
             val ua = wv.settings.userAgentString
             // Passed a site's own check page (it moved us on, and what's left isn't a check): keep all its cookies.

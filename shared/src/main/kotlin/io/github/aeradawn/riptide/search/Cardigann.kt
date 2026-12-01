@@ -329,14 +329,18 @@ internal object Cardigann {
         // rather than replacing it.
         headers0.entries.firstOrNull { it.key.equals("cookie", true) }?.let { cookie = Cookies.merge(it.value, cookie) }
         val headers = headers0.filterKeys { !it.equals("cookie", true) }
-        var url = abs(base, GoTemplate.render(p["path"]?.toString().orEmpty(), d))
+        // As in Jackett: the words go into the address encoded.
+        val enc = URLEncoder.encode(keywords, "UTF-8")
+        val pathData = d + mapOf("Keywords" to enc, "Query" to ((d["Query"] as? Map<String, Any?>).orEmpty() + mapOf("Keywords" to enc, "Q" to enc)))
+        var url = abs(base, GoTemplate.render(p["path"]?.toString().orEmpty(), pathData).trim())
         val qs = listOf(encode(inputs.filterValues { true }), rawQuery).filter { it.isNotBlank() }.joinToString("&")
         val body: String? = if (method == "POST") qs else null
         if (method != "POST" && qs.isNotBlank()) url += (if ('?' in url) "&" else "?") + qs
 
-        var f = SiteSearch.fetchFull(url, cookie, method = method, body = body, headers = headers)
+        var f = try { SiteSearch.fetchFull(url, cookie, method = method, body = body, headers = headers) }
+            catch (e: Exception) { throw IllegalStateException("${e.message} ($method ${url.take(160)})", e) }
         // Logged out (cookie expired): log in again once.
-        if (def.map("login").isNotEmpty() && (f.code == 401 || f.code == 403 || Regex("(?i)login|signin").containsMatchIn(URL(f.finalUrl).path))) {
+        if (def.map("login").isNotEmpty() && (f.code == 401 || f.code == 403 || Regex("(?i)login|signin").containsMatchIn(runCatching { URL(f.finalUrl).path }.getOrDefault("")))) {
             loggedIn.remove(site.id)
             cookie = login(def, site, keywords)
             f = SiteSearch.fetchFull(url, cookie, method = method, body = body, headers = headers)

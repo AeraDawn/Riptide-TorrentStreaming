@@ -110,7 +110,7 @@ internal object SiteDetector {
 
         // 1. The site itself (falling back to plain http, and to the site's root).
         val first = listOf(raw, raw.replaceFirst("https://", "http://"), runCatching { URL(raw).let { "${it.protocol}://${it.authority}/" } }.getOrNull())
-            .filterNotNull().distinct().firstNotNullOfOrNull { u -> runCatching { SiteSearch.fetchFull(u, cookie) }.getOrNull()?.takeIf { it.code < 400 } }
+            .filterNotNull().distinct().firstNotNullOfOrNull { u -> runCatching { SiteSearch.fetchFull(u, cookie) }.getOrNull()?.takeIf { it.code < 400 && it.finalUrl.startsWith("http") } }
             ?: return@withContext Detection(null, listOf("Couldn't open $raw (check the address, or whether the site is up)."), 0)
         val base = first.finalUrl
         val origin = URL(base).let { "${it.protocol}://${it.authority}" }

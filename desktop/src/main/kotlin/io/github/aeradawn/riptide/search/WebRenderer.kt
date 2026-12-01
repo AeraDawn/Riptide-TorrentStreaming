@@ -86,6 +86,8 @@ object WebRenderer {
                     if (stableSince > 0 && System.currentTimeMillis() - stableSince > 1_200) break
                 }
                 val finalUrl = (b.eval(session, "location.href") as? String) ?: url
+                // The browser's own error page (chrome-error://, about:blank…): the site didn't load.
+                if (!finalUrl.startsWith("http")) error("the page didn't load ($finalUrl)")
                 val fetched = b.drainRequests(session)
                 val cookies = b.cookiesFor(finalUrl)
                 // Passed a site's own check page (it moved us on, and what's left isn't a check): keep all its cookies.

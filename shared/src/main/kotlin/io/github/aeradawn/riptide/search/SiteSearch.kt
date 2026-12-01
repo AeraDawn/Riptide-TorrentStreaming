@@ -128,6 +128,7 @@ object SiteSearch {
         // clearance itself (fresher than any copied with a login).
         val cookies = Cookies.merge(pass?.cookies, cookie, pass?.cookies?.let { c -> Cookies.parse(c).filterKeys { it.startsWith("cf_") || it.startsWith("__cf") || it.startsWith("__ddg") }.entries.joinToString("; ") { "${it.key}=${it.value}" } })
         repeat(6) {
+            target = safeUrl(target)
             val c = URL(target).openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
             c.connectTimeout = 12_000
@@ -189,6 +190,23 @@ object SiteSearch {
         throw IllegalStateException("Too many redirects")
     }
 
+    /**
+     * An address Java will open: line breaks and stray spaces dropped from the ends, and characters
+     * not allowed in a URL (spaces, quotes, braces, non-ASCII letters…) percent-encoded. Existing
+     * %XX escapes are kept.
+     */
+    internal fun safeUrl(url: String): String {
+        val u = url.replace(Regex("[\\r\\n\\t]"), "").trim()
+        val sb = StringBuilder()
+        for (ch in u) {
+            when {
+                ch.code in 0x21..0x7e && ch !in " \"<>{}|\\^`" -> sb.append(ch)
+                else -> ch.toString().toByteArray(Charsets.UTF_8).forEach { b -> sb.append('%').append("%02X".format(b.toInt() and 0xff)) }
+            }
+        }
+        return sb.toString()
+    }
+
     /** Opens [url] in the browser engine (bot checks, JavaScript); null if it didn't get past. */
     private fun browserFetch(url: String, cookie: String, userAgent: String?): Fetched? {
         if (!WebRenderer.available) {
@@ -197,6 +215,7 @@ object SiteSearch {
         }
         note("$url shows a bot check: opening it in a browser engine…")
         val r = kotlinx.coroutines.runBlocking { WebRenderer.render(url, cookie, userAgent) } ?: return null
+        if (!r.finalUrl.startsWith("http")) return null
         return if (BotCheck.isCheck(r.html)) {
             note("Still a bot check after waiting (it may need a person: use “Log in here”, pass the check, then try again)")
             Clearance.forget(url)
