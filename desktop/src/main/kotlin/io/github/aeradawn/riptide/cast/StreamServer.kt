@@ -36,6 +36,8 @@ object StreamServer {
         hlsId = null
     }
     private val pool = Executors.newCachedThreadPool()
+    /** Counts requests from this PC's player; see [handle]. */
+    private val localGeneration = java.util.concurrent.atomic.AtomicLong()
 
     fun start(): Int {
         server?.takeIf { !it.isClosed }?.let { return it.localPort }
@@ -228,6 +230,14 @@ object StreamServer {
         TorrentEngine.debug("HTTP") { "$who ← ${header.lineSequence().first()} bytes $start-$end/$total" }
         if (method.equals("HEAD", ignoreCase = true)) return
 
+        // The app's own player (VLC, on this PC) reads through one connection at a time and opens
+        // a new one to seek, without our side noticing the old one closed. Supersede the older
+        // request so its thread stops waiting for pieces at the old position (and stops pulling
+        // the download window back there).
+        val local = socket.inetAddress.isLoopbackAddress
+        val generation = if (local) localGeneration.incrementAndGet() else 0L
+        fun superseded() = local && localGeneration.get() != generation
+
         s.seekTo(start)
         val began = System.currentTimeMillis()
         var ending = "done"
@@ -237,7 +247,8 @@ object StreamServer {
         try {
             while (pos <= end) {
                 val want = min(buf.size.toLong(), end - pos + 1).toInt()
-                val available = s.awaitData(pos, want) { socket.isClosed || stream !== s }
+                if (superseded()) { ending = "superseded by a newer request"; break }
+                val available = s.awaitData(pos, want) { socket.isClosed || stream !== s || superseded() }
                 val f = raf ?: RandomAccessFile(s.file, "r").also { raf = it }
                 f.seek(pos)
                 val n = f.read(buf, 0, available)

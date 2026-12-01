@@ -365,9 +365,32 @@ class PlayerController {
 
     fun seekTo(ms: Long) {
         if (playbackState == PState.ENDED) { restartAt(ms); return }
-        if (!player.isPlaying && playbackState == PState.BUFFERING && player.duration <= 0) pendingSeek = ms
-        else { polledTime = ms; vlc("seek $ms") { mp.controls().setTime(ms) } }
+        if (!player.isPlaying && playbackState == PState.BUFFERING && player.duration <= 0) { pendingSeek = ms; return }
+        polledTime = ms
+        val token = ++seekToken
+        vlc("seek $ms") {
+            val seekable = mp.status().isSeekable
+            val before = mp.status().time()
+            TorrentEngine.note("PLAYER", "Seek to ${ms / 1000}s from ${before / 1000}s (seekable=$seekable)")
+            if (!seekable) {
+                // VLC treats this stream as unseekable (it does with some files over HTTP):
+                // reopen it at the new position instead.
+                scope.launch { restartAt(ms) }
+                return@vlc
+            }
+            mp.controls().setTime(ms)
+        }
+        // If VLC hasn't moved after a few seconds, reopen at the position (a stuck seek).
+        scope.launch {
+            kotlinx.coroutines.delay(6_000)
+            if (token != seekToken || released || playbackState == PState.ENDED) return@launch
+            if (kotlin.math.abs(polledTime - ms) > 15_000 && !(playbackState == PState.BUFFERING)) {
+                TorrentEngine.note("PLAYER", "Seek to ${ms / 1000}s didn't take (at ${polledTime / 1000}s); reopening there")
+                restartAt(ms)
+            }
+        }
     }
+    private var seekToken = 0
 
     fun changeSpeed(value: Float) {
         runCatching { mp.controls().setRate(value) }
