@@ -1,5 +1,8 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -1228,6 +1231,32 @@ private fun CastDimLayer(c: PlayerController, position: Long, duration: Long, de
                     "${formatDuration(position)} / ${if (duration > 0) formatDuration(duration) else "--:--"}" + (deviceName?.let { "  ·  $it" } ?: ""),
                     color = dim.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium,
                 )
+                rememberBattery()?.let { b ->
+                    // Low battery stands out (in amber) unless it's charging.
+                    val low = !b.charging && b.percent <= 15
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            when {
+                                b.charging -> Icons.Rounded.BatteryChargingFull
+                                low -> Icons.Rounded.BatteryAlert
+                                else -> Icons.Rounded.BatteryStd
+                            },
+                            null, tint = if (low) Palette.Amber.copy(alpha = 0.7f) else dim, modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            buildString {
+                                append("${b.percent}%")
+                                if (b.charging) {
+                                    append(if (b.percent >= 100) " · Charged" else " · Charging")
+                                    b.source?.let { append(" ($it)") }
+                                    b.fullInMs?.let { ms -> val m = ms / 60_000; append(" · full in ${if (m >= 60) "${m / 60}h ${m % 60}m" else "${m.coerceAtLeast(1)}m"}") }
+                                } else if (low) append(" · Low battery")
+                            },
+                            color = if (low) Palette.Amber.copy(alpha = 0.7f) else dim, style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
                 Text("Tap to wake", color = dim.copy(alpha = 0.45f), style = MaterialTheme.typography.labelSmall)
             }
         }
@@ -1237,6 +1266,12 @@ private fun CastDimLayer(c: PlayerController, position: Long, duration: Long, de
 /** Desktop screens manage their own brightness. */
 @Composable
 private fun DimBrightness(@Suppress("UNUSED_PARAMETER") dim: Boolean) = Unit
+
+/** Battery level and charging state (not shown on desktop). */
+private data class BatteryInfo(val percent: Int, val charging: Boolean, val source: String?, val fullInMs: Long?)
+
+@Composable
+private fun rememberBattery(): BatteryInfo? = null
 
 /** False where player widgets sit on a themed surface (the casting screen) instead of on video. */
 private val LocalOverVideo = androidx.compose.runtime.compositionLocalOf { true }
