@@ -43,7 +43,10 @@ class SiteCheckTest {
                     .onFailure { println("LIST FAILED: $it"); it.printStackTrace(System.out) }.getOrNull()
                 if (entry == null) { summary += "%-50s no such definition".format(address); continue }
                 val site = SiteSearch.Site("t", entry.name, "DEF", entry.links.first(), definition = id)
+                val log = mutableListOf<String>(); SiteSearch.traceAll = log
                 val hits = runCatching { runBlocking { SiteSearch.search(site, word) } }
+                SiteSearch.traceAll = null
+                log.forEach { println("  LOG  $it") }
                 hits.onFailure { println("FAILED: $it"); it.printStackTrace(System.out) }
                 hits.getOrNull()?.take(8)?.forEach {
                     println("  HIT  ${it.title} | ${it.size}B | S${it.seeders} | ${if (it.magnet != null) "magnet" else if (it.downloadUrl != null) "torrent" else "-"}")
