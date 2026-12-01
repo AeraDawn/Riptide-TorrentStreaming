@@ -100,6 +100,14 @@ jobs:
           New-Item -ItemType Directory -Force $dst | Out-Null
           Copy-Item "$src/libvlc.dll", "$src/libvlccore.dll" $dst
           Copy-Item "$src/plugins" $dst -Recurse
+          # VLC's licence and copyright notices ship with it (LGPL/GPL require this).
+          foreach ($f in "COPYING.txt", "AUTHORS.txt", "THANKS.txt", "NEWS.txt") {
+            if (Test-Path "$src/$f") { Copy-Item "$src/$f" $dst }
+          }
+          # Riptide's own licence and the third-party notices.
+          $lic = "desktop/resources/windows/licenses"
+          New-Item -ItemType Directory -Force $lic | Out-Null
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md $lic
           # Not needed for playback/streaming: VLC's own interfaces, scripting, visualisations.
           foreach ($d in "gui", "lua", "visualization", "control", "services_discovery", "video_splitter") {
             Remove-Item -Recurse -Force "$dst/plugins/$d" -ErrorAction SilentlyContinue

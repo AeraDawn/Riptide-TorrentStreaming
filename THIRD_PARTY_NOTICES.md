@@ -1,0 +1,58 @@
+# Third-party notices
+
+Riptide is licensed under the GNU General Public License v3.0 (see [LICENSE](LICENSE)). It
+includes or links to the software below, each under its own licence. Licence texts are available
+at the links given; the full GPL-3.0 text is in [LICENSE](LICENSE).
+
+## Bundled software
+
+| Component | Used for | Licence | Source |
+|---|---|---|---|
+| libtorrent | Torrent engine | BSD-3-Clause | https://github.com/arvidn/libtorrent |
+| libtorrent4j | Java bindings for libtorrent | MIT | https://github.com/aldenml/libtorrent4j |
+| AndroidX Media3 (ExoPlayer) | Video player (Android) | Apache-2.0 | https://github.com/androidx/media |
+| Jellyfin Media3 FFmpeg decoder | AC-3, E-AC-3, DTS, TrueHD audio (Android) | GPL-3.0 | https://github.com/jellyfin/jellyfin-androidx-media |
+| FFmpeg (in the decoder above) | Audio decoding | GPL-3.0 as built by Jellyfin | https://ffmpeg.org |
+| VLC media player / libVLC 3.0 | Player and converter (Windows) | LGPL-2.1-or-later (libVLC); plugins GPL-2.0-or-later or LGPL | https://code.videolan.org/videolan/vlc |
+| vlcj | Java bindings for libVLC (Windows) | GPL-3.0 | https://github.com/caprica/vlcj |
+| Jetpack Compose and other AndroidX libraries | User interface (Android) | Apache-2.0 | https://developer.android.com/jetpack/androidx |
+| Compose Multiplatform | User interface (Windows) | Apache-2.0 | https://github.com/JetBrains/compose-multiplatform |
+| Kotlin standard library, kotlinx.coroutines | Language runtime | Apache-2.0 | https://github.com/JetBrains/kotlin |
+| Coil | Image loading | Apache-2.0 | https://github.com/coil-kt/coil |
+| JmDNS | Finding TVs on the network (Windows) | Apache-2.0 | https://github.com/jmdns/jmdns |
+| JNA | Native access (Windows) | Apache-2.0 or LGPL-2.1 | https://github.com/java-native-access/jna |
+| JSON-java | JSON (Windows) | Public domain | https://github.com/stleary/JSON-java |
+| Google Play services (Cast framework, Sign-In) | Chromecast and Google Drive (Android) | Proprietary, Android Software Development Kit terms | https://developers.google.com/android/guides/overview |
+
+The Windows release ships VLC's own `COPYING.txt` and notices in its `vlc` folder. VLC's source
+code is available from VideoLAN at the address above (version 3.0.21 is the one bundled).
+
+### Google Play services
+
+Chromecast support and Google Drive sign-in on Android use Google Play services, which are not
+open source. As the copyright holder of Riptide's own code, the project grants this additional
+permission under section 7 of the GPL-3.0:
+
+> If you modify this program, or any covered work, by linking or combining it with Google Play
+> services (or a modified version of them), containing parts covered by the terms of the Android
+> Software Development Kit License, the licensors of this program grant you additional permission
+> to convey the resulting work.
+
+This permission covers Riptide's own code only.
+
+## Online services
+
+Riptide talks to these services at the user's request. None of them is affiliated with Riptide.
+
+| Service | Used for | Notes |
+|---|---|---|
+| Cinemeta (Stremio) | Posters, details, episode lists | Public add-on API run by Stremio |
+| OpenSubtitles add-on (Stremio) | Subtitles without an account | Public add-on API run by Stremio |
+| OpenSubtitles API | Subtitles with the user's own free key | https://www.opensubtitles.com |
+| Podnapisi | Subtitles | https://www.podnapisi.net |
+| TheIntroDB | When the end credits start | https://theintrodb.org |
+| OMDb | Rotten Tomatoes scores, with the user's own key | https://www.omdbapi.com |
+| Trakt, Simkl, Google Drive | Sync, with the user's own accounts | |
+
+Stremio's add-on servers and Podnapisi's search are public but not official APIs for other apps,
+so they may change or stop working.

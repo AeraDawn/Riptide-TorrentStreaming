@@ -18,7 +18,8 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.torrentstream"
+        // The app's identity on devices (the code keeps its original package name).
+        applicationId = "io.github.aeradawn.riptide"
         minSdk = 24
         targetSdk = 35
         versionCode = buildNumber

@@ -151,7 +151,7 @@ object TorrentEngine {
     fun note(tag: String, message: String) = log(tag, message)
 
     private fun log(tag: String, message: String) = synchronized(events) {
-        events.addLast("${timeFormat.format(Date())} $tag: ${redactPasskeys(message).take(400)}")
+        events.addLast("${timeFormat.format(Date())} $tag: ${maskIps(redactPasskeys(message)).take(400)}")
         while (events.size > 300) events.removeFirst()
     }
 
@@ -195,6 +195,13 @@ object TorrentEngine {
     private val hexKey = Regex("[0-9a-fA-F]{24,}")
     private val queryKey = Regex("(?i)(passkey|pid|authkey|torrent_pass)=[^&\\s\"]+")
     private fun redactPasskeys(s: String) = s.replace(queryKey, "$1=…").replace(hexKey, "…")
+
+    // Other people's IP addresses (peers) are masked in the log, so it can be shared safely.
+    private val ipv4 = Regex("""(?<![\w.])(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}(?![\w.])""")
+    private val ipv6 = Regex("""\[(?:[0-9a-fA-F]{1,4}:){2,}[0-9a-fA-F:]*]""")
+    private fun maskIps(s: String) = s
+        .replace(ipv4) { m -> if (m.value == "0.0.0.0" || m.value.startsWith("127.")) m.value else "${m.groupValues[1]}.${m.groupValues[2]}.x.x" }
+        .replace(ipv6, "[ipv6]")
 
     /** Is this a private-tracker torrent (by flag, or by the user's host list)? */
     fun isPrivate(t: LoadedTorrent, s: AppSettings = Settings.current): Boolean =

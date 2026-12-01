@@ -102,7 +102,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                     Text("No sites switched on", style = MaterialTheme.typography.titleLarge)
                     Text(
                         "Turn on or add the sites to search in Settings → Torrent search. The app searches them itself: " +
-                            "any site with an RSS feed (private trackers like IPTorrents included) or a search page with magnet links.",
+                            "any site with an RSS feed (private trackers included) or a search page with magnet links.",
                         color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
                     )
                     GradientButton("Open search settings", icon = Icons.Rounded.Settings, onClick = onOpenSettings)

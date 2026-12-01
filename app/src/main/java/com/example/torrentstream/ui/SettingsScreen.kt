@@ -465,7 +465,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                     Group("Private trackers") {
                         Hint("Private torrents never use DHT, peer exchange or local discovery, and no extra trackers are added.")
                         Toggle("Private-only mode", "Turn DHT and local discovery off for everything.", s.privateOnlyMode) { s = s.copy(privateOnlyMode = it) }
-                        Field("Treat these tracker hosts as private", s.privateTrackerHosts, "iptorrents.com, empirehost.me") { s = s.copy(privateTrackerHosts = it) }
+                        Field("Treat these tracker hosts as private", s.privateTrackerHosts, "tracker.example.org, example.net") { s = s.copy(privateTrackerHosts = it) }
                         Hint("Client identity: ${TorrentEngine.clientIdentity}. Many private trackers only allow approved clients, so check your tracker's rules.")
                     }
                     Group("Finding peers") {
@@ -605,6 +605,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                         GhostButton("Reset all settings to defaults", modifier = Modifier.fillMaxWidth()) { confirmReset = true }
                         Hint("Your library, downloads and OMDb key are kept.")
                     }
+                    Group("About & licences") { LicensesInfo() }
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -1196,7 +1197,7 @@ private fun CookieHelp() {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text("A cookie lets the app search a private tracker as you, while you're logged in.", style = MaterialTheme.typography.bodySmall, color = Palette.Text)
-        Text("Tip: if the tracker offers an RSS feed with your key in it (IPTorrents does), use that instead: no cookie needed, and it doesn't expire.", style = MaterialTheme.typography.bodySmall, color = Palette.Amber)
+        Text("Tip: if the tracker offers an RSS feed with your key in it (many private trackers do), use that instead: no cookie needed, and it doesn't expire.", style = MaterialTheme.typography.bodySmall, color = Palette.Amber)
         Text("On a computer (Chrome, Edge or Firefox):", style = MaterialTheme.typography.labelLarge, color = Palette.Text)
         listOf(
             "Log in to the tracker and open its search or browse page.",

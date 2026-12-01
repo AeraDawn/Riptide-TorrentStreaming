@@ -36,4 +36,31 @@ Downloads: [latest release](../../releases/latest) (`.apk` for Android, `.msi` o
 
 Each push builds a release. Versions are `MAJOR.MINOR.BUILD`, with `MAJOR.MINOR` set in [`VERSION`](VERSION).
 
-Uses libtorrent, Media3/ExoPlayer, VLC (Windows), Cinemeta, TheIntroDB, OpenSubtitles and Podnapisi.
+
+## Use responsibly
+
+Riptide is a general-purpose BitTorrent client. It comes with no content and no torrent sites
+besides the Internet Archive. You're responsible for what you download and share, and for
+following the rules of any tracker you use.
+
+## License
+
+Riptide is free and open-source software, licensed under the
+[GNU General Public License v3.0](LICENSE). It will stay free and open source.
+
+## Third-party software
+
+| Component | Licence |
+|---|---|
+| [VLC / libVLC](https://www.videolan.org/vlc/) (Windows player and converter) | LGPL-2.1-or-later; plugins GPL-2.0-or-later |
+| [vlcj](https://github.com/caprica/vlcj) | GPL-3.0 |
+| [libtorrent](https://libtorrent.org) | BSD-3-Clause |
+| [libtorrent4j](https://github.com/aldenml/libtorrent4j) | MIT |
+| [AndroidX Media3 / ExoPlayer](https://github.com/androidx/media) | Apache-2.0 |
+| [Jellyfin Media3 FFmpeg decoder](https://github.com/jellyfin/jellyfin-androidx-media) (with [FFmpeg](https://ffmpeg.org)) | GPL-3.0 |
+| Jetpack Compose, Compose Multiplatform, Kotlin, Coil, JmDNS | Apache-2.0 |
+| Google Play services (Cast, Sign-In) | Proprietary; see the notice |
+
+Full list, online services used, and the Google Play services notice:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Windows release includes VLC's licence
+files.
