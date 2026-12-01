@@ -352,7 +352,13 @@ internal object Cardigann {
         val rowsSpec = search.map("rows")
         val fields = search.map("fields")
         val rows: List<Row> = if (responseType == "json") {
-            val root = org.json.JSONTokener(f.text.trim()).nextValue()
+            val text = f.text.trim().let { t ->
+                if (t.startsWith("<")) Jsoup.parse(t).select("pre").firstOrNull()?.wholeText()?.trim() ?: t else t
+            }
+            if (!text.startsWith("{") && !text.startsWith("[")) {
+                throw IllegalStateException(if (BotCheck.isCheck(text)) "the site shows a bot check" else "the site didn't answer with the data expected (${SiteSearch.describe(f.body, f.contentType)})")
+            }
+            val root = org.json.JSONTokener(text).nextValue()
             val sel = GoTemplate.render(rowsSpec.str("selector") ?: "$", d).substringBefore(':')
             val list = jsonPath(root, sel, null)
             val items = when (list) { is JSONArray -> (0 until list.length()).map { list.opt(it) }; null -> emptyList(); else -> listOf(list) }

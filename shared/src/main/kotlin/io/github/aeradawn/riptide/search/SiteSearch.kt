@@ -222,7 +222,14 @@ object SiteSearch {
             null
         } else {
             note("Passed the check in the browser engine (${r.html.length / 1024} KB)")
-            Fetched(200, r.html.toByteArray(), r.finalUrl, "text/html")
+            // Browsers show JSON, XML and plain text wrapped in a page (<pre>…</pre>): hand back what the site sent.
+            val pre = Regex("(?is)^\\s*(?:<html[^>]*>)?\\s*(?:<head>.*?</head>)?\\s*<body[^>]*>\\s*<pre[^>]*>(.*?)</pre>").find(r.html)?.groupValues?.get(1)
+            val raw = pre?.let { org.jsoup.parser.Parser.unescapeEntities(it, false).trim() }
+            when {
+                raw != null && (raw.startsWith("{") || raw.startsWith("[")) -> Fetched(200, raw.toByteArray(), r.finalUrl, "application/json")
+                raw != null && raw.startsWith("<") -> Fetched(200, raw.toByteArray(), r.finalUrl, "application/xml")
+                else -> Fetched(200, r.html.toByteArray(), r.finalUrl, "text/html")
+            }
         }
     }
 
