@@ -15,7 +15,7 @@ object SettingsSync {
     val local = setOf(
         "storageLimitGb", "listenPort", "wifiOnly", "enableUpnp", "maxConnections", "maxConnectionsPerTorrent",
         "uploadLimitKBps", "downloadLimitKBps", "readaheadMb", "bufferSeconds", "preferFfmpegAudio",
-        "castAudioOffsetMs", "orientation", "textScale", "iconFollowsTheme", "passiveSeeding", "showDiagnostics", "verboseLog",
+        "castAudioOffsetMs", "orientation", "textScale", "iconFollowsTheme", "passiveSeeding", "showDiagnostics", "verboseLog", "setupDone",
     )
 
     /** Set while applying settings from Drive, so that isn't mistaken for a local change. */

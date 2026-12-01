@@ -161,6 +161,8 @@ data class AppSettings(
     val showDiagnostics: Boolean = false,
     /** Log everything (every libtorrent event, every read, player internals) for debugging. */
     val verboseLog: Boolean = false,
+    /** First-run setup finished or skipped (saved settings from before it existed count as done). */
+    val setupDone: Boolean = false,
 ) {
     val storageLimitBytes: Long get() = storageLimitGb.toLong() * 1024 * 1024 * 1024
     val dhtOn get() = enableDht && !privateOnlyMode
@@ -240,7 +242,7 @@ data class AppSettings(
         put("keepSeeding", keepSeeding); put("seedRatio", seedRatio.toDouble()); put("seedHours", seedHours)
         put("deleteAfterSeeding", deleteAfterSeeding)
         put("omdbKey", omdbKey); put("autoMatch", autoMatch); put("autoRemoveDuplicates", autoRemoveDuplicates); put("storageLimitGb", storageLimitGb)
-        put("showDiagnostics", showDiagnostics); put("verboseLog", verboseLog)
+        put("showDiagnostics", showDiagnostics); put("verboseLog", verboseLog); put("setupDone", setupDone)
     }.toString()
 
     companion object {
@@ -347,6 +349,7 @@ data class AppSettings(
                 storageLimitGb = j.optInt("storageLimitGb", d.storageLimitGb),
                 showDiagnostics = j.optBoolean("showDiagnostics", d.showDiagnostics),
                 verboseLog = j.optBoolean("verboseLog", d.verboseLog),
+                setupDone = j.optBoolean("setupDone", true),
             )
         }
     }

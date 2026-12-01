@@ -15,7 +15,14 @@ object UpdateCheck {
     const val REPO = "AeraDawn/TorrentStreamApk"
     const val RELEASES_PAGE = "https://github.com/$REPO/releases"
 
-    class Release(val build: Int, val name: String, val url: String, val size: Long, val page: String)
+    /** A file attached to a release. */
+    class Asset(val url: String, val size: Long)
+
+    /**
+     * A release newer than the running build. [url]/[size] are the asset that was asked for;
+     * [assets] lists everything attached (Windows updates fetch several parts).
+     */
+    class Release(val build: Int, val name: String, val url: String, val size: Long, val page: String, val assets: Map<String, Asset> = emptyMap())
 
     sealed interface State {
         data object Idle : State
@@ -47,37 +54,39 @@ object UpdateCheck {
             if (rel.optBoolean("draft") || rel.optBoolean("prerelease")) continue
             val build = rel.optString("tag_name").removePrefix("build-").toIntOrNull() ?: continue
             if (build <= current || (best != null && build <= best.build)) continue
-            val assets = rel.optJSONArray("assets") ?: continue
-            for (j in 0 until assets.length()) {
-                val a = assets.getJSONObject(j)
-                if (a.optString("name") == asset && a.optString("state", "uploaded") == "uploaded") {
-                    best = Release(build, rel.optString("name").ifBlank { "build $build" }, a.optString("browser_download_url"), a.optLong("size"), rel.optString("html_url", RELEASES_PAGE))
-                }
-            }
+            val list = rel.optJSONArray("assets") ?: continue
+            val assets = (0 until list.length()).map { list.getJSONObject(it) }
+                .filter { it.optString("state", "uploaded") == "uploaded" }
+                .associate { it.optString("name") to Asset(it.optString("browser_download_url"), it.optLong("size")) }
+            val wanted = assets[asset] ?: continue
+            best = Release(build, rel.optString("name").ifBlank { "build $build" }, wanted.url, wanted.size, rel.optString("html_url", RELEASES_PAGE), assets)
         }
         return best
     }
 
-    /** Downloads [r] to [dest] (resuming nothing: small enough), reporting progress. */
-    fun download(r: Release, dest: File) {
-        if (dest.exists() && dest.length() == r.size && r.size > 0) return
+    /** Downloads [r]'s asset to [dest], reporting progress in [state]. */
+    fun download(r: Release, dest: File) = download(r.url, r.size, dest) { _state.value = State.Downloading(r, it) }
+
+    /** Downloads [url] ([size] bytes if known) to [dest], calling [progress] with 0..1. */
+    fun download(url: String, size: Long, dest: File, progress: (Float) -> Unit) {
+        if (dest.exists() && dest.length() == size && size > 0) return
         val part = File(dest.path + ".part")
         dest.parentFile?.mkdirs()
-        var url = java.net.URL(r.url)
+        var from = java.net.URL(url)
         var c: java.net.HttpURLConnection
         var hops = 0
         while (true) { // GitHub redirects to its file host
-            c = url.openConnection() as java.net.HttpURLConnection
+            c = from.openConnection() as java.net.HttpURLConnection
             c.instanceFollowRedirects = false
             c.connectTimeout = 15_000; c.readTimeout = 30_000
             c.setRequestProperty("User-Agent", "Riptide-updater")
             val code = c.responseCode
-            if (code in 300..399 && hops++ < 5) { url = java.net.URL(url, c.getHeaderField("Location")); c.disconnect(); continue }
+            if (code in 300..399 && hops++ < 5) { from = java.net.URL(from, c.getHeaderField("Location")); c.disconnect(); continue }
             if (code !in 200..299) { c.disconnect(); throw IOException("Download failed (HTTP $code)") }
             break
         }
         try {
-            val total = c.contentLengthLong.takeIf { it > 0 } ?: r.size
+            val total = c.contentLengthLong.takeIf { it > 0 } ?: size
             c.inputStream.use { inp ->
                 part.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
@@ -87,12 +96,12 @@ object UpdateCheck {
                         val n = inp.read(buf); if (n < 0) break
                         out.write(buf, 0, n); done += n
                         val pct = if (total > 0) (done * 100 / total).toInt() else 0
-                        if (pct != lastPct) { lastPct = pct; _state.value = State.Downloading(r, pct / 100f) }
+                        if (pct != lastPct) { lastPct = pct; progress(pct / 100f) }
                     }
                 }
             }
         } finally { c.disconnect() }
-        if (r.size > 0 && part.length() != r.size) { part.delete(); throw IOException("Download was incomplete") }
+        if (size > 0 && part.length() != size) { part.delete(); throw IOException("Download was incomplete") }
         dest.delete()
         if (!part.renameTo(dest)) throw IOException("Couldn't save the update")
     }

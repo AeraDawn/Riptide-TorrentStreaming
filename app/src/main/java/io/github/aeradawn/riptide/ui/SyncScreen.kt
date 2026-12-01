@@ -65,11 +65,6 @@ fun SyncScreen(onBack: () -> Unit) {
     val pending by SyncManager.pending.collectAsState()
     val scope = rememberCoroutineScope()
 
-    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
-        val ok = runCatching { io.github.aeradawn.riptide.sync.DriveAccess.handleConsent(context, res.data) }.getOrDefault(false)
-        if (ok) SyncManager.driveSignedIn() else Toast.makeText(context, "Google Drive access wasn't granted.", Toast.LENGTH_LONG).show()
-    }
-
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         Aurora(Modifier.backdropArea(260.dp), intensity = 0.6f)
         Column(
@@ -97,39 +92,7 @@ fun SyncScreen(onBack: () -> Unit) {
             // ---------------- Google Drive ----------------
             ServiceGroup(Service.DRIVE, status[Service.DRIVE]) {
                 if (status[Service.DRIVE]?.signedIn != true) {
-                    Hint(
-                        "Stores a small file in a hidden folder of your Google Drive that only this app can see. " +
-                            "Also syncs where you stopped, the torrents in your library and your settings, so everything carries over to your other devices. Only syncs between copies of this app."
-                    )
-                    val sha1 = remember { signingSha1(context) }
-                    SetupSteps(
-                        "One-time setup in Google Cloud (free):",
-                        listOf(
-                            "Create a project at console.cloud.google.com, then enable the Google Drive API for it.",
-                            "Set up the OAuth consent screen (External). Add your Google account as a test user.",
-                            "Create credentials → OAuth client ID → Android. Package name: ${context.packageName}. SHA-1: the value below.",
-                            "Come back and tap Sign in. Nothing needs pasting into this app.",
-                        ),
-                        linkLabel = "Open Google Cloud console",
-                        link = "https://console.cloud.google.com/apis/credentials",
-                    )
-                    CopyRow("Package name", context.packageName)
-                    CopyRow("SHA-1", sha1 ?: "Unavailable")
-                    GradientButton("Sign in with Google", Modifier.fillMaxWidth(), icon = Icons.Rounded.CloudSync) {
-                        scope.launch {
-                            try {
-                                val pi = io.github.aeradawn.riptide.sync.DriveAccess.authorize(context)
-                                if (pi == null) SyncManager.driveSignedIn()
-                                else consent.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                            } catch (e: Exception) {
-                                val msg = (e as? com.google.android.gms.common.api.ApiException)?.let {
-                                    if (it.statusCode == 10) "Google says the app isn't set up: check the package name and SHA-1 in your OAuth client."
-                                    else "Google sign-in failed (code ${it.statusCode})."
-                                } ?: (e.message ?: "Google sign-in failed.")
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    }
+                    DriveSignIn()
                 } else {
                     var torrents by remember { mutableStateOf(SyncManager.syncTorrents) }
                     Toggle(
@@ -257,6 +220,51 @@ fun SyncScreen(onBack: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { SyncManager.cancelSignIn() }) { Text("Cancel", color = Palette.TextDim) } },
         )
+    }
+}
+
+
+/** Google Drive sign-in with its one-time Google Cloud setup (also used by first-run setup). */
+@Composable
+internal fun DriveSignIn() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val ok = runCatching { io.github.aeradawn.riptide.sync.DriveAccess.handleConsent(context, res.data) }.getOrDefault(false)
+        if (ok) SyncManager.driveSignedIn() else Toast.makeText(context, "Google Drive access wasn't granted.", Toast.LENGTH_LONG).show()
+    }
+    Hint(
+        "Stores a small file in a hidden folder of your Google Drive that only this app can see. " +
+            "Also syncs where you stopped, the torrents in your library and your settings, so everything carries over to your other devices. Only syncs between copies of this app."
+    )
+    val sha1 = remember { signingSha1(context) }
+    SetupSteps(
+        "One-time setup in Google Cloud (free):",
+        listOf(
+            "Create a project at console.cloud.google.com, then enable the Google Drive API for it.",
+            "Set up the OAuth consent screen (External). Add your Google account as a test user.",
+            "Create credentials → OAuth client ID → Android. Package name: ${context.packageName}. SHA-1: the value below.",
+            "Come back and tap Sign in. Nothing needs pasting into this app.",
+        ),
+        linkLabel = "Open Google Cloud console",
+        link = "https://console.cloud.google.com/apis/credentials",
+    )
+    CopyRow("Package name", context.packageName)
+    CopyRow("SHA-1", sha1 ?: "Unavailable")
+    GradientButton("Sign in with Google", Modifier.fillMaxWidth(), icon = Icons.Rounded.CloudSync) {
+        scope.launch {
+            try {
+                val pi = io.github.aeradawn.riptide.sync.DriveAccess.authorize(context)
+                if (pi == null) SyncManager.driveSignedIn()
+                else consent.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+            } catch (e: Exception) {
+                val msg = (e as? com.google.android.gms.common.api.ApiException)?.let {
+                    if (it.statusCode == 10) "Google says the app isn't set up: check the package name and SHA-1 in your OAuth client."
+                    else "Google sign-in failed (code ${it.statusCode})."
+                } ?: (e.message ?: "Google sign-in failed.")
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 }
 

@@ -15,7 +15,8 @@ class SettingsJsonTest {
     }
 
     @Test fun missingKeysUseDefaults() {
-        assertEquals(AppSettings(), AppSettings.fromJson("{}"))
+        // Saved settings predate first-run setup, so they count as set up.
+        assertEquals(AppSettings(setupDone = true), AppSettings.fromJson("{}"))
     }
 
     @Test fun oldThemeModesMigrate() {

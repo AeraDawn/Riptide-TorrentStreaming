@@ -5,6 +5,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
@@ -119,6 +121,44 @@ internal fun LoginBrowser(start: String, onDone: (String) -> Unit, onCancel: () 
                     }
                 },
                 modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding(),
+            )
+        }
+    }
+}
+
+/** Android has permissions worth setting up on first run. */
+const val PermissionsSetupAvailable = true
+
+/** Notifications and installing updates, each with what it's for (re-checked when returning from Settings). */
+@Composable
+internal fun PermissionsSetup() {
+    val context = LocalContext.current
+    var tick by remember { mutableStateOf(0) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) tick++ }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    val notifications = remember(tick) {
+        android.os.Build.VERSION.SDK_INT < 33 ||
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    val installs = remember(tick) { context.packageManager.canRequestPackageInstalls() }
+    PermissionRow(
+        Icons.Rounded.Notifications, "Notifications",
+        "Shows progress while Riptide downloads or seeds in the background, with a button to stop it.",
+        notifications,
+    ) { if (android.os.Build.VERSION.SDK_INT >= 33) ask.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+    PermissionRow(
+        Icons.Rounded.SystemUpdate, "Install updates",
+        "Lets Riptide install new versions it downloads (it always asks first). Android opens a settings page: turn on \"Allow from this source\".",
+        installs,
+    ) {
+        runCatching {
+            context.startActivity(
+                android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + context.packageName))
             )
         }
     }

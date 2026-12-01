@@ -1,15 +1,11 @@
 package io.github.aeradawn.riptide
 
-import android.Manifest
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
@@ -107,12 +103,10 @@ class MainActivity : ComponentActivity() {
                 )
             }
             AppTheme {
-                val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-                LaunchedEffect(Unit) {
-                    if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
+                // Notifications and update installs are asked for in first-run setup.
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
                     StreamApp()
+                    io.github.aeradawn.riptide.ui.FirstRunSetup()
                     io.github.aeradawn.riptide.ui.LaunchIntro()
                 }
                 crashReport?.let { report -> CrashDialog(report) { crashReport = null } }

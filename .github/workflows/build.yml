@@ -146,8 +146,29 @@ jobs:
         run: |
           $msi = Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1
           Copy-Item $msi.FullName Riptide-Setup.msi
-          # Marks the portable copy, so its update checker links to the download instead of running the installer.
-          "portable" | Out-File -Encoding ascii desktop/build/compose/binaries/main/app/Riptide/app/resources/portable.txt
+          # In-place updates: a manifest of every file (size + SHA-256) and the app split into
+          # parts that change at different rates, so an update downloads only the parts that changed.
+          $root = (Resolve-Path desktop/build/compose/binaries/main/app/Riptide).Path
+          function PartOf($rel) {
+            if ($rel -like "app/resources/vlc/*") { "vlc" }
+            elseif ($rel -like "app/*") { "app" }
+            else { "runtime" }   # runtime/ and the launcher
+          }
+          $files = Get-ChildItem $root -Recurse -File | ForEach-Object {
+            $rel = $_.FullName.Substring($root.Length + 1).Replace('\', '/')
+            [pscustomobject]@{ path = $rel; size = $_.Length; sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(); part = (PartOf $rel) }
+          }
+          foreach ($p in "app", "vlc", "runtime") {
+            $stage = "update-parts/$p"
+            foreach ($f in ($files | Where-Object part -eq $p)) {
+              $d = Join-Path $stage $f.path
+              New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null
+              Copy-Item (Join-Path $root $f.path) $d
+            }
+            Compress-Archive -Path "$stage/*" -DestinationPath "Riptide-update-$p.zip"
+          }
+          @{ build = ${{ github.run_number }}; files = @($files) } | ConvertTo-Json -Depth 4 -Compress | Out-File -Encoding utf8NoBOM Riptide-update.json
+          Get-ChildItem Riptide-update-*.zip, Riptide-update.json | Format-Table Name, Length
           Compress-Archive -Path desktop/build/compose/binaries/main/app/Riptide -DestinationPath Riptide-Windows-portable.zip
           Get-ChildItem Riptide-Setup.msi, Riptide-Windows-portable.zip | Format-Table Name, Length
           "APP_VERSION=$((Get-Content VERSION).Trim()).${{ github.run_number }}" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
@@ -160,6 +181,10 @@ jobs:
           files: |
             Riptide-Setup.msi
             Riptide-Windows-portable.zip
+            Riptide-update.json
+            Riptide-update-app.zip
+            Riptide-update-vlc.zip
+            Riptide-update-runtime.zip
 
       # Keep only the 10 newest releases (and their tags).
       - name: Remove old releases

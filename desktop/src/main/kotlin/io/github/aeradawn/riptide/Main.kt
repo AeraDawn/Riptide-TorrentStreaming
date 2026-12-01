@@ -141,6 +141,7 @@ fun main(args: Array<String>) {
         }
         Window(
             onCloseRequest = {
+                Updater.applyOnExit() // a downloaded update goes in once the app has closed
                 CrashLog.cleanExit()
                 exitApplication()
                 Runtime.getRuntime().halt(0) // libtorrent/VLC threads shouldn't hold the process open
@@ -187,7 +188,7 @@ fun main(args: Array<String>) {
             val ink = Palette.Ink
             LaunchedEffect(light, ink) { WindowsTitleBar.style(window, dark = !light, color = ink) }
 
-            AppTheme { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { StreamApp(); io.github.aeradawn.riptide.ui.LaunchIntro() } }
+            AppTheme { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { StreamApp(); io.github.aeradawn.riptide.ui.FirstRunSetup(); io.github.aeradawn.riptide.ui.LaunchIntro() } }
         }
     }
 }

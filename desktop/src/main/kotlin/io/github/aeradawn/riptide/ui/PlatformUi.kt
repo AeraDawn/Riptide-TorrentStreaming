@@ -34,6 +34,12 @@ const val LoginBrowserAvailable = false
 @Composable
 internal fun LoginBrowser(start: String, onDone: (String) -> Unit, onCancel: () -> Unit) = Unit
 
+/** Windows has no permissions to set up on first run. */
+const val PermissionsSetupAvailable = false
+
+@Composable
+internal fun PermissionsSetup() = Unit
+
 /** Opens the Windows file picker for .torrent files and adds what's chosen. */
 @Composable
 fun rememberTorrentPicker(): () -> Unit = { pickTorrentFiles().forEach { AddController.addFile(it) } }

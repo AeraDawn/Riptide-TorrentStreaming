@@ -122,6 +122,8 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         creditsStartMs = null
         creditsReached = false
         creditsLooked = false
+        knownDurationMs = 0
+        cancelCastUpNext()
         applyPreferences()
         scope.launch {
             // Look up where you left off first, and start the player there. (Starting at 0 and
@@ -154,10 +156,23 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         private set
     private var creditsLooked = false
 
+    /** Last length the phone's player knew (it forgets once stopped for casting). */
+    private var knownDurationMs = 0L
+
+    /** Where playback is: the TV's position while casting, otherwise the phone's. */
+    private fun positionNow(): Long =
+        if (castSuspended) io.github.aeradawn.riptide.cast.CastManager.positionMs.value else player.currentPosition
+
+    /** The video's length, from the phone's player, the TV, or what was last known. */
+    private fun durationNow(): Long {
+        player.duration.takeIf { it > 0 && it != C.TIME_UNSET && !castSuspended }?.let { knownDurationMs = it; return it }
+        if (castSuspended) io.github.aeradawn.riptide.cast.CastManager.durationMs.value.takeIf { it > 0 }?.let { return it }
+        return knownDurationMs
+    }
+
     private fun lookUpCredits() {
         if (creditsLooked) return
-        val dur = player.duration.takeIf { it > 0 && it != C.TIME_UNSET }
-            ?: io.github.aeradawn.riptide.cast.CastManager.durationMs.value.takeIf { it > 0 } ?: return
+        val dur = durationNow().takeIf { it > 0 } ?: return
         val v = video ?: return
         creditsLooked = true
         val m = media
@@ -170,8 +185,37 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         if (creditsReached || positionMs < start) return
         creditsReached = true
         val v = video ?: return
-        TorrentEngine.note("PLAYER", "Reached the end credits; marked as watched")
+        TorrentEngine.note("PLAYER", "Reached the end credits${if (castSuspended) " on the TV" else ""}; marked as watched")
         ioScope.launch { runCatching { Library.setWatched(v, true) } }
+        if (castSuspended) startCastUpNext()
+    }
+
+    /**
+     * When the next episode goes to the TV (wall-clock ms), while its countdown runs. Kept here,
+     * not in the UI: while casting the phone's screen is usually off, and the UI doesn't run then.
+     */
+    var castUpNextAt by mutableStateOf<Long?>(null)
+        private set
+    private var castUpNextJob: kotlinx.coroutines.Job? = null
+
+    private fun startCastUpNext() {
+        val st = Settings.current
+        if (castUpNextJob != null || next == null || !st.autoPlayNext || !st.upNextAtCredits) return
+        val wait = st.upNextSeconds * 1000L
+        castUpNextAt = System.currentTimeMillis() + wait
+        castUpNextJob = scope.launch {
+            delay(wait)
+            castUpNextAt = null
+            castUpNextJob = null
+            if (castSuspended) castNext(Platform.context)
+        }
+    }
+
+    /** "Cancel" on the up-next card while casting. */
+    fun cancelCastUpNext() {
+        castUpNextJob?.cancel()
+        castUpNextJob = null
+        castUpNextAt = null
     }
 
     /** Near the end of an episode, start fetching the next one (same torrent) so it starts at once. */
@@ -490,9 +534,10 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
 
     fun saveProgress() {
         val v = video ?: return
-        val pos = player.currentPosition
-        val dur = player.duration
-        if (dur <= 0 || dur == C.TIME_UNSET) return
+        // While casting the phone's player is stopped: the TV's position is the real one.
+        val pos = positionNow()
+        val dur = durationNow()
+        if (dur <= 0) return
         val credits = creditsStartMs
         ioScope.launch { runCatching { Library.saveProgress(v, pos, dur, credits) } }
     }
@@ -572,6 +617,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
      */
     fun castNext(context: Context) {
         val n = next ?: return
+        cancelCastUpNext()
         val device = io.github.aeradawn.riptide.cast.CastManager.currentDevice ?: return
         video?.let { v -> ioScope.launch { runCatching { Library.setWatched(v, true) } } }
         resumedFrom = null
@@ -694,7 +740,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         scope.launch {
             while (isActive) {
                 lookUpCredits()
-                if (!castSuspended) checkCredits(player.currentPosition)
+                checkCredits(positionNow())
                 stream?.let { s ->
                     stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
                     pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
@@ -705,7 +751,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         scope.launch {
             while (isActive) {
                 delay(5000)
-                if (isPlaying) saveProgress()
+                if (isPlaying || (castSuspended && io.github.aeradawn.riptide.cast.CastManager.state.value is io.github.aeradawn.riptide.cast.CastManager.State.Casting)) saveProgress()
                 prefetchNextIfNear()
             }
         }

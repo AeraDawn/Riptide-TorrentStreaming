@@ -52,7 +52,6 @@ fun SyncScreen(onBack: () -> Unit) {
     val pending by SyncManager.pending.collectAsState()
     val scope = rememberCoroutineScope()
 
-    var driveBusy by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         Aurora(Modifier.backdropArea(260.dp), intensity = 0.6f)
@@ -80,43 +79,8 @@ fun SyncScreen(onBack: () -> Unit) {
 
             // ---------------- Google Drive ----------------
             ServiceGroup(Service.DRIVE, status[Service.DRIVE]) {
-                var id by remember { mutableStateOf(SyncManager.clientId(Service.DRIVE)) }
-                var secret by remember { mutableStateOf(io.github.aeradawn.riptide.sync.SyncStore.get("drive.clientSecret")) }
                 if (status[Service.DRIVE]?.signedIn != true) {
-                    Hint(
-                        "Stores a small file in a hidden folder of your Google Drive that only this app can see. " +
-                            "Also syncs where you stopped, the torrents in your library and your settings, so everything carries over to your other devices. including the Android app."
-                    )
-                    SetupSteps(
-                        "One-time setup in Google Cloud (free):",
-                        listOf(
-                            "Create a project at console.cloud.google.com, then enable the Google Drive API for it.",
-                            "Set up the OAuth consent screen (External). Add your Google account as a test user.",
-                            "Create credentials → OAuth client ID → Desktop app. Copy its client ID and secret below.",
-                            "If you use the Android app's Drive sync, use the same Google Cloud project.",
-                        ),
-                        linkLabel = "Open Google Cloud console",
-                        link = "https://console.cloud.google.com/apis/credentials",
-                    )
-                    KeyField("Google client ID", id) { id = it; SyncManager.setClientId(Service.DRIVE, it) }
-                    KeyField("Google client secret", secret) { secret = it; io.github.aeradawn.riptide.sync.SyncStore.put("drive.clientSecret", it.trim()) }
-                    GradientButton(
-                        if (driveBusy) "Waiting for the browser…" else "Sign in with Google",
-                        Modifier.fillMaxWidth(), icon = Icons.Rounded.CloudSync,
-                        enabled = id.isNotBlank() && secret.isNotBlank() && !driveBusy,
-                    ) {
-                        driveBusy = true
-                        scope.launch {
-                            try {
-                                io.github.aeradawn.riptide.sync.Drive.signIn()
-                                SyncManager.driveSignedIn()
-                            } catch (e: Exception) {
-                                io.github.aeradawn.riptide.Toasts.show(e.message ?: "Google sign-in failed.")
-                            } finally {
-                                driveBusy = false
-                            }
-                        }
-                    }
+                    DriveSignIn()
                 } else {
                     var torrents by remember { mutableStateOf(SyncManager.syncTorrents) }
                     Toggle(
@@ -244,6 +208,50 @@ fun SyncScreen(onBack: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { SyncManager.cancelSignIn() }) { Text("Cancel", color = Palette.TextDim) } },
         )
+    }
+}
+
+
+/** Google Drive sign-in with its one-time Google Cloud setup (also used by first-run setup). */
+@Composable
+internal fun DriveSignIn() {
+    val scope = rememberCoroutineScope()
+    var driveBusy by remember { mutableStateOf(false) }
+    var id by remember { mutableStateOf(SyncManager.clientId(Service.DRIVE)) }
+    var secret by remember { mutableStateOf(io.github.aeradawn.riptide.sync.SyncStore.get("drive.clientSecret")) }
+    Hint(
+        "Stores a small file in a hidden folder of your Google Drive that only this app can see. " +
+            "Also syncs where you stopped, the torrents in your library and your settings, so everything carries over to your other devices, including the Android app."
+    )
+    SetupSteps(
+        "One-time setup in Google Cloud (free):",
+        listOf(
+            "Create a project at console.cloud.google.com, then enable the Google Drive API for it.",
+            "Set up the OAuth consent screen (External). Add your Google account as a test user.",
+            "Create credentials → OAuth client ID → Desktop app. Copy its client ID and secret below.",
+            "If you use the Android app's Drive sync, use the same Google Cloud project.",
+        ),
+        linkLabel = "Open Google Cloud console",
+        link = "https://console.cloud.google.com/apis/credentials",
+    )
+    KeyField("Google client ID", id) { id = it; SyncManager.setClientId(Service.DRIVE, it) }
+    KeyField("Google client secret", secret) { secret = it; io.github.aeradawn.riptide.sync.SyncStore.put("drive.clientSecret", it.trim()) }
+    GradientButton(
+        if (driveBusy) "Waiting for the browser…" else "Sign in with Google",
+        Modifier.fillMaxWidth(), icon = Icons.Rounded.CloudSync,
+        enabled = id.isNotBlank() && secret.isNotBlank() && !driveBusy,
+    ) {
+        driveBusy = true
+        scope.launch {
+            try {
+                io.github.aeradawn.riptide.sync.Drive.signIn()
+                SyncManager.driveSignedIn()
+            } catch (e: Exception) {
+                io.github.aeradawn.riptide.Toasts.show(e.message ?: "Google sign-in failed.")
+            } finally {
+                driveBusy = false
+            }
+        }
     }
 }
 

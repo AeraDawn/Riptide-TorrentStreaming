@@ -281,8 +281,12 @@ internal fun CastingOverlay(c: PlayerController, state: CastManager.State, onBac
         // The TV reached the end credits: mark watched and offer the next episode on the TV.
         LaunchedEffect(position) { c.checkCredits(position) }
         val castContext = androidx.compose.ui.platform.LocalContext.current
-        if (c.creditsReached && Settings.current.upNextAtCredits && Settings.current.autoPlayNext && c.next != null && !connecting) {
-            UpNext(c, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(24.dp)) { c.castNext(castContext) }
+        // The countdown itself runs in the controller (the phone's screen is often off while casting).
+        c.castUpNextAt?.let { at ->
+            if (!connecting) UpNext(
+                c, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(24.dp),
+                deadlineMs = at, onCancel = { c.cancelCastUpNext() },
+            ) { c.castNext(castContext) }
         }
         CastDimLayer(c, position, duration, device?.name, lastTouch) { lastTouch = System.currentTimeMillis() }
     }

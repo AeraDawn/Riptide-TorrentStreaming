@@ -457,14 +457,31 @@ internal fun LevelMeter(isVolume: Boolean, value: Float, modifier: Modifier = Mo
 
 @OptIn(UnstableApi::class)
 @Composable
-internal fun UpNext(c: PlayerController, modifier: Modifier = Modifier, onPlay: () -> Unit) {
+internal fun UpNext(
+    c: PlayerController,
+    modifier: Modifier = Modifier,
+    /** Set when someone else runs the countdown (casting): when it ends, by the wall clock. */
+    deadlineMs: Long? = null,
+    onCancel: (() -> Unit)? = null,
+    onPlay: () -> Unit,
+) {
     val n = c.next ?: return
     var cancelled by remember(n) { mutableStateOf(false) }
     val seconds = Settings.current.upNextSeconds
     val countdown = remember(n) { Animatable(0f) }
-    LaunchedEffect(n) {
-        countdown.animateTo(1f, tween(seconds * 1000, easing = LinearEasing))
-        if (!cancelled) onPlay()
+    LaunchedEffect(n, deadlineMs) {
+        if (deadlineMs == null) {
+            countdown.animateTo(1f, tween(seconds * 1000, easing = LinearEasing))
+            if (!cancelled) onPlay()
+        } else {
+            // Follow the external countdown; it plays the next episode itself.
+            while (true) {
+                val left = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(0)
+                countdown.snapTo(1f - left / (seconds * 1000f).coerceAtLeast(1f))
+                if (left == 0L) break
+                kotlinx.coroutines.delay(100)
+            }
+        }
     }
     if (cancelled) return
     val left = kotlin.math.ceil(seconds * (1f - countdown.value)).toInt().coerceAtLeast(0)
@@ -502,7 +519,7 @@ internal fun UpNext(c: PlayerController, modifier: Modifier = Modifier, onPlay: 
                     Text("Play now", color = Color.White, style = MaterialTheme.typography.labelLarge)
                 }
             }
-            CircleIconButton(Icons.Rounded.Close, "Cancel") { cancelled = true }
+            CircleIconButton(Icons.Rounded.Close, "Cancel") { cancelled = true; onCancel?.invoke() }
         }
     }
 }
