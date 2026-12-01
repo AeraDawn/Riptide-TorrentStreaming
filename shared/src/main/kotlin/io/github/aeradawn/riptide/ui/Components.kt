@@ -2,6 +2,7 @@ package io.github.aeradawn.riptide.ui
 
 import io.github.aeradawn.riptide.Platform
 
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 
 import androidx.compose.foundation.combinedClickable
