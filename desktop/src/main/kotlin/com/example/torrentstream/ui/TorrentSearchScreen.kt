@@ -1,5 +1,6 @@
 package com.example.torrentstream.ui
 
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -68,9 +69,12 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
     var results by remember { mutableStateOf<List<TorrentSearch.Result>?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var addError by remember { mutableStateOf<String?>(null) }
     var sort by remember { mutableStateOf(ResultSort.SEEDERS) }
     var indexerFilter by remember { mutableStateOf<String?>(null) }
-    var adding by remember { mutableStateOf<String?>(null) }
+    // Results being added (spinner) and already added (check mark), by key; you can add several at once.
+    val adding = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    val added = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
 
     fun run() {
@@ -160,14 +164,18 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("${shown.size} result${if (shown.size == 1) "" else "s"}", style = MaterialTheme.typography.labelMedium, color = Palette.TextFaint)
                                     TorrentSearch.lastProblems.forEach { Text(it, color = Palette.Amber, style = MaterialTheme.typography.bodySmall) }
+                                    addError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                                    if (added.isNotEmpty()) Text("${added.size} added to your library", color = Palette.Mint, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                             itemsIndexed(shown, key = { i, r -> "$i:${r.indexer}:${r.title}" }) { i, r ->
-                                ResultRow(r, adding == r.title, Modifier.entrance(i)) {
-                                    adding = r.title
+                                ResultRow(r, "${r.indexer}:${r.title}" in adding, "${r.indexer}:${r.title}" in added, Modifier.entrance(i)) {
+                                    val key = "${r.indexer}:${r.title}"
+                                    if (key in adding || key in added) return@ResultRow
+                                    adding += key
                                     scope.launch {
-                                        try { TorrentSearch.add(r) } catch (e: Exception) { error = e.message }
-                                        adding = null
+                                        try { TorrentSearch.add(r); added += key; addError = null } catch (e: Exception) { addError = "Couldn't add “${r.title}”: ${e.message ?: e}" }
+                                        adding -= key
                                     }
                                 }
                             }
@@ -180,7 +188,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
 }
 
 @Composable
-private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, modifier: Modifier, onAdd: () -> Unit) {
+private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, modifier: Modifier, onAdd: () -> Unit) {
     Row(
         modifier
             .fillMaxWidth()
@@ -211,7 +219,9 @@ private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, modifier: Modifier
         Spacer(Modifier.width(10.dp))
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(r(12))).background(BrandGradient), contentAlignment = Alignment.Center) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = androidx.compose.ui.graphics.Color.White, strokeWidth = 2.dp)
-            else Icon(Icons.Rounded.Add, "Add to library", tint = androidx.compose.ui.graphics.Color.White)
+            else androidx.compose.animation.Crossfade(done, label = "added") { d ->
+                Icon(if (d) Icons.Rounded.Check else Icons.Rounded.Add, if (d) "Added to library" else "Add to library", tint = androidx.compose.ui.graphics.Color.White)
+            }
         }
     }
 }

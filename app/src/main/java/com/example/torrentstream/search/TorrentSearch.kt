@@ -151,9 +151,9 @@ object TorrentSearch {
                     val c = Http.request("GET", url, mapOf("X-Api-Key" to s.searchApiKey.trim())); c.code to c.raw
                 } else SiteSearch.fetch(url, headersCookie)
                 when {
-                    code == 299 -> { AddController.addMagnet(bytes.decodeToString()); return@withContext }
-                    code in 200..299 && bytes.isNotEmpty() && bytes[0] == 'd'.code.toByte() -> { AddController.addBytes(bytes, r.title); return@withContext }
-                    code in 200..299 && bytes.decodeToString().trim().startsWith("magnet:") -> { AddController.addMagnet(bytes.decodeToString().trim()); return@withContext }
+                    code == 299 -> { AddController.addQuietly(magnet = bytes.decodeToString()); return@withContext }
+                    code in 200..299 && bytes.isNotEmpty() && bytes[0] == 'd'.code.toByte() -> { AddController.addQuietly(bytes = bytes); return@withContext }
+                    code in 200..299 && bytes.decodeToString().trim().startsWith("magnet:") -> { AddController.addQuietly(magnet = bytes.decodeToString().trim()); return@withContext }
                     code in 200..299 && bytes.decodeToString(0, minOf(bytes.size, 2000)).contains("<html", true) -> {
                         // A download page rather than the file: follow its torrent/magnet link once.
                         val page = bytes.decodeToString()
@@ -161,10 +161,10 @@ object TorrentSearch {
                         val row = ResultParser.parse(page, url).firstOrNull { it.torrentUrl != null || it.magnet != null }
                         row?.torrentUrl?.let { t ->
                             val (c2, b2) = SiteSearch.fetch(t, headersCookie)
-                            if (c2 in 200..299 && b2.isNotEmpty() && b2[0] == 'd'.code.toByte()) { AddController.addBytes(b2, r.title); return@withContext }
-                            if (c2 == 299) { AddController.addMagnet(b2.decodeToString()); return@withContext }
+                            if (c2 in 200..299 && b2.isNotEmpty() && b2[0] == 'd'.code.toByte()) { AddController.addQuietly(bytes = b2); return@withContext }
+                            if (c2 == 299) { AddController.addQuietly(magnet = b2.decodeToString()); return@withContext }
                         }
-                        row?.magnet?.let { AddController.addMagnet(it); return@withContext }
+                        row?.magnet?.let { AddController.addQuietly(magnet = it); return@withContext }
                     }
                     code == 401 || code == 403 -> if (r.magnet == null) throw IllegalStateException("${r.indexer} refused the download (code $code). Its cookie may have expired: update it in Settings → Search.")
                     code >= 400 -> problem = "${r.indexer} answered with code $code."
@@ -172,7 +172,7 @@ object TorrentSearch {
                 }
             }.onFailure { problem = it.message }
         }
-        r.magnet?.let { AddController.addMagnet(it); return@withContext }
+        r.magnet?.let { AddController.addQuietly(magnet = it); return@withContext }
         throw IllegalStateException(problem ?: "Couldn't download this torrent from ${r.indexer}.")
     }
 }

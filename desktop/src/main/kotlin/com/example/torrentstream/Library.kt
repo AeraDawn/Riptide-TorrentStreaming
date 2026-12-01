@@ -283,6 +283,24 @@ object AddController {
         run("Adding $label…") { withContext(Dispatchers.IO) { TorrentEngine.parseTorrentFile(bytes) } }
     }
 
+    /**
+     * Adds in the background without opening the add sheet or the show page, so torrent search
+     * can keep adding. Waits until the torrent is in the library; returns its show/film id.
+     */
+    suspend fun addQuietly(magnet: String? = null, bytes: ByteArray? = null): Long {
+        val t = when {
+            bytes != null -> withContext(Dispatchers.IO) { TorrentEngine.parseTorrentFile(bytes) }
+            magnet != null && magnet.trim().startsWith("magnet:?") -> TorrentEngine.fetchMetadata(magnet.trim())
+            else -> throw IOException("That doesn't look like a torrent.")
+        }
+        val id = Library.add(t)
+        if (Settings.current.autoRemoveDuplicates) runCatching {
+            val plan = Duplicates.plan(id)
+            if (!plan.isEmpty) Duplicates.apply(plan)
+        }
+        return id
+    }
+
     private fun run(message: String, load: suspend () -> LoadedTorrent) {
         scope.launch {
             _state.value = State.Working(message)
