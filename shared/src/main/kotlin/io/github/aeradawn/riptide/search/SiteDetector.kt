@@ -73,6 +73,13 @@ internal object SiteDetector {
 
     private fun relevant(title: String, words: List<String>) = words.any { title.lowercase().contains(it) }
 
+    /** The site's own domain (example.co.uk, example.org), to keep leads on the same site. */
+    private fun domainOf(url: String): String = runCatching {
+        val parts = URL(url).host.lowercase().split('.')
+        val n = if (parts.size >= 3 && parts[parts.size - 2].length <= 3 && parts.last().length == 2) 3 else 2
+        parts.takeLast(n).joinToString(".")
+    }.getOrDefault("")
+
     private suspend fun inner(address: String, testWord: String, cookie: String): Detection = withContext(Dispatchers.IO) {
         val log = mutableListOf<String>()
         val leads = mutableListOf<Lead>()
@@ -81,7 +88,9 @@ internal object SiteDetector {
         val words = testWord.lowercase().split(Regex("\\W+")).filter { it.length >= 2 }.ifEmpty { listOf(testWord.lowercase()) }
 
         // 0. A pasted results address ("…/search?q=ubuntu") already says how to search.
-        templated(raw, testWord)?.takeIf { it != raw && "{query}" in it }?.let {
+        // Only the part after '?' (a word in the site's own name or path isn't a search).
+        raw.substringAfter('?', "").takeIf { it.isNotEmpty() }?.let { q -> templated("?$q", testWord) }?.let { raw.substringBefore('?') + it }
+            ?.takeIf { it != raw && "{query}" in it }?.let {
             leads += Lead(Site(id, "", if (Regex("(?i)rss|feed|xml|torznab").containsMatchIn(it)) "RSS" else "PAGE", it), 120, "the address you gave")
         }
 
@@ -217,8 +226,11 @@ internal object SiteDetector {
         (listOf("/search?q={query}", "/search/{query}", "/search/{query}/1/", "/?s={query}", "/search.php?q={query}", "/?q={query}", "/rss?q={query}") + SiteSearch.TRACKER_PATHS)
             .forEach { leads += Lead(Site(id, name, "PAGE", origin + it), 10, "a common search address") }
 
-        // Test the leads, best first.
-        val ordered = leads.distinctBy { it.site.type + it.site.url }.sortedByDescending { it.score }
+        // Test the leads, best first, only those on this site (not a share link to a social
+        // network or a "search with Google" box).
+        val site0 = domainOf(base)
+        val ordered = leads.filter { domainOf(it.site.url) == site0 || domainOf(it.site.url) == domainOf(raw) }
+            .distinctBy { it.site.type + it.site.url }.sortedByDescending { it.score }
         log += "Found ${ordered.count { it.score > 10 }} lead${if (ordered.count { it.score > 10 } == 1) "" else "s"} on the site" +
             (if (ordered.any { it.score > 10 }) " (${ordered.filter { it.score > 10 }.map { it.why }.distinct().joinToString(", ")})" else "") + "; testing…"
         val dead = mutableSetOf<String>()
@@ -263,7 +275,7 @@ internal object SiteDetector {
             return@withContext Detection(site, log, o.results)
         }
         log += when {
-            dead.size >= ordered.size / 2 -> "Most search addresses don't exist on this site. Paste the address of a search results page from your browser instead (search for something there, then copy the address)."
+            tested > 4 && dead.size >= tested / 2 -> "Most search addresses don't exist on this site. Paste the address of a search results page from your browser instead (search for something there, then copy the address)."
             else -> "None of the search options returned results for “$testWord”. Try another test word, paste a search results address from your browser, or set the site up by hand."
         }
         Detection(ordered.firstOrNull { it.score > 10 }?.site?.copy(name = name, cookie = cookie), log, 0)

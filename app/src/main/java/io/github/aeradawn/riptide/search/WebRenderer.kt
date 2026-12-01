@@ -48,14 +48,19 @@ object WebRenderer {
                 }
             }
             var page = ""
+            val began = System.currentTimeMillis()
             withTimeoutOrNull(timeoutMs) {
                 var lastLen = -1
                 var stableSince = 0L
+                var lastUrl = ""
                 while (true) {
                     delay(600)
                     if (!finished) continue
                     page = html()
-                    if (BotCheck.isCheck(page)) { stableSince = 0; continue }
+                    val now = wv.url.orEmpty()
+                    // Still checking, or just moved on (check pages redirect back when done).
+                    if (BotCheck.isCheck(page) || now != lastUrl) { lastUrl = now; stableSince = 0; continue }
+                    if (System.currentTimeMillis() - began < 2_500) continue
                     if (page.length == lastLen) { if (stableSince == 0L) stableSince = System.currentTimeMillis() } else stableSince = 0
                     lastLen = page.length
                     if (stableSince > 0 && System.currentTimeMillis() - stableSince > 1_200) break

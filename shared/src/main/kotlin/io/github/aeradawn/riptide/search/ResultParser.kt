@@ -373,7 +373,7 @@ object ResultParser {
         val t = text.trim()
         if (t.isEmpty()) return false
         if (SITE_NAME.matches(t)) return true
-        if (href == null || t.length > 24 || t.contains(' ') && t.split(' ').size > 2) return false
+        if (href == null || t.length > 32) return false
         val host = runCatching { URI(href).host?.removePrefix("www.") }.getOrNull() ?: return false
         val baseHost = runCatching { URI(baseUrl).host?.removePrefix("www.") }.getOrNull()
         if (host == baseHost) return false

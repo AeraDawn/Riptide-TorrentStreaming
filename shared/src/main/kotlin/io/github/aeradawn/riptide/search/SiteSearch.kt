@@ -137,7 +137,8 @@ object SiteSearch {
                     val wait = c.getHeaderField("Retry-After")?.toLongOrNull()?.coerceIn(1, 15) ?: 5
                     if (it == 0) { note("Waiting ${wait}s as the site asks…"); Thread.sleep(wait * 1000); return@repeat }
                 }
-                if (useBrowser && BotCheck.isCheck(code, body)) {
+                // A bot check, or a bare "403 Forbidden" for anything that isn't a browser.
+                if (useBrowser && (BotCheck.isCheck(code, body) || (code == 403 && body.size < 4_000))) {
                     browserFetch(target, cookies, pass?.userAgent)?.let { return it }
                 }
                 return Fetched(code, body, target, c.contentType)

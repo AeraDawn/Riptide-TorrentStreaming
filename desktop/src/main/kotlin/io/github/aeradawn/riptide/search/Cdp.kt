@@ -36,7 +36,7 @@ internal class Cdp private constructor(private val process: Process, private val
         }
 
         /** Starts a browser with [profile] and connects to it. [startUrl] opens in its first tab. */
-        fun launch(profile: File, headless: Boolean, startUrl: String = "about:blank"): Cdp {
+        fun launch(profile: File, headless: Boolean, startUrl: String = "about:blank", offscreen: Boolean = false): Cdp {
             val exe = findBrowser() ?: throw IllegalStateException("Edge or Chrome isn't installed")
             profile.mkdirs()
             val portFile = File(profile, "DevToolsActivePort").apply { delete() }
@@ -46,6 +46,8 @@ internal class Cdp private constructor(private val process: Process, private val
                 "--disable-background-networking", "--password-store=basic",
             )
             if (headless) args += listOf("--headless=new", "--disable-gpu", "--window-size=1366,2000", "--mute-audio")
+            // A real window kept out of sight: some bot checks only pass in a visible browser.
+            if (offscreen) args += listOf("--window-position=-32000,-32000", "--window-size=1366,1000", "--mute-audio")
             if (System.getProperty("os.name").orEmpty().lowercase().contains("linux")) args += listOf("--no-sandbox")
             args += startUrl
             val process = ProcessBuilder(args).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()

@@ -40,8 +40,18 @@ object WebRenderer {
      * the page as it then stands (null if no browser is available or it failed).
      */
     suspend fun render(url: String, cookie: String = "", userAgent: String? = null, timeoutMs: Long = 25_000): Rendered? = withContext(Dispatchers.IO) {
+        val b = runCatching { browser() }.onFailure { e -> runCatching { TorrentEngine.note("SEARCH", "Browser engine unavailable: ${e.message}") } }.getOrNull()
+            ?: return@withContext null
+        val r = load(b, url, cookie, userAgent, timeoutMs)
+        if (r == null || !BotCheck.isCheck(r.html) || !System.getProperty("os.name").orEmpty().startsWith("Windows")) return@withContext r
+        // Still a bot check: some only pass in a real (visible) browser. Try one kept off-screen.
+        runCatching { TorrentEngine.note("SEARCH", "Bot check still showing; trying again in a regular browser window (kept off-screen)") }
+        val visible = runCatching { Cdp.launch(File(Platform.cacheDir, "web-renderer-visible"), headless = false, offscreen = true) }.getOrNull() ?: return@withContext r
+        try { load(visible, url, cookie, null, timeoutMs + 10_000) ?: r } finally { visible.close() }
+    }
+
+    private fun load(b: Cdp, url: String, cookie: String, userAgent: String?, timeoutMs: Long): Rendered? =
         runCatching {
-            val b = browser()
             val (target, session) = b.newTab()
             try {
                 b.call("Network.enable", session = session)
@@ -52,15 +62,20 @@ object WebRenderer {
                 b.setCookies(session, url, cookie)
                 b.call("Page.enable", session = session)
                 b.call("Page.navigate", JSONObject().put("url", url), session)
-                val deadline = System.currentTimeMillis() + timeoutMs
+                val began = System.currentTimeMillis()
+                val deadline = began + timeoutMs
                 var html = ""
                 var stableSince = 0L
                 var lastLen = -1
+                var lastHref = ""
                 while (System.currentTimeMillis() < deadline) {
                     Thread.sleep(600)
                     val ready = b.eval(session, "document.readyState") as? String
+                    val href = (b.eval(session, "location.href") as? String).orEmpty()
                     html = (b.eval(session, "document.documentElement ? document.documentElement.outerHTML : ''") as? String).orEmpty()
-                    if (ready != "complete" || BotCheck.isCheck(html)) { stableSince = 0; continue }
+                    // Still loading, still checking, or just moved on (check pages redirect back).
+                    if (ready != "complete" || BotCheck.isCheck(html) || href != lastHref) { lastHref = href; stableSince = 0; continue }
+                    if (System.currentTimeMillis() - began < 2_500) continue
                     // Done once the page has stopped changing for a moment (scripts filled it in).
                     if (html.length == lastLen) { if (stableSince == 0L) stableSince = System.currentTimeMillis() } else stableSince = 0
                     lastLen = html.length
@@ -74,5 +89,4 @@ object WebRenderer {
                 runCatching { b.call("Target.closeTarget", JSONObject().put("targetId", target)) }
             }
         }.onFailure { e -> runCatching { TorrentEngine.note("SEARCH", "Browser engine couldn't load $url: ${e.message}") } }.getOrNull()
-    }
 }
