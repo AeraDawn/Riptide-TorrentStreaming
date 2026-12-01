@@ -74,6 +74,28 @@ class TorrentStream(
         }
     }
 
+    /**
+     * Forget the deadlines of the window we're leaving, but keep the file's start and end (the
+     * player keeps going back to its header and index there) and anything else that's queued.
+     * Clearing everything on each jump made players that hop between header, index and the
+     * play position (VLC with MKV) restart all three, so none of them finished on large pieces.
+     */
+    private val resetDeadline = runCatching {
+        handle.javaClass.methods.firstOrNull { it.name == "resetPieceDeadline" && it.parameterCount == 1 }
+    }.getOrNull()
+
+    private fun leaveWindow() {
+        if (windowStart < 0) return
+        val keepHead = firstPiece..min(lastPiece, firstPiece + headPieces - 1)
+        val keepTail = max(firstPiece, lastPiece - 3)..lastPiece
+        for (piece in windowStart..windowEnd) {
+            if (piece in keepHead || piece in keepTail || handle.havePiece(piece)) continue
+            val reset = resetDeadline ?: run { handle.clearPieceDeadlines(); break }
+            runCatching { reset.invoke(handle, piece) }
+        }
+        windowStart = -1
+    }
+
     private fun pieceAt(filePos: Long): Int = ((fileOffset + filePos) / pieceLength).toInt()
 
     /** Called when the player opens the stream at a position (start or seek). */
@@ -85,8 +107,7 @@ class TorrentStream(
         // a header): keep the deadlines that are set.
         val piece = pieceAt(position)
         if (windowStart >= 0 && piece in windowStart..windowEnd) { moveWindow(piece); return }
-        handle.clearPieceDeadlines()
-        windowStart = -1
+        leaveWindow()
         moveWindow(piece)
         // Opening (or re-reading the header) still needs the file's ends; keep them queued.
         if (pieceAt(position) <= firstPiece + headPieces) prioritizeHead()
@@ -105,8 +126,7 @@ class TorrentStream(
         val margin = (length / 100).coerceAtMost(pieceLength * (windowPieces / 3).coerceAtLeast(1))
         val start = pieceAt((estimate - margin).coerceAtLeast(0))
         TorrentEngine.debug("STREAM") { "jump to ${(fraction * 100).toInt()}% (≈byte $estimate, piece ${pieceAt(estimate)}): requesting from piece $start" }
-        handle.clearPieceDeadlines()
-        windowStart = -1
+        leaveWindow()
         val end = min(lastPiece, start + windowPieces - 1)
         val centre = pieceAt(estimate)
         for (piece in start..end) {

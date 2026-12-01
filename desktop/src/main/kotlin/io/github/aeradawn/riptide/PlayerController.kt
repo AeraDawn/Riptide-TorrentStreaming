@@ -276,15 +276,20 @@ class PlayerController {
                 val shouldMove = stream != null && !casting && !userPaused && error == null && playbackState != PState.ENDED && playbackState != PState.IDLE
                 if (!shouldMove || t != lastTime) { lastTime = t; since = now; continue }
                 val stalledFor = now - since
+                if (stalledFor < 12_000) continue
                 val s = stats
-                val dataReady = stream?.isComplete() == true || (s != null && s.bufferedAheadBytes > 4L * 1024 * 1024)
+                // libtorrent calls can block for seconds when it's busy: never on the UI thread.
+                val st = stream
+                val dataReady = withContext(Dispatchers.IO) { runCatching { st?.isComplete() == true }.getOrDefault(false) } || (s != null && s.bufferedAheadBytes > 4L * 1024 * 1024)
                 if (stalledFor > 12_000 && dataReady && now - lastRestart > 30_000) {
                     lastRestart = now
-                    TorrentEngine.note("PLAYER", "Playback stuck at ${t / 1000}s for ${stalledFor / 1000}s with the data downloaded (state=$playbackState); reopening there. ${runCatching { stream?.debugState() }.getOrNull().orEmpty()}")
+                    val state = withContext(Dispatchers.IO) { runCatching { st?.debugState() }.getOrNull().orEmpty() }
+                    TorrentEngine.note("PLAYER", "Playback stuck at ${t / 1000}s for ${stalledFor / 1000}s with the data downloaded (state=$playbackState); reopening there. $state")
                     restartAt(t)
                     since = now
                 } else if (stalledFor > 20_000 && !dataReady && (stalledFor / 1000) % 20 == 0L) {
-                    TorrentEngine.note("PLAYER", "Waiting on data at ${t / 1000}s for ${stalledFor / 1000}s. ${runCatching { stream?.debugState() }.getOrNull().orEmpty()}")
+                    val state = withContext(Dispatchers.IO) { runCatching { st?.debugState() }.getOrNull().orEmpty() }
+                    TorrentEngine.note("PLAYER", "Waiting on data at ${t / 1000}s for ${stalledFor / 1000}s. $state")
                 }
             }
         }

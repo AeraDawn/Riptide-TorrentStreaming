@@ -336,7 +336,10 @@ object TorrentEngine {
     suspend fun openStream(t: LoadedTorrent, fileIndex: Int): TorrentStream =
         withContext(Dispatchers.IO) {
             // The previous video's torrent goes back to being queued like the others.
-            currentStream?.let { prev -> managed[prev.infoHash]?.takeIf { it.isValid }?.let { runCatching { it.setFlags(TorrentFlags.AUTO_MANAGED) } } }
+            // (Not when the next video is from the same torrent: handing it to the queue and taking
+            // it back stopped and restarted it, dropping every peer just as the next episode began.)
+            val nextHash = TorrentStore.hashOf(t.info)
+            currentStream?.takeIf { it.infoHash != nextHash }?.let { prev -> managed[prev.infoHash]?.takeIf { it.isValid }?.let { runCatching { it.setFlags(TorrentFlags.AUTO_MANAGED) } } }
             currentStream?.release()
             val ti = t.info
             val hash = TorrentStore.hashOf(ti)

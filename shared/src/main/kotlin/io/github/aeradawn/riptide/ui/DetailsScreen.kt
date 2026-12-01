@@ -457,9 +457,9 @@ private fun pickUpNext(m: MediaEntity, videos: List<VideoEntity>): VideoEntity? 
     if (m.kind == Kind.MOVIE) return videos.maxByOrNull { it.size }
     val eps = videos.filter { it.episode != null }.sortedWith(compareBy({ it.season ?: 0 }, { it.episode }))
     if (eps.isEmpty()) return videos.first()
-    eps.filter { it.positionMs > 0 && !it.watched }.maxByOrNull { it.lastPlayedAt }?.let { return it }
-    val lastWatched = eps.indexOfLast { it.watched }
-    return eps.drop(lastWatched + 1).firstOrNull { !it.watched } ?: eps.first()
+    // Where everything before is watched: the first unwatched episode in order (resuming it if
+    // it was started), even if a later episode was watched or started out of order.
+    return eps.firstOrNull { !it.watched } ?: eps.first()
 }
 
 /** Side margin of the page: roomier on a PC. */
