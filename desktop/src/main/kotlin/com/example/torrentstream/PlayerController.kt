@@ -218,7 +218,7 @@ class PlayerController {
             override fun opening(mediaPlayer: MediaPlayer) { TorrentEngine.debug("PLAYER", "event: opening") }
             override fun videoOutput(mediaPlayer: MediaPlayer, newCount: Int) { TorrentEngine.debug("PLAYER", "event: video outputs $newCount") }
             override fun corked(mediaPlayer: MediaPlayer, corked: Boolean) { TorrentEngine.debug("PLAYER", "event: corked $corked") }
-            override fun elementaryStreamAdded(mediaPlayer: MediaPlayer, type: uk.co.caprica.vlcj.player.base.TrackType, id: Int) { TorrentEngine.debug("PLAYER", "event: stream added $type #$id") }
+            override fun elementaryStreamAdded(mediaPlayer: MediaPlayer, type: uk.co.caprica.vlcj.media.TrackType, id: Int) { TorrentEngine.debug("PLAYER", "event: stream added $type #$id") }
             override fun playing(mediaPlayer: MediaPlayer) = ui {
                 TorrentEngine.debug("PLAYER", "event: playing")
                 isPlaying = true
