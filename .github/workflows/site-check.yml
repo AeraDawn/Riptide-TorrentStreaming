@@ -8,6 +8,9 @@ on:
       only:
         description: Only sites whose address contains this
         required: false
+      extra:
+        description: Extra sites for this run, "address|word;address|word"
+        required: false
   push:
     branches: [site-check]
 
@@ -25,6 +28,7 @@ jobs:
         env:
           SITE_CHECK: "1"
           SITE_CHECK_ONLY: ${{ github.event.inputs.only }}
+          SITE_CHECK_EXTRA: ${{ github.event.inputs.extra }}
         run: |
           chmod +x gradlew
           which google-chrome || true

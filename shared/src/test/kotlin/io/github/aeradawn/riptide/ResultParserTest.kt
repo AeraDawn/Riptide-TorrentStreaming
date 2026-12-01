@@ -40,4 +40,24 @@ class ResultParserTest {
     @Test fun pageWithoutResultsGivesNothing() {
         assertEquals(emptyList(), ResultParser.parse("<html><body><p>No results</p></body></html>", "https://example.org/"))
     }
+
+    @Test fun aggregatorSourceLinksAreNotTitles() {
+        val html = """
+            <table><tr><th>Title</th><th>Size</th><th>Seeders</th><th>Source</th></tr>
+            ${(1..5).joinToString("") { i -> """
+              <tr><td><a href="magnet:?xt=urn:btih:${"%040d".format(i)}&dn=Big+Buck+Bunny+$i">Big Buck Bunny $i 1080p</a></td>
+                  <td>1.${i} GB</td><td>${10 * i}</td><td><a href="https://othersite.to/torrent/$i">othersite.to</a></td></tr>""" }}
+            </table>
+        """.trimIndent()
+        val rows = ResultParser.parse(html, "https://aggregator.example/search?q=bunny", query = "bunny")
+        assertEquals(5, rows.size)
+        assertTrue(rows.all { it.title.startsWith("Big Buck Bunny") }, rows.map { it.title }.toString())
+    }
+
+    @Test fun siteNames() {
+        assertTrue(ResultParser.looksLikeSiteName("example.to", null, "https://a.org/"))
+        assertTrue(ResultParser.looksLikeSiteName("Othersite", "https://othersite.to/x", "https://a.org/"))
+        assertTrue(!ResultParser.looksLikeSiteName("Big Buck Bunny 1080p", "https://othersite.to/x", "https://a.org/"))
+        assertTrue(!ResultParser.looksLikeSiteName("Details", "https://a.org/t/1", "https://a.org/"))
+    }
 }

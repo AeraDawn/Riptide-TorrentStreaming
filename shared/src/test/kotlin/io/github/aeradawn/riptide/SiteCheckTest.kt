@@ -27,14 +27,23 @@ class SiteCheckTest {
     @Test fun liveSites() {
         if (System.getenv("SITE_CHECK") != "1") return
         val only = System.getenv("SITE_CHECK_ONLY").orEmpty()
+        // Extra sites for one run, not kept in the code: "address|word;address|word".
+        val extra = System.getenv("SITE_CHECK_EXTRA").orEmpty().split(';').mapNotNull { e ->
+            e.split('|').takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0].trim() to it[1].trim() }
+        }
         val summary = mutableListOf<String>()
-        for ((address, word) in sites.filter { only.isBlank() || only in it.first }) {
+        for ((address, word) in (sites + extra).filter { only.isBlank() || only in it.first }) {
             println("\n================ $address  (test “$word”) ================")
             val t0 = System.currentTimeMillis()
             val d = runCatching { runBlocking { SiteSearch.detect(address, word) } }
             d.onFailure { println("CRASHED: $it"); it.printStackTrace(System.out) }
             d.getOrNull()?.let { r ->
                 r.log.forEach { println("  LOG  $it") }
+                r.site?.let { site ->
+                    runCatching { runBlocking { SiteSearch.search(site, word) } }.getOrNull()?.take(8)?.forEach {
+                        println("  HIT  ${it.title} | ${it.size}B | S${it.seeders} | ${if (it.magnet != null) "magnet" else if (it.downloadUrl != null) "torrent" else "-"}")
+                    }
+                }
                 r.requests.forEach { println("  REQ  $it") }
                 println("  RESULT ${r.results} via ${r.site?.type} ${r.site?.url}")
                 summary += "%-50s %4d results  %-6s %s  (%ds)".format(address, r.results, r.site?.type ?: "-", r.site?.url ?: "-", (System.currentTimeMillis() - t0) / 1000)

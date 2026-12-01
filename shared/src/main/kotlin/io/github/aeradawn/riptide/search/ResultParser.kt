@@ -363,6 +363,25 @@ object ResultParser {
         return best.value.map { it.second }
     }
 
+    private val SITE_NAME = Regex("""(?i)^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|to|se|io|is|cc|ws|me|tv|info|xyz|si|eu|ru|ch|li|lol|gg|nz|mx|pw|ac|co|in|club|world|re|tf|unblockit\.[a-z]+|am|ag|sx|st|nu|cx|vc|bz|la|ms)$""")
+
+    /**
+     * A link that names a site rather than a torrent: text like "example.to", or a short label on
+     * a link to another site whose name it matches ("Example" → example.org).
+     */
+    internal fun looksLikeSiteName(text: String, href: String?, baseUrl: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        if (SITE_NAME.matches(t)) return true
+        if (href == null || t.length > 24 || t.contains(' ') && t.split(' ').size > 2) return false
+        val host = runCatching { URI(href).host?.removePrefix("www.") }.getOrNull() ?: return false
+        val baseHost = runCatching { URI(baseUrl).host?.removePrefix("www.") }.getOrNull()
+        if (host == baseHost) return false
+        val label = t.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val name = host.substringBeforeLast('.').lowercase().replace(Regex("[^a-z0-9]"), "")
+        return label.isNotEmpty() && (name.contains(label) || label.contains(name))
+    }
+
     private fun readRow(row: Node, keys: List<Key>, baseUrl: String, hrefOf: (Node) -> String): Row? {
         fun abs(h: String) = if (isMagnet(h)) h else runCatching { URI(baseUrl).resolve(h.replace(" ", "%20").replace("|", "%7C")).toString() }.getOrDefault(h)
         val magnet = keys.firstOrNull { it.kind == 0 }?.let { hrefOf(it.node) }
@@ -379,14 +398,16 @@ object ResultParser {
         val titleLink = keys.firstOrNull { it.kind == 2 }?.node ?: links
             .filter { it !in keyNodes && hrefOf(it).let { h -> h.isNotEmpty() && !isMagnet(h) && !isTorrentLink(it, h) && !h.startsWith("#") } }
             .filter { a -> !Regex("""(?i)(user|profile|member|uploader|cat(egory)?[=/]|browse|genre|tag[s=/]|comment|imdb\.com|tmdb|search\?|sort=|order=|page=)""").containsMatchIn(hrefOf(a)) }
+            // Aggregators link each result's source site too ("1337x.to", "Nyaa"): not a title.
+            .filter { a -> !looksLikeSiteName(a.text(), hrefOf(a), baseUrl) }
             .maxByOrNull { a -> (a.attr("title")?.length ?: 0).coerceAtMost(200) + a.text().length * 2 + (if (Regex("(?i)torrent|details|view|/t/|id=").containsMatchIn(hrefOf(a))) 20 else 0) }
         val nameCellText = header?.entries?.firstOrNull { it.value == Col.NAME }?.key?.let { cells.getOrNull(it) }?.let { c ->
             c.descendants().firstOrNull { it.tag == "a" && it.text().length > 3 }?.text() ?: c.text()
         }
         var title = listOfNotNull(
-            titleLink?.text()?.takeIf { it.length >= 3 },
-            titleLink?.attr("title")?.takeIf { it.length >= 3 && !it.startsWith("View", true) },
-            nameCellText?.takeIf { it.length >= 3 },
+            titleLink?.text()?.takeIf { it.length >= 3 && !looksLikeSiteName(it, null, baseUrl) },
+            titleLink?.attr("title")?.takeIf { it.length >= 3 && !it.startsWith("View", true) && !looksLikeSiteName(it, null, baseUrl) },
+            nameCellText?.takeIf { it.length >= 3 && !looksLikeSiteName(it, null, baseUrl) },
             magnet?.let { magnetName(it) },
             torrent?.let { fileNameOf(it) },
         ).firstOrNull()?.trim() ?: return null
