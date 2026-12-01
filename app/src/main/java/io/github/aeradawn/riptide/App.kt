@@ -9,7 +9,7 @@ class App : Application() {
         CrashLog.init(this)
         Settings.init()
         TorrentStore.init()
-        Library.init(this)
+        Library.init()
         io.github.aeradawn.riptide.sync.SyncManager.init()
         // Identify anything added before metadata worked without setup.
         if (Settings.current.autoMatch) Library.matchAllPending(onlyNew = true)

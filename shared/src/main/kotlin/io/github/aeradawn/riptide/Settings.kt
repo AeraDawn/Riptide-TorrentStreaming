@@ -251,7 +251,7 @@ data class AppSettings(
             val rawTheme = j.optString("themeMode", d.themeMode)
             val migrated = io.github.aeradawn.riptide.ui.migrateTheme(rawTheme)
             val (theme, bright) = when {
-                !j.has("brightness") && migrated != null -> migrated
+                !j.has("brightness") && j.has("themeMode") && migrated != null -> migrated
                 migrated != null && rawTheme in setOf("DARK", "LIGHT", "BLACK", "AERO_DARK") -> migrated.first to j.optString("brightness", d.brightness)
                 else -> rawTheme to j.optString("brightness", d.brightness)
             }
