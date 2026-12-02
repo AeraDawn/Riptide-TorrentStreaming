@@ -124,6 +124,7 @@ object SelfTest {
         running.value = true
         finished.value = false
         stopReason = null
+        uploaded.value = null
         lines.value = emptyList()
         job = scope.launch { try { run() } finally { running.value = false; finished.value = true } }
         // Watch for the player being closed by the user (back button) and stop the test then.
@@ -318,6 +319,44 @@ object SelfTest {
         return f
     }
 
+    /** Link to the uploaded report, once uploaded. */
+    val uploaded = MutableStateFlow<String?>(null)
+    val uploading = MutableStateFlow(false)
+
+    /**
+     * Upload the report to a public paste site (paste.rs, or dpaste.com if that fails) and keep
+     * the link: short enough to read out or paste in a message. The log is public there; it has
+     * IP addresses masked and passkeys removed, like every Riptide log.
+     */
+    fun upload() {
+        if (uploading.value) return
+        uploading.value = true
+        scope.launch {
+            try {
+                val text = report().take(900_000)
+                val link = runCatching { post("https://paste.rs/", text.toByteArray(), "text/plain; charset=utf-8").trim() }
+                    .getOrNull()?.takeIf { it.startsWith("http") }
+                    ?: runCatching {
+                        val form = "content=" + java.net.URLEncoder.encode(text.take(240_000), "UTF-8") + "&syntax=text&expiry_days=30"
+                        post("https://dpaste.com/api/v2/", form.toByteArray(), "application/x-www-form-urlencoded").trim()
+                    }.getOrNull()?.takeIf { it.startsWith("http") }
+                uploaded.value = link
+                note(if (link != null) "Self-test log uploaded: $link" else "Couldn't upload the self-test log")
+            } finally { uploading.value = false }
+        }
+    }
+
+    private fun post(url: String, body: ByteArray, type: String): String {
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        c.requestMethod = "POST"; c.doOutput = true
+        c.connectTimeout = 20_000; c.readTimeout = 60_000
+        c.setRequestProperty("Content-Type", type)
+        c.setRequestProperty("User-Agent", "Riptide-selftest")
+        c.outputStream.use { it.write(body) }
+        if (c.responseCode !in 200..299) error("${c.responseCode}")
+        return c.inputStream.bufferedReader().readText()
+    }
+
     /**
      * The report to copy: the results, then the recent log. Kept under ~400 KB: a bigger copy
      * fails on Android (the clipboard refuses it). The whole log is in the verbose log file.
@@ -369,6 +408,17 @@ internal fun SelfTestSettings() {
                         )
                     }
                     if (lines.isEmpty()) Text("Starting…", color = Palette.TextDim)
+                    if (!running) {
+                        val link by SelfTest.uploaded.collectAsState()
+                        val busy by SelfTest.uploading.collectAsState()
+                        androidx.compose.foundation.layout.Spacer(Modifier.heightIn(min = 6.dp))
+                        if (link == null) {
+                            GhostButton(if (busy) "Uploading…" else "Upload log (public link)", modifier = Modifier.fillMaxWidth()) { SelfTest.upload() }
+                        } else {
+                            Text("Log uploaded: $link", style = MaterialTheme.typography.bodyMedium, color = Palette.Coral)
+                            GhostButton("Copy link", modifier = Modifier.fillMaxWidth()) { Platform.copy(link!!) }
+                        }
+                    }
                 }
             },
             confirmButton = {
