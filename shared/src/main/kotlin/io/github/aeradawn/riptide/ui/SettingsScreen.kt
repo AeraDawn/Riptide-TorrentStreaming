@@ -242,7 +242,6 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                 BackButton { leave(onBack) }
                 Spacer(Modifier.width(12.dp))
                 Text(section.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f), maxLines = 1)
-                GradientButton("Save", enabled = dirty) { save(); onBack() }
             }
 
             when (section) {
@@ -259,7 +258,20 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                 SettingsSection.SEARCH -> SearchSettings(draft)
                 SettingsSection.ADVANCED -> AdvancedSettings(draft)
             }
-            Spacer(Modifier.height(24.dp))
+            // While the Save button floats over the bottom, the page scrolls a little further so
+            // the last setting can come up clear of it.
+            val saveRoom by androidx.compose.animation.core.animateDpAsState(if (dirty) 88.dp else 0.dp, label = "saveRoom")
+            Spacer(Modifier.height(24.dp + saveRoom))
+        }
+        // Save appears only once something has changed (bottom right).
+        androidx.compose.animation.AnimatedVisibility(
+            visible = dirty,
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.8f) +
+                androidx.compose.animation.slideInVertically { it / 2 },
+            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = 0.8f),
+            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().imePadding().padding(20.dp),
+        ) {
+            GradientButton("Save") { save(); onBack() }
         }
     }
 

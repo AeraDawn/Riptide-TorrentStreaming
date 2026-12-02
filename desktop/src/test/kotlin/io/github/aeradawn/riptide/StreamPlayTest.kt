@@ -35,7 +35,7 @@ class StreamPlayTest {
         }
     }
 
-    private fun get(url: String, from: Long, to: Long, limit: Long = Long.MAX_VALUE): Pair<Long, ByteArray> {
+    private fun get(url: String, from: Long, to: Long, limit: Long = Long.MAX_VALUE, slowMs: Long = 0): Pair<Long, ByteArray> {
         val c = URL(url).openConnection() as HttpURLConnection
         c.setRequestProperty("Range", "bytes=$from-$to")
         c.readTimeout = 180_000
@@ -46,6 +46,7 @@ class StreamPlayTest {
             while (n < limit) {
                 val r = input.read(buf)
                 if (r < 0) break
+                if (slowMs > 0) Thread.sleep(slowMs)
                 if (n < 64) System.arraycopy(buf, 0, head, n.toInt(), minOf(64 - n.toInt(), r))
                 n += r
             }
@@ -104,7 +105,8 @@ class StreamPlayTest {
         }
         // 5. A newer request from the player cuts off the older one (it stops pulling the download back).
         var older = -1L
-        val first = Thread { older = runCatching { get(url, len / 10, len - 1).first }.getOrDefault(-2) }
+        // (Read slowly, like a player with a full buffer, so it can't simply finish first.)
+        val first = Thread { older = runCatching { get(url, len / 10, len - 1, slowMs = 50).first }.getOrDefault(-2) }
         first.start()
         Thread.sleep(1500)
         get(url, len / 2, len / 2 + 256 * 1024 - 1)
