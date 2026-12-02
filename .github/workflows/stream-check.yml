@@ -30,7 +30,7 @@ jobs:
           chmod +x gradlew
           ./gradlew -p desktop test --tests '*MatchCheckTest*' --console=plain || true
       - name: Play a torrent
-        if: false
+        if: always()
         env:
           STREAM_CHECK: "1"
           STREAM_CHECK_TORRENT: ${{ inputs.torrent }}
@@ -38,7 +38,7 @@ jobs:
           chmod +x gradlew
           ./gradlew -p desktop test --tests '*StreamPlayTest*' --console=plain || true
       - name: Measure candidate test torrents
-        if: false
+        if: always()
         env:
           PEER_CHECK: "1"
         run: ./gradlew -p desktop test --tests '*PeerCheckTest*' --console=plain --rerun-tasks
