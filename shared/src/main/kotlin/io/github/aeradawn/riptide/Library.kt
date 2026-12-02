@@ -265,7 +265,7 @@ object Library {
         durationMs > 0 && (if (creditsStartMs != null) positionMs >= creditsStartMs - 2_000 else positionMs >= durationMs * 0.92)
 
     suspend fun saveProgress(video: VideoEntity, positionMs: Long, durationMs: Long, creditsStartMs: Long? = null) {
-        if (durationMs <= 0) return
+        if (durationMs <= 0 || TestHooks.noSave) return
         val now = System.currentTimeMillis()
         // Finished once the end credits start (when known), otherwise near the end.
         val watched = countsAsWatched(positionMs, durationMs, creditsStartMs)
@@ -278,6 +278,7 @@ object Library {
 
     /** Mark one video watched or not (and tell the sync services). */
     suspend fun setWatched(video: VideoEntity, watched: Boolean) {
+        if (TestHooks.noSave) return // the player during a self-test
         dao.setWatched(video.infoHash, video.fileIndex, watched)
         io.github.aeradawn.riptide.sync.SyncManager.requestSync()
     }

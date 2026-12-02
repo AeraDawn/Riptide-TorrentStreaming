@@ -394,7 +394,7 @@ fun DetailsScreen(
                     "Remove from library",
                     confirm = "Removes the selected episodes from your library (and their downloads, when nothing else uses the torrent).",
                 ) { val v = selectedVideos(); scope.launch { Library.removeVideos(v) } },
-            ),
+            ) + io.github.aeradawn.riptide.selftest.selfTestActions({ selectedVideos() }, m.title),
             onSelectAll = { selection.toggleAll(videos.map { it.key }) },
         )
     }

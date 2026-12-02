@@ -46,7 +46,24 @@ import java.io.File
  */
 object SelfTest {
     /** One test video: a magnet (fixed, so every run is the same) and which file to play. */
-    private data class Case(val label: String, val magnet: String, val file: String, val loadSeconds: Long)
+    private data class Case(
+        val label: String, val magnet: String, val file: String, val loadSeconds: Long,
+        /** A video already in the library (Test this video): its torrent and file. Left as it was. */
+        val hash: String? = null, val fileIndex: Int? = null,
+    )
+
+    /** FULL: everything. PLAYER: the two test films only (no search, no screens). VIDEO: one chosen video. */
+    enum class Mode { FULL, PLAYER, VIDEO }
+    @Volatile private var mode = Mode.FULL
+    @Volatile private var chosen: Case? = null
+
+    /** Runs the player checks on a video from the library (the selection menu's "Test this video"). */
+    fun testVideo(v: io.github.aeradawn.riptide.VideoEntity, label: String) {
+        if (running.value) { showResults.value = true; return }
+        chosen = Case(label, "", "", loadSeconds = 90, hash = v.infoHash, fileIndex = v.fileIndex)
+        showResults.value = true
+        start(Mode.VIDEO)
+    }
 
     // Two public-domain films (US: published without a copyright notice), chosen for their
     // large swarms — measured on the live network (PeerCheckTest) at 100+ peers each:
@@ -127,8 +144,9 @@ object SelfTest {
     /** Everything must finish within this. */
     private const val TOTAL_SECONDS = 300L
 
-    fun start() {
+    fun start(mode: Mode = Mode.FULL) {
         if (running.value) return
+        this.mode = mode
         running.value = true
         finished.value = false
         stopReason = null
@@ -155,7 +173,7 @@ object SelfTest {
     private suspend fun run() {
         val before = Settings.current
         val volume = runCatching { Platform.mediaVolume }.getOrDefault(-1f)
-        note("Self-test starting (app ${io.github.aeradawn.riptide.ui.AppVersion.name}, volume ${(volume * 100).toInt()}%, verbose log ${if (before.verboseLog) "on" else "off"})")
+        note("Self-test starting: ${when (mode) { Mode.FULL -> "full"; Mode.PLAYER -> "player only"; Mode.VIDEO -> "one video (${chosen?.label})" }} (app ${io.github.aeradawn.riptide.ui.AppVersion.name}, volume ${(volume * 100).toInt()}%, verbose log ${if (before.verboseLog) "on" else "off"})")
         try { kotlinx.coroutines.withTimeout(TOTAL_SECONDS * 1000) {
             // Silence, and the full log.
             TestHooks.muted = true
@@ -164,16 +182,19 @@ object SelfTest {
             if (!before.verboseLog) withContext(Dispatchers.Main) { Settings.update(Settings.current.copy(verboseLog = true)) }
             add(Line("Verbose log on", true, if (before.verboseLog) "was already on" else "turned on for the test"))
 
-            step("Search the Internet Archive", 20) {
+            // Nothing the test does to a library video is saved (resume point, watched).
+            TestHooks.noSave = true
+            if (mode == Mode.FULL) step("Search the Internet Archive", 20) {
                 val site = SiteSearch.Site("archive", "Internet Archive", "ARCHIVE", "https://archive.org")
                 val results = SiteSearch.search(site, "big buck bunny")
                 check(results.isNotEmpty()) { "no results" }
                 "${results.size} results, e.g. ${results.first().title}"
             }
 
-            for (case in cases) runCase(case)
+            val list = if (mode == Mode.VIDEO) listOfNotNull(chosen) else cases
+            for (case in list) runCase(case)
 
-            step("Open every screen", 40) {
+            if (mode == Mode.FULL) step("Open every screen", 40) {
                 val opened = mutableListOf<String>()
                 for (r in TestHooks.routes) {
                     TestHooks.navigate.emit(r)
@@ -192,6 +213,7 @@ object SelfTest {
             expectPlayer = false
             TestHooks.player?.close()
             TestHooks.muted = false
+            TestHooks.noSave = false
             if (volume >= 0f) runCatching { Platform.mediaVolume = volume }
             add(Line("Volume restored", true, if (volume >= 0f) "${(volume * 100).toInt()}%" else ""))
             if (!before.verboseLog) runCatching { withContext(Dispatchers.Main) { Settings.update(Settings.current.copy(verboseLog = false)) } }
@@ -214,20 +236,24 @@ object SelfTest {
         add(Line(case.label, null))
         var hash: String? = null
         try {
-            add(Line("  Finding the torrent…", null))
-            val t = try { withTimeout(45_000) { TorrentEngine.fetchMetadata(case.magnet) } }
-                catch (e: kotlinx.coroutines.TimeoutCancellationException) { error("couldn't get the torrent's details within 45s (DHT/trackers unreachable?)") }
+            val t = if (case.hash != null) {
+                // A library video: its own .torrent; nothing of it is deleted afterwards.
+                withContext(Dispatchers.IO) { TorrentStore.load(case.hash) } ?: error("the .torrent for this video is missing")
+            } else {
+                add(Line("  Finding the torrent…", null))
+                try { withTimeout(45_000) { TorrentEngine.fetchMetadata(case.magnet) } }
+                    catch (e: kotlinx.coroutines.TimeoutCancellationException) { error("couldn't get the torrent's details within 45s (DHT/trackers unreachable?)") }
+            }
             val h = TorrentStore.hashOf(t.info)
-            hash = h
-            touched += h
+            if (case.hash == null) { hash = h; touched += h }
             val files = t.info.files()
-            val index = (0 until files.numFiles()).filter { files.filePath(it).endsWith(case.file) }.maxByOrNull { files.fileSize(it) }
+            val index = case.fileIndex ?: (0 until files.numFiles()).filter { files.filePath(it).endsWith(case.file) }.maxByOrNull { files.fileSize(it) }
                 ?: (0 until files.numFiles()).maxByOrNull { files.fileSize(it) } ?: error("no files")
             add(Line("  Torrent found", true, "${files.filePath(index).substringAfterLast('/')} (${files.fileSize(index) / 1_048_576} MB)"))
 
             if (!step("  Open the player", 20) {
                     val s = TorrentEngine.openStream(t, index)
-                    withContext(Dispatchers.Main) { Platform.openPlayer(hash, index) }
+                    withContext(Dispatchers.Main) { Platform.openPlayer(h, index) }
                     waitFor("player") { TestHooks.player?.stream === s }
                     ""
                 }) return
@@ -304,7 +330,7 @@ object SelfTest {
                 "converted segments ready"
             }
 
-            testCasting(case, p, full = case === cases.first())
+            testCasting(case, p, full = case === cases.first() || case.hash != null)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -524,19 +550,25 @@ internal fun SelfTestSettings() {
     val running by SelfTest.running.collectAsState()
     val finished by SelfTest.finished.collectAsState()
     var confirm by remember { mutableStateOf(false) }
+    var confirmMode by remember { mutableStateOf(SelfTest.Mode.FULL) }
     val show by SelfTest.showResults.collectAsState()
     Group("Self-test (beta)") {
         Hint("Plays two public-domain films with large swarms (Night of the Living Dead, Charade) through search, peers, playback, subtitles, seeking, the watched rule, TV conversion and casting to a pretend AirPlay TV, then opens every screen. Mutes the sound while it runs and leaves nothing in your library. Takes up to 5 minutes and uses a few hundred MB of data. Closing the player stops it.")
-        GhostButton(if (running) "Self-test running…" else "Run the self-test", modifier = Modifier.fillMaxWidth()) {
-            if (running || finished) SelfTest.showResults.value = true else confirm = true
+        GhostButton(if (running) "Self-test running…" else "Run the full self-test", modifier = Modifier.fillMaxWidth()) {
+            if (running) SelfTest.showResults.value = true else { confirmMode = SelfTest.Mode.FULL; confirm = true }
         }
+        Hint("The player test does the same with the two films but skips the search and the screens. To test one of your own videos, select it in a show or film's episode list and choose \u201cTest this video\u201d.")
+        GhostButton("Run the player test", modifier = Modifier.fillMaxWidth()) {
+            if (running) SelfTest.showResults.value = true else { confirmMode = SelfTest.Mode.PLAYER; confirm = true }
+        }
+        if (finished && !running) GhostButton("Last results", modifier = Modifier.fillMaxWidth()) { SelfTest.showResults.value = true }
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         containerColor = Palette.Sheet,
         title = { Text("Run the self-test?") },
         text = { Text("The app will open the player and other screens on its own for a while. Leave it running until it finishes.") },
-        confirmButton = { TextButton(onClick = { confirm = false; SelfTest.showResults.value = true; SelfTest.start() }) { Text("Start", color = Palette.Coral) } },
+        confirmButton = { TextButton(onClick = { confirm = false; SelfTest.showResults.value = true; SelfTest.start(confirmMode) }) { Text("Start", color = Palette.Coral) } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel", color = Palette.TextDim) } },
     )
     if (show) {
@@ -581,3 +613,10 @@ internal fun SelfTestSettings() {
         )
     }
 }
+
+/** "Test this video" in an episode list's selection menu (beta builds only). */
+internal fun selfTestActions(selected: () -> List<io.github.aeradawn.riptide.VideoEntity>, title: String): List<io.github.aeradawn.riptide.ui.SelectionAction> =
+    listOf(io.github.aeradawn.riptide.ui.SelectionAction("Test this video (beta)") {
+        val v = selected().firstOrNull() ?: return@SelectionAction
+        SelfTest.testVideo(v, title + (v.season?.let { s -> " S${s}E${v.episode ?: "?"}" } ?: ""))
+    })

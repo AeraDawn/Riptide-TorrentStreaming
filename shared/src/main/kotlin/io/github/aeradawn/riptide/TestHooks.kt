@@ -13,6 +13,9 @@ object TestHooks {
     /** Casting, for the self-test's pretend TV (set by each platform's cast code). */
     @Volatile var cast: CastControl? = null
 
+    /** While the self-test plays a library video, nothing about it is saved (resume, watched). */
+    @Volatile var noSave = false
+
     /** Keeps the player silent while the self-test runs. */
     @Volatile var muted = false
 
