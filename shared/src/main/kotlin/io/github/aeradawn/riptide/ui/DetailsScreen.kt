@@ -532,9 +532,13 @@ private fun Hero(m: MediaEntity, scroll: Int) {
             Spacer(Modifier.width(if (Platform.isDesktop) 28.dp else 16.dp))
             Column(Modifier.weight(1f).padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(if (Platform.isDesktop) 8.dp else 6.dp)) {
                 Text(m.title, style = if (Platform.isDesktop) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                // Anime: the Japanese title under the English one (an option).
+                if (m.anime && io.github.aeradawn.riptide.Settings.current.animeJapaneseTitle) m.nativeTitle?.takeIf { it != m.title }?.let { jp ->
+                    Text(jp, style = MaterialTheme.typography.titleMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 val meta = listOfNotNull(
                     m.year?.toString(),
-                    if (m.kind == Kind.SHOW) "Series" else "Film",
+                    if (m.anime) "Anime" else if (m.kind == Kind.SHOW) "Series" else "Film",
                     m.runtimeMin?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
                 ).joinToString("  ·  ")
                 Text(meta, style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)

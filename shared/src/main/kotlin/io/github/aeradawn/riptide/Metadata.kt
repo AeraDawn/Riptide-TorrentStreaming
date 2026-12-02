@@ -124,7 +124,21 @@ object Metadata {
         }.maxByOrNull { it.second }
     }
 
-    data class AnimeTitles(val english: String?, val romaji: String?, val native: String?, val year: Int?)
+    data class AnimeTitles(val english: String?, val romaji: String?, val native: String?, val year: Int?, val synonyms: List<String> = emptyList())
+
+    /**
+     * An anime's English and Japanese titles, when AniList has one that is really this title
+     * (one of its names is [title], and the year is within one of [year]). Null otherwise, so
+     * western animation that happens to share a word with an anime isn't taken for one.
+     */
+    suspend fun animeInfo(title: String, year: Int?): AnimeTitles? {
+        val a = runCatching { animeTitles(title) }.getOrNull() ?: return null
+        val want = NameParser.normalize(title)
+        val names = listOfNotNull(a.english, a.romaji, a.native) + a.synonyms
+        if (names.none { NameParser.normalize(it) == want }) return null
+        if (year != null && a.year != null && kotlin.math.abs(a.year - year) > 1) return null
+        return a
+    }
 
     /** AniList (public, no key): the English/romaji names of an anime called [query] in any of them. */
     private suspend fun animeTitles(query: String): AnimeTitles? = withContext(Dispatchers.IO) {
@@ -140,7 +154,8 @@ object Metadata {
         if (c.responseCode != 200) return@withContext null
         val media = JSONObject(c.inputStream.bufferedReader().readText()).optJSONObject("data")?.optJSONObject("Media") ?: return@withContext null
         val t = media.optJSONObject("title") ?: return@withContext null
-        AnimeTitles(t.str("english"), t.str("romaji"), t.str("native"), media.optJSONObject("startDate")?.optInt("year")?.takeIf { it > 0 })
+        val syn = media.optJSONArray("synonyms")?.let { s -> (0 until s.length()).mapNotNull { s.optString(it).takeIf { n -> n.isNotBlank() } } }.orEmpty()
+        AnimeTitles(t.str("english"), t.str("romaji"), t.str("native"), media.optJSONObject("startDate")?.optInt("year")?.takeIf { it > 0 }, syn)
     }
 
     suspend fun details(id: String, kind: String): Details = withContext(Dispatchers.IO) {

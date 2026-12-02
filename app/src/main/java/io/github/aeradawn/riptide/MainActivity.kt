@@ -56,6 +56,7 @@ import io.github.aeradawn.riptide.ui.LibraryScreen
 import io.github.aeradawn.riptide.ui.TabBar
 import io.github.aeradawn.riptide.ui.TabBarHeight
 import io.github.aeradawn.riptide.ui.Tabs
+import io.github.aeradawn.riptide.ui.AllTabs
 import androidx.navigation.compose.currentBackStackEntryAsState
 import io.github.aeradawn.riptide.ui.LocalNavScope
 import io.github.aeradawn.riptide.ui.LocalSharedScope
@@ -140,7 +141,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun StreamApp() {
     val nav = rememberNavController()
-    val tabRoutes = remember { Tabs.map { it.first }.toSet() }
+    val tabRoutes = remember { AllTabs.map { it.first }.toSet() }
     var showAdd by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
@@ -194,6 +195,7 @@ private fun StreamApp() {
                         "search" to LibraryMode.SEARCH,
                         "shows" to LibraryMode.SHOWS,
                         "movies" to LibraryMode.MOVIES,
+                        "anime" to LibraryMode.ANIME,
                     ).forEach { (route, mode) ->
                         composable(
                             route,

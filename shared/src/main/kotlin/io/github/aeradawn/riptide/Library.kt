@@ -23,7 +23,7 @@ object Library {
 
     fun init() {
         dao = openLibraryDao()
-        scope.launch { runCatching { reparseEpisodes() } }
+        scope.launch { runCatching { reparseEpisodes() }; runCatching { findAnime() } }
     }
 
     /**
@@ -69,6 +69,30 @@ object Library {
             TorrentEngine.note("APP", "Recognised ${found.size} episode${if (found.size == 1) "" else "s"} of ${m.title}")
         }
         prefs.edit().putInt("reparse", 2).apply()
+    }
+
+    /**
+     * Marks animation that AniList knows as anime, with its Japanese title; the English title
+     * replaces a romaji one ("Shingeki no Kyojin" → "Attack on Titan"). Only checked for titles
+     * in the Animation genre, so nothing else waits on AniList.
+     */
+    private suspend fun withAnime(m: MediaEntity, genres: List<String>, detected: String): MediaEntity {
+        if (genres.none { it.equals("Animation", true) || it.equals("Anime", true) }) return m.copy(anime = false, nativeTitle = null)
+        val a = Metadata.animeInfo(m.title, m.year)
+            ?: detected.takeIf { NameParser.normalize(it) != NameParser.normalize(m.title) }?.let { Metadata.animeInfo(it, m.year) }
+            ?: return m.copy(anime = false, nativeTitle = null)
+        return m.copy(anime = true, nativeTitle = a.native, title = a.english ?: m.title)
+    }
+
+    /** Once: find the anime among what's already in the library. */
+    private suspend fun findAnime() {
+        val prefs = Prefs("library")
+        if (prefs.getInt("anime", 0) >= 1) return
+        for (m in dao.allMediaNow().filter { it.imdbId != null && !it.anime && it.genreList.any { g -> g.equals("Animation", true) } }) {
+            val u = runCatching { withAnime(m, m.genreList, m.detectedTitle) }.getOrNull() ?: continue
+            if (u.anime) { dao.updateMedia(u); TorrentEngine.note("APP", "${u.title} is anime") }
+        }
+        prefs.edit().putInt("anime", 1).apply()
     }
 
     private const val MIN_EPISODE_BYTES = 30L * 1024 * 1024
@@ -201,6 +225,7 @@ object Library {
             metacritic = r?.metacritic ?: m.metacritic,
             matchState = if (manual) MatchState.MANUAL else MatchState.MATCHED,
         )
+            .let { withAnime(it, d.genres, m.detectedTitle) }
         val dup = dao.findByImdb(id, kind, mediaId)
         val targetId = if (dup != null) {
             dao.moveVideos(mediaId, dup.id)

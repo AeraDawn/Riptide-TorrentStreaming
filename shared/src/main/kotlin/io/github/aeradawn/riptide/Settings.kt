@@ -66,6 +66,10 @@ data class AppSettings(
     val showRatings: Boolean = true,
     /** Show pages with several seasons: LIST (season cards) or TABS (chips above the episodes). */
     val seasonStyle: String = "LIST",
+    /** Anime gets its own tab (and leaves the Shows and Movies tabs). */
+    val animeCategory: Boolean = false,
+    /** Anime: English title, with the Japanese one in italics under it on the show's page. */
+    val animeJapaneseTitle: Boolean = true,
 
     // ---- Player ----
     val autoPlayNext: Boolean = true,
@@ -262,6 +266,7 @@ data class AppSettings(
         put("searchSites", searchSites)
         put("gridSize", gridSize); put("showContinueWatching", showContinueWatching)
         put("showRatings", showRatings); put("seasonStyle", seasonStyle)
+        put("animeCategory", animeCategory); put("animeJapaneseTitle", animeJapaneseTitle)
         put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("upNextAtCredits", upNextAtCredits); put("resumeMode", resumeMode)
         put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize)
         put("orientation", orientation); put("gestureBrightness", gestureBrightness); put("gestureVolume", gestureVolume)
@@ -330,6 +335,8 @@ data class AppSettings(
                 showContinueWatching = j.optBoolean("showContinueWatching", d.showContinueWatching),
                 showRatings = j.optBoolean("showRatings", d.showRatings),
                 seasonStyle = j.optString("seasonStyle", d.seasonStyle),
+                animeCategory = j.optBoolean("animeCategory", d.animeCategory),
+                animeJapaneseTitle = j.optBoolean("animeJapaneseTitle", d.animeJapaneseTitle),
                 autoPlayNext = j.optBoolean("autoPlayNext", d.autoPlayNext),
                 upNextSeconds = j.optInt("upNextSeconds", d.upNextSeconds),
                 upNextAtCredits = j.optBoolean("upNextAtCredits", d.upNextAtCredits),

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
@@ -30,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,14 +44,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Bottom tabs: route, label, icon. */
-val Tabs: List<Triple<String, String, ImageVector>> = listOf(
+/** Every bottom tab: route, label, icon. */
+val AllTabs: List<Triple<String, String, ImageVector>> = listOf(
     Triple("library", "Home", Icons.Rounded.Home),
     Triple("search", "Search", Icons.Rounded.Search),
     Triple("shows", "Shows", Icons.Rounded.Tv),
     Triple("movies", "Movies", Icons.Rounded.Movie),
+    Triple("anime", "Anime", Icons.Rounded.AutoAwesome),
     Triple("settings", "Settings", Icons.Rounded.Settings),
 )
+
+/** The tabs showing: Anime only when it's its own category (Settings → Library). */
+val Tabs: List<Triple<String, String, ImageVector>>
+    get() = AllTabs.filter { it.first != "anime" || io.github.aeradawn.riptide.Settings.current.animeCategory }
 
 /** Height the bar takes up above the navigation bar, so screens can leave room for it. */
 val TabBarHeight = 84.dp
@@ -57,7 +64,9 @@ val TabBarHeight = 84.dp
 /** Floating pill tab bar with a gradient highlight that slides to the selected tab. */
 @Composable
 fun TabBar(current: String?, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
-    val index = Tabs.indexOfFirst { it.first == current }.coerceAtLeast(0)
+    val animeTab = io.github.aeradawn.riptide.Settings.flow.collectAsState().value.animeCategory
+    val tabs = AllTabs.filter { it.first != "anime" || animeTab }
+    val index = tabs.indexOfFirst { it.first == current }.coerceAtLeast(0)
     Box(
         modifier
             .fillMaxWidth()
@@ -74,7 +83,7 @@ fun TabBar(current: String?, modifier: Modifier = Modifier, onSelect: (String) -
                 .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(24)))
                 .padding(6.dp)
         ) {
-            val slot = maxWidth / Tabs.size
+            val slot = maxWidth / tabs.size
             val x by animateDpAsState(slot * index, spring(dampingRatio = 0.7f, stiffness = 608f), label = "tab")
             Box(
                 Modifier
@@ -85,7 +94,7 @@ fun TabBar(current: String?, modifier: Modifier = Modifier, onSelect: (String) -
                     .background(BrandGradientH)
             )
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                Tabs.forEachIndexed { i, (route, label, icon) ->
+                tabs.forEachIndexed { i, (route, label, icon) ->
                     val selected = i == index
                     val lift by animateFloatAsState(if (selected) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 800f), label = "lift")
                     Column(

@@ -93,7 +93,7 @@ import io.github.aeradawn.riptide.Settings
 import io.github.aeradawn.riptide.VideoEntity
 
 /** The same library page, focused differently for each bottom tab. */
-enum class LibraryMode { HOME, SEARCH, SHOWS, MOVIES }
+enum class LibraryMode { HOME, SEARCH, SHOWS, MOVIES, ANIME }
 
 private enum class SortBy(val label: String) { RECENT("Recently added"), WATCHED("Last watched"), TITLE("Title"), RATING("Rating"), YEAR("Year") }
 
@@ -136,7 +136,9 @@ private fun LibraryScreenContent(
     val settings by Settings.flow.collectAsState()
 
     var chosenKind by rememberSaveable { mutableStateOf("ALL") }
-    val kind = when (mode) { LibraryMode.SHOWS -> Kind.SHOW; LibraryMode.MOVIES -> Kind.MOVIE; else -> chosenKind }
+    val kind = when (mode) { LibraryMode.SHOWS -> Kind.SHOW; LibraryMode.MOVIES -> Kind.MOVIE; LibraryMode.ANIME -> "ALL"; else -> chosenKind }
+    // With the Anime tab on, anime lives there and not under Shows or Movies.
+    val animeTab = settings.animeCategory
     val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     if (mode == LibraryMode.SEARCH) {
         androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
@@ -151,10 +153,11 @@ private fun LibraryScreenContent(
     val mediaById = remember(all) { all.associateBy { it.id } }
     val genres = remember(all) { all.flatMap { it.genreList }.distinct().sorted() }
 
-    val filtered = remember(all, byMedia, kind, genre, sort, query, unwatchedOnly) {
+    val filtered = remember(all, byMedia, kind, genre, sort, query, unwatchedOnly, animeTab, mode) {
         val q = query.trim().lowercase()
         all.filter { m ->
             (kind == "ALL" || m.kind == kind) &&
+                (when (mode) { LibraryMode.ANIME -> m.anime; LibraryMode.SHOWS, LibraryMode.MOVIES -> !(animeTab && m.anime); else -> true }) &&
                 (genre == null || genre in m.genreList) &&
                 (q.isEmpty() || m.title.lowercase().contains(q) || m.genres.lowercase().contains(q) ||
                     m.overview.orEmpty().lowercase().contains(q) || m.year?.toString() == q) &&
@@ -214,19 +217,24 @@ private fun LibraryScreenContent(
                             LibraryMode.SEARCH -> "Search"
                             LibraryMode.SHOWS -> "Shows"
                             LibraryMode.MOVIES -> "Movies"
+                            LibraryMode.ANIME -> "Anime"
                         },
                         style = MaterialTheme.typography.displaySmall,
                     )
-                    val shows = all.count { it.kind == Kind.SHOW }
-                    val movies = all.size - shows
+                    val inTab = if (animeTab) all.filter { !it.anime } else all
+                    val shows = inTab.count { it.kind == Kind.SHOW }
+                    val movies = inTab.count { it.kind == Kind.MOVIE }
+                    val anime = all.count { it.anime }
                     Text(
                         when {
                             all.isEmpty() -> "Nothing here yet"
                             mode == LibraryMode.SHOWS -> "$shows show${if (shows == 1) "" else "s"}"
                             mode == LibraryMode.MOVIES -> "$movies movie${if (movies == 1) "" else "s"}"
+                            mode == LibraryMode.ANIME -> "$anime title${if (anime == 1) "" else "s"}"
                             mode == LibraryMode.SEARCH && query.isNotBlank() -> "${filtered.size} result${if (filtered.size == 1) "" else "s"}"
                             mode == LibraryMode.SEARCH -> "Titles, genres, years and summaries"
-                            else -> "$movies movie${if (movies == 1) "" else "s"} · $shows show${if (shows == 1) "" else "s"}"
+                            else -> "$movies movie${if (movies == 1) "" else "s"} · $shows show${if (shows == 1) "" else "s"}" +
+                                (if (animeTab && anime > 0) " · $anime anime" else "")
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = Palette.TextDim,

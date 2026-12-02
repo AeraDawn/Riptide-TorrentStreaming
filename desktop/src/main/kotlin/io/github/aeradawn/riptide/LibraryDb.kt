@@ -56,6 +56,10 @@ data class MediaEntity(
     val addedAt: Long,
     val lastPlayedAt: Long = 0,
     val awards: String? = null,
+    /** Anime (found on AniList): shown in the Anime tab when that's on. */
+    val anime: Boolean = false,
+    /** The original (Japanese) title of an anime, shown under the English one on its page. */
+    val nativeTitle: String? = null,
 ) {
     val genreList: List<String> get() = genres.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 }
@@ -202,7 +206,7 @@ private fun MediaEntity.toJson() = JSONObject()
     .put("posterUrl", posterUrl).put("backdropUrl", backdropUrl).put("genres", genres).put("runtimeMin", runtimeMin)
     .put("tmdbRating", tmdbRating).put("imdbRating", imdbRating).put("rottenTomatoes", rottenTomatoes)
     .put("metacritic", metacritic).put("trailerKey", trailerKey).put("matchState", matchState)
-    .put("addedAt", addedAt).put("lastPlayedAt", lastPlayedAt).put("awards", awards)
+    .put("addedAt", addedAt).put("lastPlayedAt", lastPlayedAt).put("awards", awards).put("anime", anime).put("nativeTitle", nativeTitle)
 
 private fun mediaFrom(j: JSONObject) = MediaEntity(
     id = j.getLong("id"), kind = j.getString("kind"), title = j.getString("title"),
@@ -212,7 +216,7 @@ private fun mediaFrom(j: JSONObject) = MediaEntity(
     genres = j.optString("genres", ""), runtimeMin = j.int("runtimeMin"), tmdbRating = j.dbl("tmdbRating"),
     imdbRating = j.str("imdbRating"), rottenTomatoes = j.str("rottenTomatoes"), metacritic = j.str("metacritic"),
     trailerKey = j.str("trailerKey"), matchState = j.optString("matchState", MatchState.PENDING),
-    addedAt = j.optLong("addedAt"), lastPlayedAt = j.optLong("lastPlayedAt"), awards = j.str("awards"),
+    addedAt = j.optLong("addedAt"), lastPlayedAt = j.optLong("lastPlayedAt"), awards = j.str("awards"), anime = j.optBoolean("anime"), nativeTitle = j.str("nativeTitle"),
 )
 
 private fun VideoEntity.toJson() = JSONObject()

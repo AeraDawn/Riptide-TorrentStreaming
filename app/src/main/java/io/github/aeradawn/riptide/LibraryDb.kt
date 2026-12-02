@@ -62,6 +62,10 @@ data class MediaEntity(
     val addedAt: Long,
     val lastPlayedAt: Long = 0,
     val awards: String? = null,
+    /** Anime (found on AniList): shown in the Anime tab when that's on. */
+    val anime: Boolean = false,
+    /** The original (Japanese) title of an anime, shown under the English one on its page. */
+    val nativeTitle: String? = null,
 ) {
     val genreList: List<String> get() = genres.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 }
@@ -194,7 +198,7 @@ interface LibraryDao {
     suspend fun touchTorrent(hash: String, now: Long)
 }
 
-@Database(entities = [TorrentEntity::class, MediaEntity::class, VideoEntity::class], version = 2, exportSchema = false)
+@Database(entities = [TorrentEntity::class, MediaEntity::class, VideoEntity::class], version = 3, exportSchema = false)
 abstract class LibraryDb : RoomDatabase() {
     abstract fun dao(): LibraryDao
 }
@@ -206,9 +210,17 @@ val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
     }
 }
 
+/** v3: anime flag and original title. */
+val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE media ADD COLUMN anime INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE media ADD COLUMN nativeTitle TEXT")
+    }
+}
+
 /** The library store on Android: a Room database. */
 internal fun openLibraryDao(): LibraryDao = androidx.room.Room.databaseBuilder(Platform.context, LibraryDb::class.java, "library.db")
-    .addMigrations(MIGRATION_1_2)
+    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
     .fallbackToDestructiveMigration()
     .build()
     .dao()
