@@ -23,6 +23,32 @@ object Library {
 
     fun init() {
         dao = openLibraryDao()
+        scope.launch { runCatching { reparseEpisodes() } }
+    }
+
+    /**
+     * Videos added before the file-name reader understood a numbering (anime "Title - 01",
+     * "[Group] Title 01", "第01話"…) were filed as extra videos: read their names again, and
+     * turn a "movie" made of numbered episodes into a show. Runs once per reader version.
+     */
+    private suspend fun reparseEpisodes() {
+        val prefs = Prefs("library")
+        if (prefs.getInt("reparse", 0) >= 1) return
+        val all = dao.allVideosNow()
+        for ((mediaId, vids) in all.groupBy { it.mediaId }) {
+            val found = vids.filter { it.episode == null }.mapNotNull { v ->
+                NameParser.parse(v.path).takeIf { it.episode != null }?.let { v to it }
+            }
+            if (found.isEmpty()) continue
+            val m = dao.mediaNow(mediaId) ?: continue
+            if (m.kind == Kind.MOVIE && found.size + vids.count { it.episode != null } < 2) continue
+            found.forEach { (v, p) -> dao.updateVideo(v.copy(season = p.season ?: 1, episode = p.episode)) }
+            if (m.kind == Kind.MOVIE) dao.updateMedia(m.copy(kind = Kind.SHOW))
+            val id = m.imdbId
+            if (id != null) runCatching { fetchEpisodes(mediaId, Metadata.details(id, Kind.SHOW)) }
+            TorrentEngine.note("APP", "Recognised ${found.size} episode${if (found.size == 1) "" else "s"} of ${m.title}")
+        }
+        prefs.edit().putInt("reparse", 1).apply()
     }
 
     private const val MIN_EPISODE_BYTES = 30L * 1024 * 1024
@@ -171,7 +197,18 @@ object Library {
 
     private suspend fun fetchEpisodes(mediaId: Long, d: Metadata.Details) {
         if (d.episodes.isEmpty()) return
-        dao.videosForNow(mediaId).filter { it.episode != null }.forEach { v ->
+        // Anime is often numbered straight through ("- 87"), not by season: an episode 1 number
+        // the show's first season doesn't have is counted through the seasons in order instead.
+        val inOrder = d.episodes.filter { it.season > 0 }.sortedWith(compareBy({ it.season }, { it.episode }))
+        dao.videosForNow(mediaId).filter { it.episode != null }.forEach { v0 ->
+            var v = v0
+            val season = v.season ?: 1
+            if (season == 1 && d.episodes.none { it.season == 1 && it.episode == v.episode }) {
+                inOrder.getOrNull((v.episode ?: 0) - 1)?.let { e ->
+                    v = v.copy(season = e.season, episode = e.episode)
+                    dao.updateVideo(v)
+                }
+            }
             d.episodes.firstOrNull { it.season == (v.season ?: 1) && it.episode == v.episode }?.let { e ->
                 dao.updateVideo(v.copy(episodeTitle = e.title, episodeOverview = e.overview, stillUrl = e.stillUrl))
             }

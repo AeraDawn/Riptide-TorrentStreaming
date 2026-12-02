@@ -100,15 +100,47 @@ object Metadata {
 
     /** Best automatic match: exact title and year win, then search rank. */
     suspend fun bestMatch(title: String, kind: String, year: Int?): SearchResult? {
-        val results = search(title, kind, year)
-        val norm = NameParser.normalize(title)
-        return results.maxByOrNull { r ->
+        val direct = scored(search(title, kind, year), listOf(title), year)
+        if (direct != null && direct.second >= 200) return direct.first
+        // Anime and other foreign titles are often named in romaji or the original language
+        // ("Shingeki no Kyojin"): ask AniList for the other names and search those too.
+        val alt = runCatching { animeTitles(title) }.getOrNull()
+        if (alt != null) {
+            val names = listOfNotNull(alt.english, alt.romaji, alt.native).distinct()
+            val results = names.flatMap { n -> runCatching { search(n, kind, alt.year ?: year) }.getOrDefault(emptyList()) }
+            scored(results, names + title, alt.year ?: year)?.takeIf { it.second >= 200 || direct == null }?.let { return it.first }
+        }
+        return direct?.first
+    }
+
+    private fun scored(results: List<SearchResult>, names: List<String>, year: Int?): Pair<SearchResult, Double>? {
+        val norms = names.map { NameParser.normalize(it) }.toSet()
+        return results.map { r ->
             var score = r.rank
-            if (NameParser.normalize(r.title) == norm) score += 200
+            if (NameParser.normalize(r.title) in norms) score += 200
             if (year != null && r.year == year) score += 150
             if (year != null && r.year != null && kotlin.math.abs(r.year - year) == 1) score += 50
-            score
-        }
+            r to score
+        }.maxByOrNull { it.second }
+    }
+
+    data class AnimeTitles(val english: String?, val romaji: String?, val native: String?, val year: Int?)
+
+    /** AniList (public, no key): the English/romaji names of an anime called [query] in any of them. */
+    private suspend fun animeTitles(query: String): AnimeTitles? = withContext(Dispatchers.IO) {
+        val gql = JSONObject()
+            .put("query", "query(\$q:String){Media(search:\$q,type:ANIME){title{english romaji native} synonyms startDate{year}}}")
+            .put("variables", JSONObject().put("q", query))
+        val c = java.net.URL("https://graphql.anilist.co").openConnection() as java.net.HttpURLConnection
+        c.requestMethod = "POST"; c.doOutput = true
+        c.connectTimeout = 10_000; c.readTimeout = 15_000
+        c.setRequestProperty("Content-Type", "application/json")
+        c.setRequestProperty("Accept", "application/json")
+        c.outputStream.use { it.write(gql.toString().toByteArray()) }
+        if (c.responseCode != 200) return@withContext null
+        val media = JSONObject(c.inputStream.bufferedReader().readText()).optJSONObject("data")?.optJSONObject("Media") ?: return@withContext null
+        val t = media.optJSONObject("title") ?: return@withContext null
+        AnimeTitles(t.str("english"), t.str("romaji"), t.str("native"), media.optJSONObject("startDate")?.optInt("year")?.takeIf { it > 0 })
     }
 
     suspend fun details(id: String, kind: String): Details = withContext(Dispatchers.IO) {

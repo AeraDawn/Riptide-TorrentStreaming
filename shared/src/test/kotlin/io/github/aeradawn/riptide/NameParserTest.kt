@@ -55,4 +55,31 @@ class NameParserTest {
         assertEquals("fastandfurious", NameParser.normalize("The Fast & Furious"))
         assertEquals(NameParser.normalize("Rosé Pine"), NameParser.normalize("rosé pine"))
     }
+
+    @Test fun animeDashNumbering() {
+        val p = NameParser.parse("[Erai-raws] Death Note - 01 [1080p][Multiple Subtitle][BCE68CE7].mkv")
+        assertEquals("Death Note", p.title)
+        assertEquals(1, p.episode)
+        val q = NameParser.parse("[SubsPlease] Shingeki no Kyojin - 87v2 (1080p) [A1B2C3D4].mkv")
+        assertEquals("Shingeki no Kyojin", q.title)
+        assertEquals(87, q.episode)
+    }
+
+    @Test fun animeSeasonAndFormats() {
+        val p = NameParser.parse("Death Note - 01x01 - Rebirth.mkv")
+        assertEquals("Death Note", p.title)
+        assertEquals(1, p.season)
+        assertEquals(1, p.episode)
+        val q = NameParser.parse("[Group] Kimetsu no Yaiba 2nd Season - 05 [720p].mkv")
+        assertEquals(2, q.season)
+        assertEquals(5, q.episode)
+        val r = NameParser.parse("[Group] Mushishi 12 [BD 1080p].mkv")
+        assertEquals("Mushishi", r.title)
+        assertEquals(12, r.episode)
+    }
+
+    @Test fun animeBatchFolder() {
+        val p = NameParser.parse("[Erai-raws] Death Note - 01 ~ 37 [1080p][Multiple Subtitle]")
+        assertEquals("Death Note", p.title)
+    }
 }

@@ -28,11 +28,21 @@ object NameParser {
             """remastered|imax|complete|multi|subs?|dubbed|internal|limited|amzn|nf|dsnp|hmax|atvp)\b"""
     )
     private val leadingGroup = Regex("""^\s*\[[^\]]*]\s*""")
+    /** Any other [bracketed] tag: "[1080p]", "[Multiple Subtitle]", a CRC like "[BCE68CE7]". */
+    private val bracketTag = Regex("""\s*\[[^\]]*]\s*""")
+    /** Anime style "Title - 01", "Title - 01v2", "Title - 120 (..)". */
+    private val dashEpisode = Regex("""\s-\s(\d{1,4})(?:v\d)?(?=\s|$|\(|\.)""")
+    /** "Title 2nd Season", "Title Season 2" (as a season, before a dash episode). */
+    private val ordinalSeason = Regex("""(?i)\b(\d{1,2})(?:st|nd|rd|th)\s+season\b""")
+    /** Japanese "第01話", and "#01". */
+    private val kanjiEpisode = Regex("""第\s*(\d{1,4})\s*話|#(\d{1,4})\b""")
 
     fun parse(raw: String): Parsed {
         var name = raw.substringAfterLast('/')
         if (isVideo(name)) name = name.substringBeforeLast('.')
+        val hadGroup = leadingGroup.containsMatchIn(name)
         name = leadingGroup.replace(name, "")
+        name = bracketTag.replace(name, " ")
         val clean = name.replace('.', ' ').replace('_', ' ').replace(Regex("""\s+"""), " ").trim()
 
         var season: Int? = null
@@ -45,13 +55,24 @@ object NameParser {
             episode = se.groupValues[2].toIntOrNull()
             cuts += se.range.first
         } else {
-            seasonOnly.find(clean)?.let { m ->
-                season = (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull()
+            (seasonOnly.find(clean) ?: ordinalSeason.find(clean))?.let { m ->
+                season = (m.groupValues[1].ifEmpty { m.groupValues.getOrElse(2) { "" } }).toIntOrNull()
                 cuts += m.range.first
             }
             episodeOnly.find(clean)?.let { m ->
                 episode = m.groupValues[1].toIntOrNull()
                 cuts += m.range.first
+            }
+            // Anime numbering: "Title - 01", "第01話", or a bare number after a fansub tag
+            // ("[Group] Title 01"). Numbers that look like resolutions or years don't count.
+            if (episode == null) {
+                val m = dashEpisode.find(clean) ?: kanjiEpisode.find(clean)
+                    ?: if (hadGroup) Regex("""\s(\d{2,4})(?:v\d)?$""").find(clean) else null
+                val n = m?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toIntOrNull()
+                if (m != null && n != null && n !in setOf(480, 576, 720, 1080, 2160) && !(n in 1920..2049 && m.groupValues[0].trim().length == 4)) {
+                    episode = n
+                    cuts += m.range.first
+                }
             }
         }
 
