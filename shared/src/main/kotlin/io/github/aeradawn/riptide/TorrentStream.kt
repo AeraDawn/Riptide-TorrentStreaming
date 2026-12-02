@@ -234,10 +234,14 @@ class TorrentStream(
         if (!cuesDecided) {
             // Right after the app starts the torrent is re-checked, and until that finishes
             // libtorrent reports no pieces at all. Wait for the check (it takes a few seconds).
-            val deadline = System.currentTimeMillis() + 15_000
+            val t0 = System.currentTimeMillis()
+            val deadline = t0 + 15_000
             while (!released && handle.isValid && System.currentTimeMillis() < deadline && isChecking()) Thread.sleep(100)
+            val t1 = System.currentTimeMillis()
             cuesPatch = MkvCues.patchFor(file, isComplete())
             cuesDecided = true
+            val t2 = System.currentTimeMillis()
+            if (t2 - t0 > 2_000) TorrentEngine.note("STREAM", "Opening $fileName took ${(t2 - t0) / 1000}s (waiting for the torrent check ${(t1 - t0) / 1000}s, seek index ${(t2 - t1) / 1000}s${if (cuesPatch != null) ", index built" else ""})")
         }
         cuesPatch
     }

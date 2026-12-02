@@ -89,6 +89,7 @@ class HlsTranscoder(
     private val muxer = TsMuxer(dir.apply { deleteRecursively(); mkdirs() })
     @Volatile private var stopped = false
     private var player: ExoPlayer? = null
+    @Volatile private var tracksSeen = false
 
     // Video
     private var videoEncoder: MediaCodec? = null
@@ -255,8 +256,20 @@ class HlsTranscoder(
             override fun onTracksChanged(tracks: Tracks) {
                 if (subtitles != null && !subtitleOverrideDone) pickSubtitles(tracks, p)
                 if (videoEncoder != null) return
-                val format = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }?.getTrackFormat(0) ?: return
-                if (format.width <= 0 || format.height <= 0) return
+                tracksSeen = true
+                val group = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }
+                if (group == null) {
+                    if (tracks.groups.isNotEmpty()) status("No video track this phone can decode (tracks: ${tracks.groups.joinToString { g -> g.getTrackFormat(0).sampleMimeType ?: "?" }})")
+                    return
+                }
+                val format = group.getTrackFormat(0)
+                if (!group.isSupported) status("This phone may not decode ${format.sampleMimeType} ${format.width}x${format.height}; trying anyway")
+                if (format.width <= 0 || format.height <= 0) {
+                    // Some files don't state the picture size up front: assume 16:9 rather than waiting forever.
+                    status("Source video ${format.sampleMimeType} doesn't state its size; assuming 16:9")
+                    setUpVideo(1920, 1080, p)
+                    return
+                }
                 status("Source video: ${format.sampleMimeType} ${format.width}x${format.height}; audio: " +
                     (tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }?.getTrackFormat(0)?.sampleMimeType ?: "none"))
                 setUpVideo(format.width, format.height, p)
@@ -282,6 +295,15 @@ class HlsTranscoder(
         p.seekTo(startMs)
         p.playWhenReady = false // start once the encoder surface is attached
         p.prepare()
+        // If the video hasn't even been opened after a while, say where it's stuck.
+        main.postDelayed({
+            if (!tracksSeen && player === p) {
+                val state = when (p.playbackState) { Player.STATE_IDLE -> "idle"; Player.STATE_BUFFERING -> "loading"; Player.STATE_READY -> "ready"; else -> "ended" }
+                Thread {
+                    status("Still opening the video after 15s (converter $state). ${runCatching { stream.debugState() }.getOrDefault("")}")
+                }.start()
+            }
+        }, 15_000)
     }
 
     /** Select the same subtitle track the phone is showing (matched by id, then language/label). */
