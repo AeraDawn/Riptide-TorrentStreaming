@@ -85,6 +85,8 @@ object Transfers {
         }.sortedByDescending { it.second }
     }.getOrDefault(emptyList())
 
+    fun isUserPaused(hash: String) = hash in userPaused
+
     fun pause(hash: String) {
         userPaused += hash
         TorrentEngine.managedTorrents()[hash]?.pause()

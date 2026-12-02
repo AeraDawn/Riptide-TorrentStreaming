@@ -2,6 +2,7 @@ package io.github.aeradawn.riptide
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.AnnounceEntry
@@ -407,8 +408,58 @@ object TorrentEngine {
             // it paused, stuck at 0 peers.
             runCatching { th.unsetFlags(TorrentFlags.AUTO_MANAGED); th.resume() }
             if (Settings.current.sequential) th.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
-            TorrentStream(th, ti, fileIndex, hash, torrentDir(hash)).also { currentStream = it }
+            TorrentStream(th, ti, fileIndex, hash, torrentDir(hash)).also { currentStream = it; holdOthers(it) }
         }
+
+    @Volatile private var networkPaused = false
+    private val holdScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    /** Torrents paused so a video that's starting has every connection and all the bandwidth. */
+    private val heldForStart = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private var holdRelease: kotlinx.coroutines.Job? = null
+
+    /**
+     * While a newly chosen video starts, every other torrent (downloads, finished ones seeding,
+     * cache sharing) is paused: their peers and requests used connection slots and bandwidth the
+     * new video needed, so switching shows or episodes was slow. They carry on once the video
+     * has a good start (16 MB ahead), or after 30 s at the most, or when the stream closes.
+     */
+    private fun holdOthers(s: TorrentStream) {
+        heldForStart -= s.infoHash
+        for ((h, other) in managed) {
+            if (h == s.infoHash || !other.isValid || h in heldForStart) continue
+            if (Transfers.isUserPaused(h)) continue
+            runCatching { other.unsetFlags(TorrentFlags.AUTO_MANAGED); other.pause() }
+            heldForStart += h
+        }
+        if (heldForStart.isEmpty()) return
+        log("STREAM", "Paused ${heldForStart.size} other torrent${if (heldForStart.size == 1) "" else "s"} while ${s.fileName} starts")
+        holdRelease?.cancel()
+        holdRelease = holdScope.launch {
+            val t0 = System.currentTimeMillis()
+            while (System.currentTimeMillis() - t0 < 30_000 && currentStream === s && !s.isReleased) {
+                if (runCatching { s.stats().bufferedAheadBytes }.getOrDefault(0L) >= 16L * 1024 * 1024) break
+                kotlinx.coroutines.delay(500)
+            }
+            // A newer video took over: it holds them now.
+            if (currentStream !== s && currentStream?.isReleased == false) return@launch
+            releaseHeld()
+        }
+    }
+
+    private fun releaseHeld() {
+        val list = heldForStart.toList()
+        heldForStart.clear()
+        var n = 0
+        for (h in list) {
+            val th = managed[h]?.takeIf { it.isValid } ?: continue
+            // Left as they would be otherwise: off Wi-Fi, paused by you, or finished and not sharing.
+            if (networkPaused || Transfers.isUserPaused(h) || (TorrentStore.isDone(h) && !Settings.current.passiveSeeding)) continue
+            runCatching { th.setFlags(TorrentFlags.AUTO_MANAGED); th.resume() }
+            n++
+        }
+        if (n > 0) log("STREAM", "Resumed $n other torrent${if (n == 1) "" else "s"}")
+    }
 
     /**
      * Download whole files in the background (the Download buttons), alongside whatever else
@@ -501,6 +552,7 @@ object TorrentEngine {
 
     /** Pause everything (Wi-Fi only, off Wi-Fi) or resume torrents that still have work to do. */
     fun setNetworkPaused(paused: Boolean) {
+        networkPaused = paused
         managed.forEach { (hash, th) ->
             if (!th.isValid) return@forEach
             if (paused) th.pause() else if (!TorrentStore.isDone(hash) || Settings.current.passiveSeeding) th.resume()

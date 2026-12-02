@@ -50,6 +50,7 @@ class TorrentStream(
         return isComplete().also { if (it) completeCached = true }
     }
     @Volatile private var released = false
+    val isReleased: Boolean get() = released
     @Volatile var readPosition = 0L
         private set
 
