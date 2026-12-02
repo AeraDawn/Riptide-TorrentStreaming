@@ -48,6 +48,9 @@ object TorrentEngine {
 
     /** info-hash hex → handle, for every torrent this app has added. */
     private val managed = ConcurrentHashMap<String, TorrentHandle>()
+
+    /** The session's handle for [hash], if it's added (tests and diagnostics). */
+    fun handleFor(hash: String): TorrentHandle? = managed[hash]?.takeIf { it.isValid }
     private val trackersByHash = ConcurrentHashMap<String, List<String>>()
     private val trackerMessages = ConcurrentHashMap<String, String>()
 
