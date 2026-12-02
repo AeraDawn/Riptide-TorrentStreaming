@@ -1,0 +1,10 @@
+name: IA torrent info
+on:
+  push:
+    branches: [ia-tools]
+jobs:
+  info:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 i.py
