@@ -194,7 +194,7 @@ class TorrentStream(
     private var unfocused: Array<org.libtorrent4j.Priority>? = null
     private val focusLock = Any()
 
-    private fun setFocus(on: Boolean, around: Int) = synchronized(focusLock) {
+    private fun setFocus(on: Boolean, around: Int): Unit = synchronized(focusLock) {
         if (on == focused || released || !handle.isValid) return
         runCatching {
             val prios = handle.piecePriorities()
@@ -221,6 +221,7 @@ class TorrentStream(
                 TorrentEngine.debug("STREAM") { "focus lifted; $fileName downloads in the background again" }
             }
         }.onFailure { TorrentEngine.debug("STREAM") { "focus change failed: $it" } }
+        Unit
     }
 
     /** The pieces from [piece] for a few seconds of playback are all here. */
