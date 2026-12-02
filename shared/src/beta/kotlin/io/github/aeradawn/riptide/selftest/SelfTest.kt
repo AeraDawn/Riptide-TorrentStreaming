@@ -86,6 +86,8 @@ object SelfTest {
     val lines = MutableStateFlow<List<Line>>(emptyList())
     val running = MutableStateFlow(false)
     val finished = MutableStateFlow(false)
+    /** The results window is open (kept here, not in the screen: the test moves between screens). */
+    val showResults = MutableStateFlow(false)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -179,6 +181,7 @@ object SelfTest {
                     opened += r
                 }
                 TestHooks.navigate.emit("tab:HOME")
+                delay(400)
                 "${opened.size} screens opened: ${opened.joinToString(", ")}"
             }
         } } catch (e: Throwable) {
@@ -201,6 +204,9 @@ object SelfTest {
             touched.clear()
             val failed = lines.value.count { it.ok == false }
             note("Self-test finished: ${if (failed == 0) "everything passed" else "$failed step(s) failed"}")
+            // Back to where the test was started, with the results (copy / upload) open.
+            runCatching { TestHooks.navigate.emit("settings:advanced") }
+            showResults.value = true
         } }
     }
 
@@ -385,11 +391,11 @@ internal fun SelfTestSettings() {
     val running by SelfTest.running.collectAsState()
     val finished by SelfTest.finished.collectAsState()
     var confirm by remember { mutableStateOf(false) }
-    var show by remember { mutableStateOf(false) }
+    val show by SelfTest.showResults.collectAsState()
     Group("Self-test (beta)") {
         Hint("Plays two public-domain films with large swarms (Night of the Living Dead, Charade) through search, peers, playback, subtitles, seeking, the watched rule and TV conversion, then opens every screen. Mutes the sound while it runs and leaves nothing in your library. Takes up to 5 minutes and uses a few hundred MB of data. Closing the player stops it.")
         GhostButton(if (running) "Self-test running…" else "Run the self-test", modifier = Modifier.fillMaxWidth()) {
-            if (running || finished) show = true else confirm = true
+            if (running || finished) SelfTest.showResults.value = true else confirm = true
         }
     }
     if (confirm) AlertDialog(
@@ -397,13 +403,13 @@ internal fun SelfTestSettings() {
         containerColor = Palette.Sheet,
         title = { Text("Run the self-test?") },
         text = { Text("The app will open the player and other screens on its own for a while. Leave it running until it finishes.") },
-        confirmButton = { TextButton(onClick = { confirm = false; show = true; SelfTest.start() }) { Text("Start", color = Palette.Coral) } },
+        confirmButton = { TextButton(onClick = { confirm = false; SelfTest.showResults.value = true; SelfTest.start() }) { Text("Start", color = Palette.Coral) } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel", color = Palette.TextDim) } },
     )
     if (show) {
         val lines by SelfTest.lines.collectAsState()
         AlertDialog(
-            onDismissRequest = { show = false },
+            onDismissRequest = { SelfTest.showResults.value = false },
             containerColor = Palette.Sheet,
             title = { Text(if (running) "Self-test running…" else "Self-test results") },
             text = {
@@ -438,7 +444,7 @@ internal fun SelfTestSettings() {
                     }
                 }
             },
-            dismissButton = { TextButton(onClick = { show = false }) { Text("Close", color = Palette.TextDim) } },
+            dismissButton = { TextButton(onClick = { SelfTest.showResults.value = false }) { Text("Close", color = Palette.TextDim) } },
         )
     }
 }
