@@ -38,26 +38,36 @@ object UpdateCheck {
     internal val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
 
-    // Versions (as in the VERSION file): builds before 120 were 1.5.<build>; build 120 is 1.6.0,
-    // then the last number counts 0–19, the middle goes up every 20 builds, the first every 20 of those.
-    private const val FIRST_BUILD = 120
-    private const val FIRST_TOTAL = (1 * 20 + 6) * 20
+    // Versions (as in the VERSION file): builds before 120 were 1.5.<build>; 120–126 were
+    // 1.6.0–1.6.6; from build 127 (1.7) each build adds one to the second number, which runs
+    // 0–11 before the first goes up (1.11 → 2.0). Windows installers add ".0".
+    private const val FIRST_BUILD = 127
+    private const val FIRST_STEP = 1 * 12 + 7
 
     /** The version name of build [build]. */
-    fun versionOf(build: Int): String {
-        if (build < FIRST_BUILD) return "1.5.$build"
-        val t = FIRST_TOTAL + build - FIRST_BUILD
-        return "${t / 400}.${t / 20 % 20}.${t % 20}"
+    fun versionOf(build: Int): String = when {
+        build < 120 -> "1.5.$build"
+        build < FIRST_BUILD -> "1.6.${build - 120}"
+        else -> (FIRST_STEP + build - FIRST_BUILD).let { "${it / 12}.${it % 12}" }
     }
 
     /** The build number a version name stands for (0 for a local build). */
     fun buildOf(version: String): Int {
         val p = version.trim().split('.').map { it.toIntOrNull() ?: return 0 }
-        if (p.size < 3) return 0
-        val (major, minor, last) = p
-        val t = (major * 20 + minor) * 20 + last
-        // Older numbering: the last part was the build itself.
-        return if (last >= 20 || t < FIRST_TOTAL) last else t - FIRST_TOTAL + FIRST_BUILD
+        if (p.size < 2) return 0
+        val (major, minor) = p
+        val last = p.getOrNull(2)
+        // Three numbers with a non-zero last, or below 1.7: the older numbering.
+        if (last != null && (last != 0 || major * 12 + minor < FIRST_STEP)) {
+            return when {
+                last >= 20 || (major == 1 && minor <= 5) -> last
+                major == 1 && minor == 6 -> 120 + last
+                else -> last
+            }
+        }
+        if (minor >= 12) return 0
+        val step = major * 12 + minor
+        return if (step < FIRST_STEP) 0 else step - FIRST_STEP + FIRST_BUILD
     }
 
     /** The newest release that has [asset] attached, or null if none is newer than [current]. */

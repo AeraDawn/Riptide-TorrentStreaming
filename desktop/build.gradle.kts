@@ -11,13 +11,16 @@ group = "io.github.aeradawn.riptide"
 // MSI versions must be MAJOR.MINOR.BUILD with BUILD <= 65535.
 val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt().coerceIn(1, 65535)
 fun riptideVersion(build: Int): String {
-    // VERSION: "1.6.0 at build 120". Builds before that were 1.5.<build>.
-    val m = Regex("""(\d+)\.(\d+)\.(\d+) at build (\d+)""").find(listOf(rootProject.file("../VERSION"), rootProject.file("VERSION")).firstOrNull { it.exists() }?.readText().orEmpty())
+    // VERSION: "1.7 at build 127": from that build on, each main build adds one to the second
+    // number, and when it would reach 12 the first goes up instead (1.11 → 2.0). Builds 120–126
+    // were 1.6.0–1.6.6, earlier ones 1.5.<build>.
+    val m = Regex("""(\d+)\.(\d+) at build (\d+)""").find(listOf(rootProject.file("../VERSION"), rootProject.file("VERSION")).firstOrNull { it.exists() }?.readText().orEmpty())
         ?: return "1.0.$build"
-    val (ma, mi, pa, first) = m.destructured
-    if (build < first.toInt()) return "1.5.$build"
-    val total = (ma.toInt() * 20 + mi.toInt()) * 20 + pa.toInt() + (build - first.toInt())
-    return "${total / 400}.${total / 20 % 20}.${total % 20}"
+    val (ma, mi, first) = m.destructured
+    if (build < 120) return "1.5.$build"
+    if (build < first.toInt()) return "1.6.${build - 120}"
+    val t = ma.toInt() * 12 + mi.toInt() + (build - first.toInt())
+    return "${t / 12}.${t % 12}".let { "$it.0" } // the Windows installer wants three numbers
 }
 
 // Release channel: "beta" builds (from the Riptide-Beta branch) install alongside the stable app,

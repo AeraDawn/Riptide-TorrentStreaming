@@ -8,15 +8,42 @@ import org.json.JSONObject
  * Settings travel with the library through Google Drive (settings.json in the app folder).
  * The most recent change wins: a change made here is sent; a newer change made on another
  * device is applied here. Options that only make sense per device (storage limit, network
- * port, speed limits, text size…) stay as they are on each device.
+ * port, speed limits…) stay as they are on each device, and appearance options are kept per
+ * platform (Android devices share one look, Windows PCs another).
  */
 object SettingsSync {
     /** Per-device options, never synced. */
     val local = setOf(
         "storageLimitGb", "listenPort", "wifiOnly", "enableUpnp", "maxConnections", "maxConnectionsPerTorrent",
         "uploadLimitKBps", "downloadLimitKBps", "readaheadMb", "bufferSeconds", "preferFfmpegAudio",
-        "castAudioOffsetMs", "orientation", "textScale", "iconFollowsTheme", "passiveSeeding", "showDiagnostics", "verboseLog", "setupDone",
+        "castAudioOffsetMs", "orientation", "passiveSeeding", "showDiagnostics", "verboseLog", "setupDone",
     )
+
+    /**
+     * Appearance options travel separately for each kind of device: an Android device gets the
+     * look last set on Android, a Windows PC the look last set on Windows.
+     */
+    val appearance = setOf(
+        "themeMode", "brightness", "barebones", "accent", "reduceMotion", "auroraGlow", "customHue", "glowLevel",
+        "fontStyle", "textScale", "cornerScale", "headingStyle", "opaqueButtons", "iconFollowsTheme",
+        "backgroundStyle", "seekBarStyle", "gridSize", "seasonStyle", "showContinueWatching", "showRatings",
+    )
+
+    /** "android" or "windows": which appearance this device takes and sends. */
+    val platform: String get() = if (io.github.aeradawn.riptide.Platform.isDesktop) "windows" else "android"
+
+    /** This device's appearance options. */
+    fun appearanceOf(s: AppSettings): JSONObject {
+        val all = JSONObject(s.toJson())
+        return JSONObject().apply { appearance.forEach { k -> if (all.has(k)) put(k, all.get(k)) } }
+    }
+
+    /** [mine] with the shared options from [theirs] and, if given, [look] (this platform's appearance). */
+    fun combine(mine: JSONObject, theirs: JSONObject, look: JSONObject?): JSONObject {
+        theirs.keys().forEach { k -> if (k !in local && k !in appearance) mine.put(k, theirs.get(k)) }
+        look?.keys()?.forEach { k -> if (k in appearance) mine.put(k, look.get(k)) }
+        return mine
+    }
 
     /** Set while applying settings from Drive, so that isn't mistaken for a local change. */
     @Volatile private var applying = false
@@ -33,6 +60,7 @@ object SettingsSync {
     private fun shareable(s: AppSettings): JSONObject {
         val all = JSONObject(s.toJson())
         local.forEach { all.remove(it) }
+        appearance.forEach { all.remove(it) }
         return all
     }
 
@@ -50,9 +78,9 @@ object SettingsSync {
         // (A device syncing settings for the first time takes Drive's, even if it was tweaked
         // already, so a fresh install can't overwrite everything with its defaults.)
         if (remote != null && remoteAt > lastSeen && (lastSeen == 0L || remoteAt > changedHere) && remoteFrom != deviceId()) {
-            val mine = JSONObject(Settings.current.toJson())
             val theirs = remote.optJSONObject("settings") ?: JSONObject()
-            theirs.keys().forEach { k -> if (k !in local) mine.put(k, theirs.get(k)) }
+            val look = remote.optJSONObject("appearance")?.optJSONObject(platform)
+            val mine = combine(JSONObject(Settings.current.toJson()), theirs, look)
             applying = true
             try { Settings.update(AppSettings.fromJson(mine.toString())) } finally { applying = false }
             SyncStore.put("settings.remoteAt", remoteAt.toString())
@@ -62,7 +90,10 @@ object SettingsSync {
         // Changed here since the last upload (or nothing on Drive yet): send them.
         if (remote == null || changedHere > remoteAt) {
             val at = maxOf(changedHere, System.currentTimeMillis().takeIf { remote == null } ?: changedHere)
-            val doc = JSONObject().put("version", 1).put("updated", at).put("device", deviceId()).put("settings", shareable(Settings.current))
+            // Keep the other platform's appearance as it is on Drive; replace this platform's.
+            val looks = JSONObject(remote?.optJSONObject("appearance")?.toString() ?: "{}").put(platform, appearanceOf(Settings.current))
+            val doc = JSONObject().put("version", 2).put("updated", at).put("device", deviceId())
+                .put("settings", shareable(Settings.current)).put("appearance", looks)
             SyncStore.put("settings.remoteAt", at.toString())
             SyncStore.put("settings.changedAt", at.toString())
             return doc to (if (remote == null) null else "settings sent")

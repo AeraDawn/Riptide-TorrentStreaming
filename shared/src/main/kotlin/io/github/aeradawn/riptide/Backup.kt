@@ -42,6 +42,7 @@ object Backup {
             .put("app", "Riptide").put("format", 1).put("exported", System.currentTimeMillis())
             .put("version", io.github.aeradawn.riptide.ui.AppVersion.name)
             .put("settings", JSONObject(Settings.current.toJson()))
+            .put("platform", io.github.aeradawn.riptide.sync.SettingsSync.platform)
             .put("torrents", torrents)
             .put("history", history)
         doc.toString(1).toByteArray() to Summary(torrents.length(), history.length(), true)
@@ -56,8 +57,11 @@ object Backup {
         // Settings: everything except options that belong to this device (storage, network…).
         var settingsDone = false
         doc.optJSONObject("settings")?.let { theirs ->
-            val mine = JSONObject(Settings.current.toJson())
-            theirs.keys().forEach { k -> if (k !in io.github.aeradawn.riptide.sync.SettingsSync.local) mine.put(k, theirs.get(k)) }
+            // Appearance only comes along from a backup made on the same kind of device.
+            val sync = io.github.aeradawn.riptide.sync.SettingsSync
+            val samePlatform = doc.optString("platform", sync.platform) == sync.platform
+            val look = if (samePlatform) JSONObject().apply { sync.appearance.forEach { k -> if (theirs.has(k)) put(k, theirs.get(k)) } } else null
+            val mine = sync.combine(JSONObject(Settings.current.toJson()), theirs, look)
             Settings.update(AppSettings.fromJson(mine.toString()))
             settingsDone = true
         }

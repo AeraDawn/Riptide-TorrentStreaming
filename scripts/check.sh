@@ -38,7 +38,7 @@ if command -v python3 >/dev/null; then
     python3 -c "import sys,yaml; yaml.safe_load(open(sys.argv[1]))" "$w" 2>/dev/null && ok "$w parses" || fail "$w isn't valid YAML"
   done
 fi
-grep -qE '^[0-9]+\.[0-9]+\.[0-9]+ at build [0-9]+' VERSION && ok "VERSION is in the expected form" || fail "VERSION should read like '1.6.0 at build 120'"
+grep -qE '^[0-9]+\.[0-9]+ at build [0-9]+' VERSION && ok "VERSION is in the expected form" || fail "VERSION should read like '1.7 at build 127'"
 for f in app/build.gradle.kts desktop/build.gradle.kts; do
   grep -q 'BuildChannel' "$f" && ok "$f generates BuildChannel" || fail "$f doesn't generate BuildChannel (beta/stable switch)"
 done

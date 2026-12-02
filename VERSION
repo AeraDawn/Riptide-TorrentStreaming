@@ -1,3 +1,3 @@
-1.6.0 at build 120
-# From then on each build adds one to the last number; every 20 builds the middle number goes
-# up (and the last starts again at 0), and every 20 of those the first. See UpdateCheck.versionOf.
+1.7 at build 127
+# Main (stable) builds from then on: each adds one to the second number; when it would reach
+# 12 the first number goes up instead (1.11 -> 2.0). See UpdateCheck.versionOf.
