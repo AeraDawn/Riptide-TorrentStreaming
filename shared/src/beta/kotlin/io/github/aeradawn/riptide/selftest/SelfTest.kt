@@ -415,34 +415,44 @@ object SelfTest {
         uploading.value = true
         scope.launch {
             try {
-                // The whole verbose log (not the clipped copy for the clipboard), after the results.
-                val full = fullReport()
                 val errors = mutableListOf<String>()
-                // pastes.dev takes gzip uploads, so even a long log fits; the others are fallbacks.
-                val sites: List<Pair<String, (String) -> String>> = listOf(
-                    "pastes.dev" to { t ->
-                        val key = JSONObjectCompat.key(post("https://api.pastes.dev/post", gzip(t), "text/plain; charset=utf-8", gzip = true))
-                        "https://api.pastes.dev/$key"
-                    },
-                    "paste.rs" to { t -> post("https://paste.rs/", t.toByteArray(), "text/plain; charset=utf-8").trim() },
-                    "dpaste.com" to { t ->
-                        val form = "content=" + java.net.URLEncoder.encode(t, "UTF-8") + "&syntax=text&expiry_days=30"
-                        post("https://dpaste.com/api/v2/", form.toByteArray(), "application/x-www-form-urlencoded").trim()
-                    },
-                )
-                var link: String? = null
-                outer@ for ((name, send) in sites) for (size in listOf(Int.MAX_VALUE, 8_000_000, 900_000, 400_000)) {
-                    if (size != Int.MAX_VALUE && full.length <= size) continue
-                    val text = if (full.length <= size) full else full.take(20_000) + "\n…(log trimmed to fit)…\n" + full.takeLast(size - 20_100)
-                    val r = runCatching { send(text) }
-                    val url = r.getOrNull()?.takeIf { it.startsWith("http") }
-                    if (url != null) { link = url; break@outer }
-                    errors += "$name (${if (size == Int.MAX_VALUE) full.length / 1000 else size / 1000} KB): ${r.exceptionOrNull()?.message ?: r.getOrNull()?.take(80)}"
-                }
+                // The log goes up split by subject (VerboseLog): peers and torrent first, then the
+                // main paste with the results, links to those two, and app.log. Each stays small
+                // enough to read on its own.
+                val logs = io.github.aeradawn.riptide.VerboseLog
+                val peers = logs.readPart("peers")?.let { paste("peers.log", it, errors) }
+                val torrent = logs.readPart("torrent")?.let { paste("torrent.log", it, errors) }
+                val link = paste("self-test", mainReport(peers, torrent), errors)
                 uploaded.value = link
                 note(if (link != null) "Self-test log uploaded: $link" else "Couldn't upload the self-test log: ${errors.joinToString("; ")}")
             } finally { uploading.value = false }
         }
+    }
+
+    /** Uploads [text] to the first paste site that takes it (smaller copies if needed). */
+    private fun paste(name: String, text: String, errors: MutableList<String>): String? {
+        val full = if (name == "self-test") text else "Riptide self-test ${io.github.aeradawn.riptide.ui.AppVersion.name} — $name\n\n$text"
+        // pastes.dev takes gzip uploads, so even a long log fits; the others are fallbacks.
+        val sites: List<Pair<String, (String) -> String>> = listOf(
+            "pastes.dev" to { t ->
+                val key = JSONObjectCompat.key(post("https://api.pastes.dev/post", gzip(t), "text/plain; charset=utf-8", gzip = true))
+                "https://api.pastes.dev/$key"
+            },
+            "paste.rs" to { t -> post("https://paste.rs/", t.toByteArray(), "text/plain; charset=utf-8").trim() },
+            "dpaste.com" to { t ->
+                val form = "content=" + java.net.URLEncoder.encode(t, "UTF-8") + "&syntax=text&expiry_days=30"
+                post("https://dpaste.com/api/v2/", form.toByteArray(), "application/x-www-form-urlencoded").trim()
+            },
+        )
+        for ((site, send) in sites) for (size in listOf(Int.MAX_VALUE, 8_000_000, 900_000, 400_000)) {
+            if (size != Int.MAX_VALUE && full.length <= size) continue
+            val t = if (full.length <= size) full else full.take(20_000) + "\n…(log trimmed to fit)…\n" + full.takeLast(size - 20_100)
+            val r = runCatching { send(t) }
+            val url = r.getOrNull()?.takeIf { it.startsWith("http") }
+            if (url != null) return url
+            errors += "$name to $site (${minOf(size, full.length) / 1000} KB): ${r.exceptionOrNull()?.message ?: r.getOrNull()?.take(80)}"
+        }
+        return null
     }
 
     private object JSONObjectCompat {
@@ -455,23 +465,29 @@ object SelfTest {
         return b.toByteArray()
     }
 
-    /** The results, then the full verbose log file (or the in-memory log if there's no file). */
-    private fun fullReport(): String {
-        val file = io.github.aeradawn.riptide.VerboseLog.readAll() ?: return report()
+    /** The results, links to the other parts of the log, then app.log (or the whole log). */
+    private fun mainReport(peers: String?, torrent: String?): String {
+        val logs = io.github.aeradawn.riptide.VerboseLog
+        val app = logs.readPart("app")
+        val whole = if (app == null) logs.readAll() else null
+        if (app == null && whole == null) return report()
         return buildString {
             appendLine("Riptide self-test (${io.github.aeradawn.riptide.ui.AppVersion.name})")
             lines.value.forEach { l ->
                 appendLine((when (l.ok) { true -> "PASS  "; false -> "FAIL  "; null -> "" }) + l.step + if (l.detail.isNotBlank()) " — ${l.detail}" else "")
             }
             appendLine()
-            append(TorrentEngine.diagnostics().substringBefore("--- Recent events"))
-            // The lines that tell the story first, so they're quick to find in a long log.
-            val key = Regex("""^\S+ (SELFTEST|STREAM|PLAYER|CAST|CONVERT|HEARTBEAT|BLOCK_TIMEOUT|FREEZE|APP|TRAFFIC|ERROR)\b""")
-            appendLine("---- key lines ----")
-            file.lineSequence().filter { key.containsMatchIn(it) }.forEach { appendLine(it) }
+            appendLine("peers.log (connections, pieces, blocks): ${peers ?: "not uploaded"}")
+            appendLine("torrent.log (trackers, DHT, torrent state): ${torrent ?: "not uploaded"}")
             appendLine()
-            appendLine("---- verbose.log (${file.length / 1000} KB) ----")
-            append(file)
+            append(TorrentEngine.diagnostics().substringBefore("--- Recent events"))
+            if (app != null) {
+                appendLine("---- app.log (${app.length / 1000} KB) ----")
+                append(app)
+            } else {
+                appendLine("---- verbose.log (${whole!!.length / 1000} KB) ----")
+                append(whole)
+            }
         }
     }
 

@@ -226,6 +226,11 @@ data class AppSettings(
         // kept the piece the player needed waiting.)
         sp.setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 500)
         sp.setInteger(settings_pack.int_types.max_allowed_in_request_queue.swigValue(), 2000)
+        // Each peer is kept supplied with this many seconds' worth of requests (default 3). A
+        // block the player suddenly needs is queued behind that at the peer: the self-test log
+        // showed every needed piece waiting 3-5 s with 40 peers at 4-7 MB/s. With many peers,
+        // one second's worth each still keeps the connection full.
+        sp.setInteger(settings_pack.int_types.request_queue_time.swigValue(), 1)
         sp.setInteger(settings_pack.int_types.request_timeout.swigValue(), 5)
         sp.setInteger(settings_pack.int_types.piece_timeout.swigValue(), 5)
         sp.setBoolean(settings_pack.bool_types.strict_end_game_mode.swigValue(), false)
