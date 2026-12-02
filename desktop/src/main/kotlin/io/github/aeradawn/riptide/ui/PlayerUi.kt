@@ -95,7 +95,11 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
     LaunchedEffect(Unit) {
         if (ThemeState.reduceMotion) { PlayerIntro.progress = 1f; return@LaunchedEffect }
         PlayerIntro.progress = 0f
-        androidx.compose.animation.core.animate(0f, 1f, animationSpec = tween(1100, easing = androidx.compose.animation.core.LinearEasing)) { v, _ -> PlayerIntro.progress = v }
+        // Always end fully shown, even if the intro is cut short (e.g. casting starts at once):
+        // a half-finished intro left the casting screen's seek bar shrunk and faded.
+        try {
+            androidx.compose.animation.core.animate(0f, 1f, animationSpec = tween(1100, easing = androidx.compose.animation.core.LinearEasing)) { v, _ -> PlayerIntro.progress = v }
+        } finally { PlayerIntro.progress = 1f }
     }
 
     LaunchedEffect(controls, poked, c.isPlaying, panel) {

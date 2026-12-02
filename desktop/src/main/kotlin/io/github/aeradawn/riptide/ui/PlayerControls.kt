@@ -173,6 +173,8 @@ internal fun TorrentSeekBar(
     pieces: BooleanArray,
     onScrub: (Long) -> Unit,
     onSeek: (Long) -> Unit,
+    /** The player's opening animation; off on the casting screen, which has none. */
+    intro: Boolean = true,
 ) {
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
@@ -214,7 +216,7 @@ internal fun TorrentSeekBar(
         Canvas(
             Modifier.fillMaxSize().graphicsLayer {
                 // Intro: folds out from the middle.
-                val p = PlayerIntro.stage(0.05f, 0.6f)
+                val p = if (intro) PlayerIntro.stage(0.05f, 0.6f) else 1f
                 scaleX = p
                 alpha = (p * 2.5f).coerceAtMost(1f)
             }

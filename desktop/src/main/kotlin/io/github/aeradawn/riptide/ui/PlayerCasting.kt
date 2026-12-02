@@ -245,7 +245,7 @@ internal fun CastingOverlay(c: PlayerController, state: CastManager.State, onBac
                     Spacer(Modifier.weight(1f))
                     Text(if (duration > 0) formatDuration(duration) else "--:--", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
                 }
-                TorrentSeekBar(position, duration, 0L, c.pieces, onScrub = { }, onSeek = { CastManager.seekTo(it) })
+                TorrentSeekBar(position, duration, 0L, c.pieces, onScrub = { }, onSeek = { CastManager.seekTo(it) }, intro = false)
                 Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     Box(Modifier.align(Alignment.Center)) { StatsPill(c.stats) }
                     Row(
