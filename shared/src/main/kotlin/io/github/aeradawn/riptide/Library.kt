@@ -347,6 +347,9 @@ object Library {
         io.github.aeradawn.riptide.sync.SyncManager.requestSync()
     }
 
+    /** The library's video for file [index] of torrent [hash], if any. */
+    suspend fun videoAt(hash: String, index: Int): VideoEntity? = withContext(Dispatchers.IO) { dao.video(hash, index) }
+
     /** The video after [current] for the same show (next episode), if any. */
     suspend fun nextAfter(current: VideoEntity): VideoEntity? {
         if (current.episode == null) return null

@@ -255,6 +255,29 @@ internal fun StreamingSettings(d: SettingsDraft) {
         Toggle("Fetch the start and end first", "Most video files keep their index there, so playback starts faster.", s.prioritizeEdges) { s = s.copy(prioritizeEdges = it) }
         if (!Platform.isDesktop) Toggle("Wi-Fi only", "Pauses downloading and seeding on mobile data.", s.wifiOnly) { s = s.copy(wifiOnly = it) }
     }
+    Group("Faster starts and seeks") {
+        Toggle(
+            "Play pieces as they arrive",
+            "Plays the parts of a piece already downloaded instead of waiting for all of it. Much faster with torrents that use big pieces; a rare bad block from a peer can show as a brief glitch.",
+            s.partialPieces,
+        ) { s = s.copy(partialPieces = it) }
+        Toggle(
+            "Remember fast peers",
+            "Notes which peers send each torrent's data fastest and connects to them first next time, before trackers answer.",
+            s.rememberPeers,
+        ) { s = s.copy(rememberPeers = it) }
+        if (s.rememberPeers) {
+            var known by remember { mutableStateOf(io.github.aeradawn.riptide.PeerMemory.count()) }
+            if (known > 0) GhostButton("Forget remembered peers ($known torrent${if (known == 1) "" else "s"})") { io.github.aeradawn.riptide.PeerMemory.clear(); known = 0 }
+        }
+        Label("Prepare episodes ahead")
+        Choice(
+            listOf("OFF" to "Off", "EPISODES" to "Next episodes", "SEASON" to "Rest of the season", "SHOW" to "Whole show"),
+            s.prepareAhead,
+        ) { s = s.copy(prepareAhead = it) }
+        if (s.prepareAhead == "EPISODES") Steps("Episodes", listOf(1, 2, 3, 4, 5, 6, 8, 10), s.prepareCount, { "$it" }) { s = s.copy(prepareCount = it) }
+        Hint("While an episode plays, the start and end of the next unwatched ones download in the background, so they begin almost at once. A few MB to about 30 MB each, depending on the torrent; the space used is shown in Settings → Storage.")
+    }
     Group("Speed limits") {
         val rates = listOf(0, 128, 256, 512, 1024, 2048, 5120, 10240, 20480)
         Steps("Download limit", rates, s.downloadLimitKBps, { if (it == 0) "Unlimited" else limitLabel(it) }) { s = s.copy(downloadLimitKBps = it) }
@@ -378,6 +401,12 @@ internal fun StorageSettings(d: SettingsDraft) {
     Group("Downloads") {
         val used = remember { TorrentEngine.diskUsage().values.sum() }
         Hint("Currently using ${formatBytes(used)}.")
+        // Settings → Streaming → Prepare episodes ahead.
+        val (prepared, preparedBytes) = remember { io.github.aeradawn.riptide.PrepareAhead.usage() }
+        if (prepared > 0 || s.prepareAhead != "OFF") Hint(
+            "Prepared episodes: $prepared, using ${formatBytes(preparedBytes)} (included above)" +
+                if (s.prepareAhead == "OFF") ". Preparing is off; these go as the cache is cleaned up." else "."
+        )
         NavRow("Manage downloads", "See what's using space and delete downloads") { leave(onStorage) }
     }
 }

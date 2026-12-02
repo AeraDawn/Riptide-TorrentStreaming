@@ -77,6 +77,13 @@ data class AppSettings(
     val playerLook: String = "",
     /** The home screen's look (ui/Looks.kt HomeLook as JSON; empty = from the older poster settings). */
     val homeLook: String = "",
+    /** Read a piece's finished blocks before the whole piece is in (faster starts and seeks). */
+    val partialPieces: Boolean = true,
+    /** Remember each torrent's fastest peers and connect to them first next time. */
+    val rememberPeers: Boolean = true,
+    /** Download the start and end of upcoming episodes: OFF, EPISODES (next [prepareCount]), SEASON or SHOW. */
+    val prepareAhead: String = "OFF",
+    val prepareCount: Int = 3,
     /** Anime gets its own tab (and leaves the Shows and Movies tabs). */
     val animeCategory: Boolean = false,
     /** Anime: English title, with the Japanese one in italics under it on the show's page. */
@@ -283,6 +290,7 @@ data class AppSettings(
         put("gridSize", gridSize); put("showContinueWatching", showContinueWatching)
         put("showRatings", showRatings); put("seasonStyle", seasonStyle)
         put("playerLook", playerLook); put("homeLook", homeLook)
+        put("partialPieces", partialPieces); put("rememberPeers", rememberPeers); put("prepareAhead", prepareAhead); put("prepareCount", prepareCount)
         put("animeCategory", animeCategory); put("animeJapaneseTitle", animeJapaneseTitle)
         put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("upNextAtCredits", upNextAtCredits); put("resumeMode", resumeMode)
         put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize)
@@ -353,6 +361,10 @@ data class AppSettings(
                 showRatings = j.optBoolean("showRatings", d.showRatings),
                 seasonStyle = j.optString("seasonStyle", d.seasonStyle),
                 playerLook = j.optString("playerLook", d.playerLook),
+                partialPieces = j.optBoolean("partialPieces", d.partialPieces),
+                rememberPeers = j.optBoolean("rememberPeers", d.rememberPeers),
+                prepareAhead = j.optString("prepareAhead", d.prepareAhead),
+                prepareCount = j.optInt("prepareCount", d.prepareCount),
                 homeLook = j.optString("homeLook", d.homeLook),
                 animeCategory = j.optBoolean("animeCategory", d.animeCategory),
                 animeJapaneseTitle = j.optBoolean("animeJapaneseTitle", d.animeJapaneseTitle),

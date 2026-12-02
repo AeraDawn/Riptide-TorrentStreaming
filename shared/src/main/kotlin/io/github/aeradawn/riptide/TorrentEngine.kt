@@ -72,6 +72,7 @@ object TorrentEngine {
     fun init() {
         VerboseLog.dir = File(Platform.dataDir, "logs")
         startHeartbeat()
+        startPeerSampler()
         saveDir = Platform.downloadsRoot
         LifetimeStats.start(File(saveDir.absoluteFile.parentFile ?: saveDir, "lifetime-stats.json")) {
             runCatching { session.totalDownload() to session.totalUpload() }.getOrDefault(0L to 0L)
@@ -178,6 +179,62 @@ object TorrentEngine {
     private fun flag(st: Any, name: String): Any? = runCatching {
         call(call(call(st, "flags"), "and_", org.libtorrent4j.TorrentFlags::class.java.getField(name).get(null)), "nonZero")
     }.getOrNull()
+
+    /**
+     * Every 5 s while something plays: which peers are sending it data and how fast, for
+     * [PeerMemory] (so they're connected first next time).
+     */
+    @Volatile private var peerReadWarned = false
+
+    private fun startPeerSampler() {
+        Thread({
+            while (true) {
+                runCatching { Thread.sleep(5000) }
+                val s = currentStream ?: continue
+                if (s.isReleased) continue
+                runCatching {
+                    val th = managed[s.infoHash]?.takeIf { it.isValid } ?: return@runCatching
+                    val raw = (call(th, "peerInfo") as? Iterable<*>)?.toList().orEmpty()
+                    val peers = raw.mapNotNull { pi ->
+                        val ep = endpointOf(call(pi, "ip") ?: call(pi, "endpoint")) ?: return@mapNotNull null
+                        val rate = (call(pi, "downSpeed") as? Number ?: call(pi, "downloadRate") as? Number)?.toInt() ?: 0
+                        ep to rate
+                    }
+                    // Once, if libtorrent's peer details don't read as expected (so nothing is kept).
+                    if (raw.isNotEmpty() && peers.isEmpty() && !peerReadWarned) {
+                        peerReadWarned = true
+                        log("STREAM", "Can't read peer addresses to remember them (got ${call(raw.first(), "ip")})")
+                    }
+                    PeerMemory.record(s.infoHash, peers)
+                }
+            }
+        }, "peer-sampler").apply { isDaemon = true }.start()
+    }
+
+    /** "1.2.3.4:5678" or "[::1]:5678" from libtorrent's peer address (a string or an endpoint). */
+    private fun endpointOf(o: Any?): String? {
+        val t = o?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val port = t.substringAfterLast(':').toIntOrNull() ?: return null
+        val host = t.substringBeforeLast(':').removePrefix("[").removeSuffix("]")
+        if (host.isEmpty() || port <= 0) return null
+        return if (':' in host) "[$host]:$port" else "$host:$port"
+    }
+
+    /** Connects [th] to the peers that were fastest for it before (Settings → Remember fast peers). */
+    private fun connectRemembered(th: TorrentHandle, hash: String) {
+        val list = PeerMemory.best(hash)
+        if (list.isEmpty()) return
+        val ctor = runCatching { Class.forName("org.libtorrent4j.TcpEndpoint").getConstructor(String::class.java, Int::class.javaPrimitiveType) }.getOrNull()
+        val connect = th.javaClass.methods.firstOrNull { it.name == "connectPeer" && it.parameterCount == 1 }
+        if (ctor == null || connect == null) { log("STREAM", "Can't connect remembered peers (libtorrent4j has no connectPeer)"); return }
+        var n = 0
+        for (ep in list) runCatching {
+            val host = ep.substringBeforeLast(':').removePrefix("[").removeSuffix("]")
+            val port = ep.substringAfterLast(':').toInt()
+            connect.invoke(th, ctor.newInstance(host, port)); n++
+        }
+        log("STREAM", "Connecting to $n remembered fast peer${if (n == 1) "" else "s"} for ${hash.take(8)}")
+    }
 
     /** Every few seconds with Verbose log on: what the session and the current stream are doing. */
     private fun startHeartbeat() {
@@ -408,7 +465,9 @@ object TorrentEngine {
             // it paused, stuck at 0 peers.
             runCatching { th.unsetFlags(TorrentFlags.AUTO_MANAGED); th.resume() }
             if (Settings.current.sequential) th.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
-            TorrentStream(th, ti, fileIndex, hash, torrentDir(hash)).also { currentStream = it; holdOthers(it) }
+            PeerMemory.flush()
+            connectRemembered(th, hash)
+            TorrentStream(th, ti, fileIndex, hash, torrentDir(hash)).also { currentStream = it; holdOthers(it); afterStart(it) }
         }
 
     @Volatile private var networkPaused = false
@@ -473,6 +532,67 @@ object TorrentEngine {
         addOrFind(t, wanted)
         log("APP", "Downloading ${files.size} file${if (files.size == 1) "" else "s"} of ${hash.take(8)}")
         SeedService.start()
+    }
+
+    /**
+     * Prepare ahead: the pieces an episode needs to start — its first 4 MB and last 2 MB (where
+     * an MKV keeps its index and an MP4 often its header) — downloaded in the background so it
+     * starts almost at once. Returns how many pieces were queued. The rest of the file isn't
+     * downloaded. Loads the torrent if it isn't already.
+     */
+    internal suspend fun prepareFile(hash: String, fileIndex: Int): Int = withContext(Dispatchers.IO) {
+        var th = managed[hash]?.takeIf { it.isValid }
+        if (th == null) {
+            val t = TorrentStore.load(hash) ?: return@withContext 0
+            val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }.associateWith { Priority.DEFAULT }.toMutableMap()
+            currentStream?.takeIf { it.infoHash == hash }?.let { wanted[it.fileIndex] = Priority.TOP_PRIORITY }
+            th = addOrFind(t, wanted)
+        }
+        val ti = th.torrentFile() ?: return@withContext 0
+        var n = 0
+        for (p in preparePieces(ti, fileIndex)) if (!th.havePiece(p)) {
+            runCatching { th.piecePriority(p, Priority.DEFAULT) }; n++
+        }
+        n
+    }
+
+    /** The pieces [prepareFile] fetches for [fileIndex]. */
+    internal fun preparePieces(ti: TorrentInfo, fileIndex: Int): List<Int> {
+        val fs = ti.files()
+        if (fileIndex !in 0 until fs.numFiles()) return emptyList()
+        val off = fs.fileOffset(fileIndex)
+        val size = fs.fileSize(fileIndex)
+        if (size <= 0) return emptyList()
+        val pl = ti.pieceLength().toLong()
+        val first = (off / pl).toInt()
+        val last = ((off + size - 1) / pl).toInt()
+        val headEnd = ((off + minOf(size, 4L * 1024 * 1024) - 1) / pl).toInt()
+        val tailStart = ((off + size - minOf(size, 2L * 1024 * 1024)) / pl).toInt()
+        return ((first..headEnd) + (tailStart..last)).distinct()
+    }
+
+    /** For Settings → Storage: of the prepared [files] ("hash:index"), how many bytes are on disk. */
+    fun preparedBytes(files: Collection<String>): Long = files.sumOf { key ->
+        val hash = key.substringBefore(':')
+        val index = key.substringAfter(':').toIntOrNull() ?: return@sumOf 0L
+        val th = managed[hash]?.takeIf { it.isValid } ?: return@sumOf 0L
+        val ti = th.torrentFile() ?: return@sumOf 0L
+        preparePieces(ti, index).sumOf { p -> if (runCatching { th.havePiece(p) }.getOrDefault(false)) ti.pieceSize(p).toLong() else 0L }
+    }
+
+    /** After a stream has a good start: prepare what comes next (Settings → Streaming). */
+    private fun afterStart(s: TorrentStream) {
+        if (Settings.current.prepareAhead == "OFF") return
+        holdScope.launch {
+            val t0 = System.currentTimeMillis()
+            // Not while it's starting: it would take bandwidth from the video being opened.
+            while (System.currentTimeMillis() - t0 < 30_000 && currentStream === s && !s.isReleased) {
+                if (runCatching { s.stats().bufferedAheadBytes }.getOrDefault(0L) >= 16L * 1024 * 1024) break
+                kotlinx.coroutines.delay(1000)
+            }
+            if (currentStream !== s || s.isReleased) return@launch
+            runCatching { PrepareAhead.afterStart(s.infoHash, s.fileIndex) }.onFailure { log("APP", "Preparing next episodes failed: $it") }
+        }
     }
 
     /**
@@ -571,17 +691,22 @@ object TorrentEngine {
     }
 
     /** Block the calling (player loader) thread until [piece] is downloaded and verified. */
-    internal fun awaitPiece(handle: TorrentHandle, piece: Int, isClosed: () -> Boolean) {
+    /**
+     * Waits until [piece] is downloaded, or until [ready] says enough of it is (blocks already on
+     * disk that the reader can use before the whole piece is in).
+     */
+    internal fun awaitPiece(handle: TorrentHandle, piece: Int, ready: (() -> Boolean)? = null, isClosed: () -> Boolean) {
         if (handle.havePiece(piece)) return
         val since = System.currentTimeMillis()
         var reported = since
         debug("STREAM", "waiting for piece $piece on ${Thread.currentThread().name}")
-        try { awaitPieceLoop(handle, piece, isClosed, since) { now -> if (verbose && now - reported >= 3000) { reported = now; true } else false } }
+        try { awaitPieceLoop(handle, piece, isClosed, since, ready) { now -> if (verbose && now - reported >= 3000) { reported = now; true } else false } }
         finally { debug("STREAM") { "piece $piece wait over after ${System.currentTimeMillis() - since}ms (have=${runCatching { handle.havePiece(piece) }.getOrDefault(false)})" } }
     }
 
-    private inline fun awaitPieceLoop(handle: TorrentHandle, piece: Int, isClosed: () -> Boolean, since: Long, report: (Long) -> Boolean) {
+    private inline fun awaitPieceLoop(handle: TorrentHandle, piece: Int, isClosed: () -> Boolean, since: Long, noinline ready: (() -> Boolean)?, report: (Long) -> Boolean) {
         while (!handle.havePiece(piece)) {
+            if (ready != null && ready()) return
             val now = System.currentTimeMillis()
             if (report(now)) {
                 val st = runCatching { handle.status() }.getOrNull()
@@ -594,8 +719,9 @@ object TorrentEngine {
                 throw InterruptedIOException("Stream closed while waiting for piece $piece")
             }
             try {
-                // Woken by PIECE_FINISHED; the timeout covers a missed signal.
-                pieceLock.withLock { pieceFinished.await(250, TimeUnit.MILLISECONDS) }
+                // Woken by PIECE_FINISHED; the timeout covers a missed signal (and, when blocks
+                // can be read early, is how often they're looked at).
+                pieceLock.withLock { pieceFinished.await(if (ready != null) 120 else 250, TimeUnit.MILLISECONDS) }
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw InterruptedIOException("Interrupted while waiting for piece $piece")
@@ -604,6 +730,7 @@ object TorrentEngine {
     }
 
     fun clearCurrentStream() {
+        PeerMemory.flush()
         currentStream?.release()
         currentStream = null
     }

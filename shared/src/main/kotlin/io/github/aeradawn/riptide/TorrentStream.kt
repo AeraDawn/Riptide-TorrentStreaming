@@ -323,12 +323,76 @@ class TorrentStream(
                 // A paused torrent (e.g. seeding was stopped) would never deliver it.
                 val now = System.currentTimeMillis()
                 if (now - lastResume > 5_000) { lastResume = now; runCatching { handle.resume() } }
-                TorrentEngine.awaitPiece(handle, piece) { isClosed() || released }
+                // Blocks already on disk can be read before the whole piece is in: with big
+                // pieces (16 MB in the self-test's Breaking Bad) the player otherwise waited for
+                // all of one to read its first few KB (21 s to start, 20 s to seek).
+                val inPiece = fileOffset + position - piece.toLong() * pieceLength
+                val early = if (Settings.current.partialPieces) ({ readyInPiece(piece, inPiece) > 0 }) else null
+                TorrentEngine.awaitPiece(handle, piece, early) { isClosed() || released }
+                if (!handle.havePiece(piece)) {
+                    val ready = readyInPiece(piece, inPiece)
+                    if (ready > 0) {
+                        if (piece != lastEarlyPiece) { lastEarlyPiece = piece; TorrentEngine.debug("STREAM") { "reading piece $piece before it's complete (${ready / 1024} KB ready from here)" } }
+                        val pieceEndInFile = (piece + 1) * pieceLength - fileOffset
+                        return min(min(maxLen.toLong(), ready), min(pieceEndInFile, length) - position).toInt()
+                    }
+                }
             }
             if (focused && nearbyReady(piece, 8)) setFocus(false, piece)
         }
         val pieceEndInFile = (piece + 1) * pieceLength - fileOffset
         return min(maxLen.toLong(), min(pieceEndInFile, length) - position).toInt()
+    }
+
+    @Volatile private var lastEarlyPiece = -1
+
+    /**
+     * How many bytes from [offset] (within [piece]) are already written to disk, block after
+     * block with none missing, while the piece as a whole is still downloading. libtorrent
+     * writes each 16 KB block as it arrives and reports which are written ("finished"). Read by
+     * name, so a libtorrent4j difference can only turn early reads off, never break streaming.
+     */
+    private fun readyInPiece(piece: Int, offset: Long): Long = runCatching {
+        val queue = DownloadQueue.of(handle) ?: return 0L
+        val blocks = queue[piece] ?: return 0L
+        val block = 16 * 1024
+        var i = (offset / block).toInt()
+        if (i >= blocks.size || !blocks[i]) return 0L
+        while (i < blocks.size && blocks[i]) i++
+        i.toLong() * block - offset
+    }.getOrDefault(0L)
+
+    /** libtorrent's download queue: for each piece being downloaded, which blocks are on disk. */
+    private object DownloadQueue {
+        @Volatile private var broken = false
+        private val methods = java.util.concurrent.ConcurrentHashMap<String, java.lang.reflect.Method>()
+        private fun call(o: Any, vararg names: String): Any? {
+            for (n in names) {
+                val key = o.javaClass.name + "." + n
+                val m = methods[key] ?: o.javaClass.methods.firstOrNull { it.name == n && it.parameterCount == 0 }?.also { methods[key] = it } ?: continue
+                return m.invoke(o)
+            }
+            return null
+        }
+
+        fun of(handle: org.libtorrent4j.TorrentHandle): Map<Int, BooleanArray>? {
+            if (broken) return null
+            return try {
+                val q = call(handle, "getDownloadQueue", "downloadQueue") as? Iterable<*> ?: return null.also { fail("no download queue") }
+                q.mapNotNull { pp ->
+                    pp ?: return@mapNotNull null
+                    val idx = (call(pp, "pieceIndex", "piece_index", "index") as? Number)?.toInt() ?: return@mapNotNull null
+                    val raw = call(pp, "blocks")
+                    val list: List<Any?> = when (raw) { is Array<*> -> raw.toList(); is Iterable<*> -> raw.toList(); else -> return@mapNotNull null }
+                    idx to BooleanArray(list.size) { b -> list[b]?.let { call(it, "state", "getState") }?.toString()?.contains("FINISHED", true) == true }
+                }.toMap()
+            } catch (e: Throwable) { fail(e.toString()); null }
+        }
+
+        private fun fail(why: String) {
+            broken = true
+            TorrentEngine.note("STREAM", "Reading pieces early is off: libtorrent's download queue couldn't be read ($why)")
+        }
     }
 
     @Volatile private var lastProgress = 0f
