@@ -559,6 +559,9 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             }
         }
     }
+    /** The activity is going away: the self-test no longer has this player (unless another took over). */
+    fun detachTestProbe() { if (TestHooks.player === probe) TestHooks.player = null }
+
     /** Player state copied on the main thread each second, for the self-test's thread. */
     @Volatile private var probeState = Triple(0L, 0L, false)
     @Volatile private var probeSubs = false

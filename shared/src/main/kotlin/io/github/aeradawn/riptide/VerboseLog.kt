@@ -9,7 +9,7 @@ import java.util.concurrent.Executors
  * previous one kept as verbose.1.log), so a long session can be shared in full.
  */
 object VerboseLog {
-    private const val MAX_BYTES = 20L * 1024 * 1024
+    private const val MAX_BYTES = 50L * 1024 * 1024
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "verbose-log").apply { isDaemon = true } }
     @Volatile var dir: File? = null
     private var out: Writer? = null
@@ -22,19 +22,18 @@ object VerboseLog {
         writer.execute {
             runCatching {
                 if (out == null) {
+                    // A fresh log each time the app starts (and each time it reaches the size
+                    // limit): the file is overwritten, not added to.
                     d.mkdirs()
-                    val f = File(d, "verbose.log")
-                    written = f.length()
-                    out = java.io.FileOutputStream(f, true).bufferedWriter()
+                    File(d, "verbose.1.log").delete()
+                    written = 0
+                    out = java.io.FileOutputStream(File(d, "verbose.log"), false).bufferedWriter()
                 }
                 out!!.write(line); out!!.write("\n")
                 written += line.length + 1
                 if (written > MAX_BYTES) {
+                    // At 50 MB, start the file over.
                     out!!.close(); out = null
-                    val f = File(d, "verbose.log")
-                    val old = File(d, "verbose.1.log")
-                    old.delete(); f.renameTo(old)
-                    written = 0
                 }
             }
         }

@@ -40,43 +40,42 @@ import kotlinx.coroutines.withTimeout
 import java.io.File
 
 /**
- * The beta's self-test (Settings → Advanced, beta builds only): plays two freely licensed films
- * from the Internet Archive through the whole app — search, peers, playback, subtitles, seeking,
+ * The beta's self-test (Settings → Advanced, beta builds only): plays two public-domain films
+ * through the whole app — search, peers, playback, subtitles, seeking,
  * the watched rule, TV conversion — then opens every screen, and leaves nothing behind.
  */
 object SelfTest {
     /** One test video: a magnet (fixed, so every run is the same) and which file to play. */
     private data class Case(val label: String, val magnet: String, val file: String, val loadSeconds: Long)
 
-    // Both from the Internet Archive, both Blender open movies under Creative Commons Attribution:
-    // - Big Buck Bunny, 4K 60 fps (3840x2160 H.264, 642 MB), (c) Blender Foundation, CC BY 3.0
-    //   https://archive.org/details/big-buck-bunny-4k-60fps
-    // - Tears of Steel, 720p (1280x534 MKV, 364 MB), (c) Blender Foundation, CC BY 3.0
-    //   https://archive.org/details/Tears-of-Steel
-    // Archive.org seeds them itself (trackers, web seeds), so they're always available; xs= lets
-    // the app take the .torrent straight from archive.org when its info-hash still matches.
+    // Two public-domain films (US: published without a copyright notice), chosen for their
+    // large swarms — measured on the live network (PeerCheckTest) at 100+ peers each:
+    // - Night of the Living Dead (1968), 1080p H.264 MP4, 1.5 GB (≈330 peers, 30 MB/s on CI)
+    // - Charade (1963), 1080p H.264 MP4, 1.8 GB (≈110 peers, 7 MB/s on CI)
+    // No Creative Commons film had more than ~30 seeders; these always have plenty.
     private val cases = listOf(
         Case(
-            "4K: Big Buck Bunny (3840x2160, 60 fps)",
-            "magnet:?xt=urn:btih:6120ed078e587fb0ffd42e6dafee2c1a767a4a3d&dn=big-buck-bunny-4k-60fps" +
-                "&tr=http%3A%2F%2Fbt1.archive.org%3A6969%2Fannounce&tr=http%3A%2F%2Fbt2.archive.org%3A6969%2Fannounce" +
-                "&ws=https%3A%2F%2Farchive.org%2Fdownload%2F" +
-                "&xs=https%3A%2F%2Farchive.org%2Fdownload%2Fbig-buck-bunny-4k-60fps%2Fbig-buck-bunny-4k-60fps_archive.torrent",
-            "BigBuckBunny4k60fps.mp4",
-            loadSeconds = 240,
+            "Night of the Living Dead (1968), 1080p",
+            "magnet:?xt=urn:btih:11ea02584fa6351956f35671962ab46354d99060&dn=Night+of+the+Living+Dead+1968+1080p" +
+                "&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce" +
+                "&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce",
+            ".mp4",
+            loadSeconds = 60,
         ),
         Case(
-            "720p: Tears of Steel (1280x534, MKV)",
-            "magnet:?xt=urn:btih:6017b98802e817efe25792f247dac599b10db96a&dn=Tears-of-Steel" +
-                "&tr=http%3A%2F%2Fbt1.archive.org%3A6969%2Fannounce&tr=http%3A%2F%2Fbt2.archive.org%3A6969%2Fannounce" +
-                "&ws=https%3A%2F%2Farchive.org%2Fdownload%2F" +
-                "&xs=https%3A%2F%2Farchive.org%2Fdownload%2FTears-of-Steel%2FTears-of-Steel_archive.torrent",
-            "tears_of_steel_720p.mkv",
-            loadSeconds = 150,
+            "Charade (1963), 1080p",
+            "magnet:?xt=urn:btih:099e87036120d8dd3a19fc4147f9294a8ebd8109&dn=Charade+1963+1080p" +
+                "&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce" +
+                "&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce",
+            ".mp4",
+            loadSeconds = 45,
         ),
     )
 
     data class Line(val step: String, val ok: Boolean?, val detail: String = "")
+
+    /** Peers a test torrent must reach (or download fast without). */
+    private const val MIN_PEERS = 8
 
     val lines = MutableStateFlow<List<Line>>(emptyList())
     val running = MutableStateFlow(false)
@@ -95,6 +94,8 @@ object SelfTest {
     private suspend fun step(name: String, seconds: Long, block: suspend () -> String): Boolean {
         val t0 = System.currentTimeMillis()
         val r = runCatching { withTimeout(seconds * 1000) { block() } }
+        // Stopped by the user or by the overall time limit: not this step's failure; stop here.
+        if (!kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!.isActive) throw kotlinx.coroutines.CancellationException(stopReason ?: "time limit")
         val took = "${(System.currentTimeMillis() - t0) / 100 / 10.0}s"
         r.onSuccess { add(Line(name, true, listOf(it, took).filter { s -> s.isNotBlank() }.joinToString(", "))) }
         r.onFailure { e ->
@@ -108,19 +109,45 @@ object SelfTest {
         while (!check()) delay(250)
     }
 
+    private var job: kotlinx.coroutines.Job? = null
+    /** Set while a case has the player open; if it closes without us, the user left: stop. */
+    @Volatile private var expectPlayer = false
+    @Volatile private var stopReason: String? = null
+    /** Torrents the test added, to delete at the end. */
+    private val touched = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /** Everything must finish within this. */
+    private const val TOTAL_SECONDS = 300L
+
     fun start() {
         if (running.value) return
         running.value = true
         finished.value = false
+        stopReason = null
         lines.value = emptyList()
-        scope.launch { try { run() } finally { running.value = false; finished.value = true } }
+        job = scope.launch { try { run() } finally { running.value = false; finished.value = true } }
+        // Watch for the player being closed by the user (back button) and stop the test then.
+        scope.launch {
+            while (running.value) {
+                if (expectPlayer && TestHooks.player == null) stop("the player was closed")
+                delay(300)
+            }
+        }
+    }
+
+    /** Stop now (the Stop button, or the player closed); the clean-up still runs. */
+    fun stop(reason: String = "stopped") {
+        if (!running.value || stopReason != null) return
+        stopReason = reason
+        expectPlayer = false
+        job?.cancel()
     }
 
     private suspend fun run() {
         val before = Settings.current
         val volume = runCatching { Platform.mediaVolume }.getOrDefault(-1f)
         note("Self-test starting (app ${io.github.aeradawn.riptide.ui.AppVersion.name}, volume ${(volume * 100).toInt()}%, verbose log ${if (before.verboseLog) "on" else "off"})")
-        try {
+        try { kotlinx.coroutines.withTimeout(TOTAL_SECONDS * 1000) {
             // Silence, and the full log.
             TestHooks.muted = true
             runCatching { Platform.mediaVolume = 0f }
@@ -128,7 +155,7 @@ object SelfTest {
             if (!before.verboseLog) withContext(Dispatchers.Main) { Settings.update(Settings.current.copy(verboseLog = true)) }
             add(Line("Verbose log on", true, if (before.verboseLog) "was already on" else "turned on for the test"))
 
-            step("Search the Internet Archive", 60) {
+            step("Search the Internet Archive", 20) {
                 val site = SiteSearch.Site("archive", "Internet Archive", "ARCHIVE", "https://archive.org")
                 val results = SiteSearch.search(site, "big buck bunny")
                 check(results.isNotEmpty()) { "no results" }
@@ -137,52 +164,70 @@ object SelfTest {
 
             for (case in cases) runCase(case)
 
-            step("Open every screen", 180) {
+            step("Open every screen", 40) {
                 val opened = mutableListOf<String>()
                 for (r in TestHooks.routes) {
                     TestHooks.navigate.emit(r)
-                    delay(1_000)
+                    delay(600)
                     opened += r
                 }
                 TestHooks.navigate.emit("tab:HOME")
                 "${opened.size} screens opened: ${opened.joinToString(", ")}"
             }
-        } catch (e: Throwable) {
-            add(Line("Self-test stopped", false, e.message ?: e.toString()))
-        } finally {
+        } } catch (e: Throwable) {
+            val why = stopReason?.let { "Stopped: $it" }
+                ?: if (e is kotlinx.coroutines.TimeoutCancellationException) "Stopped: the ${TOTAL_SECONDS / 60}-minute limit was reached" else "Stopped: ${e.message ?: e}"
+            add(Line(why, false))
+        } finally { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            expectPlayer = false
+            TestHooks.player?.close()
             TestHooks.muted = false
             if (volume >= 0f) runCatching { Platform.mediaVolume = volume }
             add(Line("Volume restored", true, if (volume >= 0f) "${(volume * 100).toInt()}%" else ""))
-            if (!before.verboseLog) withContext(Dispatchers.Main) { Settings.update(Settings.current.copy(verboseLog = false)) }
+            if (!before.verboseLog) runCatching { withContext(Dispatchers.Main) { Settings.update(Settings.current.copy(verboseLog = false)) } }
             add(Line("Verbose log back ${if (before.verboseLog) "on" else "off"}", true))
+            // Nothing left in the cache: the test's subtitles, conversions and any download folders.
+            runCatching { File(Platform.cacheDir, "selftest.srt").delete() }
+            runCatching { File(Platform.cacheDir, "selftest-hls").deleteRecursively() }
+            for (h in touched) runCatching { TorrentEngine.deleteData(h); TorrentStore.forget(h) }
+            add(Line("Test files removed", true, "${touched.size} torrent download folder(s) and test files"))
+            touched.clear()
             val failed = lines.value.count { it.ok == false }
             note("Self-test finished: ${if (failed == 0) "everything passed" else "$failed step(s) failed"}")
-        }
+        } }
     }
 
     private suspend fun runCase(case: Case) {
         add(Line(case.label, null))
         var hash: String? = null
         try {
-            val t = withTimeout(150_000) { TorrentEngine.fetchMetadata(case.magnet) }
-            hash = TorrentStore.hashOf(t.info)
+            val t = withTimeout(30_000) { TorrentEngine.fetchMetadata(case.magnet) }
+            val h = TorrentStore.hashOf(t.info)
+            hash = h
+            touched += h
             val files = t.info.files()
-            val index = (0 until files.numFiles()).firstOrNull { files.filePath(it).endsWith(case.file) }
+            val index = (0 until files.numFiles()).filter { files.filePath(it).endsWith(case.file) }.maxByOrNull { files.fileSize(it) }
                 ?: (0 until files.numFiles()).maxByOrNull { files.fileSize(it) } ?: error("no files")
             add(Line("  Torrent found", true, "${files.filePath(index).substringAfterLast('/')} (${files.fileSize(index) / 1_048_576} MB)"))
 
-            if (!step("  Open the player", 120) {
+            if (!step("  Open the player", 20) {
                     val s = TorrentEngine.openStream(t, index)
                     withContext(Dispatchers.Main) { Platform.openPlayer(hash, index) }
                     waitFor("player") { TestHooks.player?.stream === s }
                     ""
                 }) return
+            expectPlayer = true
             val p = TestHooks.player ?: return
 
-            step("  Peers found", 90) {
+            step("  Peers found", 20) {
                 val s = p.stream ?: error("no stream")
                 var st = s.stats()
-                while (st.peers == 0 && st.downloadRate == 0) { delay(500); st = s.stats() }
+                var best = 0
+                // Enough to stream: a healthy swarm, or a fast download from whoever there is.
+                while (st.peers < MIN_PEERS && st.downloadRate < 1_500_000) {
+                    best = maxOf(best, st.peers)
+                    delay(500); st = s.stats()
+                }
                 "${st.peers} peers, ${st.downloadRate / 1024} KB/s"
             }
 
@@ -200,7 +245,7 @@ object SelfTest {
             }
 
             if (loaded) {
-                step("  Subtitles shown", 60) {
+                step("  Subtitles shown", 20) {
                     val srt = testSubtitles()
                     p.loadSubtitleFile(srt)
                     while (true) {
@@ -213,7 +258,7 @@ object SelfTest {
                     @Suppress("UNREACHABLE_CODE") ""
                 }
 
-                step("  Seeking", 150) {
+                step("  Seeking", 40) {
                     val dur = p.durationMs
                     for (fraction in listOf(0.5, 0.15)) {
                         val target = (dur * fraction).toLong()
@@ -237,16 +282,19 @@ object SelfTest {
                 "unwatched at 50%, watched at 95% and at the credits (nothing saved)"
             }
 
-            step("  TV conversion", 180) {
+            step("  TV conversion", 45) {
                 p.pause()
                 val s = p.stream ?: error("no stream")
-                check(Platform.testConvert(s, 30_000, 170_000)) { "no converted video came out" }
+                check(Platform.testConvert(s, 30_000, 40_000)) { "no converted video came out" }
                 "converted segments ready"
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Throwable) {
             add(Line("  ${case.label}", false, e.message ?: e.toString()))
-        } finally {
+        } finally { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
             // Close the player and leave nothing behind: not in the library, no files, no .torrent.
+            expectPlayer = false
             TestHooks.player?.close()
             runCatching { withTimeout(15_000) { waitFor("player closed") { TestHooks.player == null } } }
             hash?.let { h ->
@@ -254,7 +302,7 @@ object SelfTest {
                 runCatching { TorrentStore.forget(h) }
             }
             add(Line("  Closed and cleaned up", true))
-        }
+        } }
     }
 
     /** An .srt with a line every 4 seconds for 3 hours. */
@@ -270,14 +318,18 @@ object SelfTest {
         return f
     }
 
-    /** The report to copy: the results, then the full log. */
+    /**
+     * The report to copy: the results, then the recent log. Kept under ~400 KB: a bigger copy
+     * fails on Android (the clipboard refuses it). The whole log is in the verbose log file.
+     */
     fun report(): String = buildString {
         appendLine("Riptide self-test (${io.github.aeradawn.riptide.ui.AppVersion.name})")
         lines.value.forEach { l ->
             appendLine((when (l.ok) { true -> "PASS  "; false -> "FAIL  "; null -> "" }) + l.step + if (l.detail.isNotBlank()) " — ${l.detail}" else "")
         }
         appendLine()
-        append(TorrentEngine.diagnostics())
+        val log = TorrentEngine.diagnostics()
+        append(if (log.length > 400_000) "…(earlier lines left out; see the verbose log file)\n" + log.takeLast(400_000) else log)
     }
 }
 
@@ -288,7 +340,7 @@ internal fun SelfTestSettings() {
     var confirm by remember { mutableStateOf(false) }
     var show by remember { mutableStateOf(false) }
     Group("Self-test (beta)") {
-        Hint("Plays two freely licensed films from the Internet Archive (one 4K, one 720p) through search, peers, playback, subtitles, seeking, the watched rule and TV conversion, then opens every screen. Mutes the sound while it runs and leaves nothing in your library. Takes up to about 15 minutes and uses a few hundred MB of data.")
+        Hint("Plays two public-domain films with large swarms (Night of the Living Dead, Charade) through search, peers, playback, subtitles, seeking, the watched rule and TV conversion, then opens every screen. Mutes the sound while it runs and leaves nothing in your library. Takes up to 5 minutes and uses a few hundred MB of data. Closing the player stops it.")
         GhostButton(if (running) "Self-test running…" else "Run the self-test", modifier = Modifier.fillMaxWidth()) {
             if (running || finished) show = true else confirm = true
         }
@@ -319,7 +371,15 @@ internal fun SelfTestSettings() {
                     if (lines.isEmpty()) Text("Starting…", color = Palette.TextDim)
                 }
             },
-            confirmButton = { TextButton(onClick = { Platform.copy(SelfTest.report()) }, enabled = !running) { Text("Copy log", color = Palette.Coral) } },
+            confirmButton = {
+                androidx.compose.foundation.layout.Row {
+                    if (running) TextButton(onClick = { SelfTest.stop("stopped by you") }) { Text("Stop", color = Palette.Amber) }
+                    TextButton(onClick = { runCatching { Platform.copy(SelfTest.report()) } }) { Text("Copy log", color = Palette.Coral) }
+                    if (!running) io.github.aeradawn.riptide.VerboseLog.file?.takeIf { it.exists() }?.let { f ->
+                        TextButton(onClick = { runCatching { io.github.aeradawn.riptide.VerboseLog.flush(); Platform.shareLog(f) } }) { Text("Log file", color = Palette.Coral) }
+                    }
+                }
+            },
             dismissButton = { TextButton(onClick = { show = false }) { Text("Close", color = Palette.TextDim) } },
         )
     }
