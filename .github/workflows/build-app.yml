@@ -1,0 +1,217 @@
+name: Build apps
+
+# Called by build.yml (main → stable releases "build-N") and beta.yml (Riptide-Beta → beta
+# prereleases "beta-N"). Each caller has its own run numbers, so each channel numbers its own builds.
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+
+env:
+  # Read by both Gradle builds: beta builds get their own app id, name, icon and update feed.
+  RIPTIDE_CHANNEL: ${{ inputs.channel }}
+  TAG: ${{ inputs.channel == 'beta' && 'beta-' || 'build-' }}${{ github.run_number }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # Unzips any uploaded zip (whatever the phone named it) and finds the project inside
+      - name: Find project
+        run: |
+          shopt -s nullglob
+          for z in *.zip; do echo "Unzipping: $z"; unzip -q -o "$z"; done
+          GW=$(find . -name gradlew -not -path "./.git/*" | head -n1)
+          if [ -z "$GW" ]; then
+            echo "::error::No Android project found (no gradlew). Files in the repo:"
+            find . -maxdepth 3 -not -path "./.git*" | head -100
+            exit 1
+          fi
+          echo "Project found in: $(dirname "$GW")"
+          echo "PROJECT_DIR=$(dirname "$GW")" >> $GITHUB_ENV
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # GitHub's Ubuntu runners already include the Android SDK (ANDROID_HOME is set)
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # The same key must sign every build, or Android refuses to update the installed app.
+      - name: Decode signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d -i > "$RUNNER_TEMP/release.jks"
+            echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV
+          else
+            echo "::warning::SIGNING_KEYSTORE_B64 secret not set: this APK uses a temporary key and won't install over earlier builds."
+          fi
+
+      - name: Build APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --stacktrace
+
+      - name: Rename APK
+        run: |
+          cp "${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/app-release.apk" Riptide.apk
+          echo "APP_VERSION=$(cat "${{ env.PROJECT_DIR }}/.riptide-version")" >> $GITHUB_ENV
+
+      # Publishes the APK as a release so you can download it straight to your phone
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ inputs.channel == 'beta' && format('Riptide Beta {0}', github.run_number) || format('Riptide {0}', env.APP_VERSION) }}
+          prerelease: ${{ inputs.channel == 'beta' }}
+          target_commitish: ${{ github.sha }}
+          files: Riptide.apk
+
+  # The check-over (scripts/check.sh): repo hygiene, code checks, unit tests, both apps compile.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check everything
+        run: bash scripts/check.sh
+      - name: Lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-release.html
+          if-no-files-found: ignore
+      - name: Test report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: desktop/build/reports/tests/test
+
+  # Windows app: installer (.msi) and a portable zip, with VLC bundled for playback.
+  windows:
+    runs-on: windows-latest
+    needs: build
+    if: ${{ !cancelled() }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Bundle VLC
+        shell: pwsh
+        run: |
+          $v = "3.0.21"
+          Invoke-WebRequest "https://download.videolan.org/pub/videolan/vlc/$v/win64/vlc-$v-win64.zip" -OutFile vlc.zip -UserAgent "Mozilla/5.0"
+          Expand-Archive vlc.zip -DestinationPath vlctmp
+          $src = (Get-ChildItem vlctmp -Directory | Select-Object -First 1).FullName
+          $dst = "desktop/resources/windows/vlc"
+          New-Item -ItemType Directory -Force $dst | Out-Null
+          Copy-Item "$src/libvlc.dll", "$src/libvlccore.dll" $dst
+          Copy-Item "$src/plugins" $dst -Recurse
+          # VLC's licence and copyright notices ship with it (LGPL/GPL require this).
+          foreach ($f in "COPYING.txt", "AUTHORS.txt", "THANKS.txt", "NEWS.txt") {
+            if (Test-Path "$src/$f") { Copy-Item "$src/$f" $dst }
+          }
+          # Riptide's own licence and the third-party notices.
+          $lic = "desktop/resources/windows/licenses"
+          New-Item -ItemType Directory -Force $lic | Out-Null
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md $lic
+          # Not needed for playback/streaming: VLC's own interfaces, scripting, visualisations.
+          foreach ($d in "gui", "lua", "visualization", "control", "services_discovery", "video_splitter") {
+            Remove-Item -Recurse -Force "$dst/plugins/$d" -ErrorAction SilentlyContinue
+          }
+          "{0:N0} MB" -f ((Get-ChildItem $dst -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+
+      - name: Build Windows app
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew -p desktop packageMsi createDistributable --stacktrace
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1
+          # "Riptide" or "Riptide Beta"
+          $appDir = (Get-ChildItem desktop/build/compose/binaries/main/app -Directory | Select-Object -First 1).FullName
+          Copy-Item $msi.FullName Riptide-Setup.msi
+          # In-place updates: a manifest of every file (size + SHA-256) and the app split into
+          # parts that change at different rates, so an update downloads only the parts that changed.
+          $root = (Resolve-Path $appDir).Path
+          function PartOf($rel) {
+            if ($rel -like "app/resources/vlc/*") { "vlc" }
+            elseif ($rel -like "app/*") { "app" }
+            else { "runtime" }   # runtime/ and the launcher
+          }
+          $files = Get-ChildItem $root -Recurse -File | ForEach-Object {
+            $rel = $_.FullName.Substring($root.Length + 1).Replace('\', '/')
+            [pscustomobject]@{ path = $rel; size = $_.Length; sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(); part = (PartOf $rel) }
+          }
+          foreach ($p in "app", "vlc", "runtime") {
+            $stage = "update-parts/$p"
+            foreach ($f in ($files | Where-Object part -eq $p)) {
+              $d = Join-Path $stage $f.path
+              New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null
+              Copy-Item (Join-Path $root $f.path) $d
+            }
+            Compress-Archive -Path "$stage/*" -DestinationPath "Riptide-update-$p.zip"
+          }
+          @{ build = ${{ github.run_number }}; files = @($files) } | ConvertTo-Json -Depth 4 -Compress | Out-File -Encoding utf8NoBOM Riptide-update.json
+          Get-ChildItem Riptide-update-*.zip, Riptide-update.json | Format-Table Name, Length
+          Compress-Archive -Path $appDir -DestinationPath Riptide-Windows-portable.zip
+          Get-ChildItem Riptide-Setup.msi, Riptide-Windows-portable.zip | Format-Table Name, Length
+          $v = (Get-Content .riptide-version -ErrorAction SilentlyContinue)
+          if (-not $v) { $v = "build ${{ github.run_number }}" }
+          "APP_VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ inputs.channel == 'beta' && format('Riptide Beta {0}', github.run_number) || format('Riptide {0}', env.APP_VERSION) }}
+          prerelease: ${{ inputs.channel == 'beta' }}
+          target_commitish: ${{ github.sha }}
+          files: |
+            Riptide-Setup.msi
+            Riptide-Windows-portable.zip
+            Riptide-update.json
+            Riptide-update-app.zip
+            Riptide-update-vlc.zip
+            Riptide-update-runtime.zip
+
+      # Keep only the newest releases of this channel (10 stable, 5 beta), and their tags.
+      - name: Remove old releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIX: ${{ inputs.channel == 'beta' && 'beta-' || 'build-' }}
+          KEEP: ${{ inputs.channel == 'beta' && 5 || 10 }}
+        run: |
+          gh api "repos/${{ github.repository }}/releases?per_page=100" --paginate -q '.[] | [.created_at, .tag_name] | @tsv' \
+            | awk -F'\t' -v p="$PREFIX" 'index($2, p) == 1' \
+            | sort -r | tail -n +$((KEEP + 1)) | cut -f2 | while read -r tag; do
+              echo "Deleting $tag"
+              gh release delete "$tag" --yes --cleanup-tag -R "${{ github.repository }}" || true
+            done

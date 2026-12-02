@@ -70,8 +70,11 @@ object UpdateCheck {
         var best: Release? = null
         for (i in 0 until arr.length()) {
             val rel = arr.getJSONObject(i)
-            if (rel.optBoolean("draft") || rel.optBoolean("prerelease")) continue
-            val build = rel.optString("tag_name").removePrefix("build-").toIntOrNull() ?: continue
+            // Each channel only sees its own releases: stable "build-N", beta "beta-N" (prereleases).
+            if (rel.optBoolean("draft") || rel.optBoolean("prerelease") != BuildChannel.BETA) continue
+            val tag = rel.optString("tag_name")
+            if (!tag.startsWith(BuildChannel.TAG_PREFIX)) continue
+            val build = tag.removePrefix(BuildChannel.TAG_PREFIX).toIntOrNull() ?: continue
             if (build <= current || (best != null && build <= best.build)) continue
             val list = rel.optJSONArray("assets") ?: continue
             val assets = (0 until list.length()).map { list.getJSONObject(it) }

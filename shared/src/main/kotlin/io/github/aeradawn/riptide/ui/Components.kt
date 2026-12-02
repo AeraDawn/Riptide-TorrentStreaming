@@ -221,6 +221,15 @@ fun Wordmark(modifier: Modifier = Modifier) {
                 androidx.compose.ui.text.TextStyle(brush = BrandGradientH, fontWeight = FontWeight.Black)
             ),
         )
+        if (io.github.aeradawn.riptide.BuildChannel.BETA) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "BETA",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
+                color = Color(0xFF181820),
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFFFB020)).padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+        }
     }
 }
 

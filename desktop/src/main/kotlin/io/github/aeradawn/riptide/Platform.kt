@@ -14,18 +14,18 @@ object Platform {
 
     /** %APPDATA%\TorrentStream (falls back to ~/.torrentstream elsewhere). */
     val dataDir: File by lazy {
-        val base = System.getenv("APPDATA")?.let { File(it, "TorrentStream") } ?: File(System.getProperty("user.home"), ".torrentstream")
+        val base = System.getenv("APPDATA")?.let { File(it, if (BuildChannel.BETA) "TorrentStream Beta" else "TorrentStream") } ?: File(System.getProperty("user.home"), if (BuildChannel.BETA) ".torrentstream-beta" else ".torrentstream")
         base.apply { mkdirs() }
     }
 
     /** Downloads live outside the roaming profile: %LOCALAPPDATA%\TorrentStream\downloads. */
     val downloadsRoot: File by lazy {
-        val base = System.getenv("LOCALAPPDATA")?.let { File(it, "TorrentStream") } ?: dataDir
+        val base = System.getenv("LOCALAPPDATA")?.let { File(it, if (BuildChannel.BETA) "TorrentStream Beta" else "TorrentStream") } ?: dataDir
         File(base, "downloads").apply { mkdirs() }
     }
 
     val cacheDir: File by lazy {
-        val base = System.getenv("LOCALAPPDATA")?.let { File(it, "TorrentStream") } ?: dataDir
+        val base = System.getenv("LOCALAPPDATA")?.let { File(it, if (BuildChannel.BETA) "TorrentStream Beta" else "TorrentStream") } ?: dataDir
         File(base, "cache").apply { mkdirs() }
     }
 

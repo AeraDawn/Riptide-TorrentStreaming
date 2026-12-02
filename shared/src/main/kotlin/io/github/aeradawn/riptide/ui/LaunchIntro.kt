@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,15 +44,29 @@ object AppVersion { var name: String = "" }
 /** The app's mark: a bold R on the theme's gradient. */
 @Composable
 fun RiptideMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
-    Box(
-        modifier.size(size).clip(RoundedCornerShape(r((size.value * 0.3f).toInt()))).background(BrandGradient),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            "R",
-            color = Color.White,
-            style = TextStyle(fontSize = (size.value * 0.62f).sp, fontWeight = FontWeight.Black, lineHeight = (size.value * 0.62f).sp),
-        )
+    Box(modifier.size(size)) {
+        Box(
+            Modifier.size(size).clip(RoundedCornerShape(r((size.value * 0.3f).toInt()))).background(BrandGradient),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "R",
+                color = Color.White,
+                style = TextStyle(fontSize = (size.value * 0.62f).sp, fontWeight = FontWeight.Black, lineHeight = (size.value * 0.62f).sp),
+            )
+        }
+        // The beta app's mark carries a "B" badge, like its launcher icon.
+        if (io.github.aeradawn.riptide.BuildChannel.BETA) {
+            val b = size * 0.42f
+            Box(
+                Modifier.align(Alignment.TopEnd).offset(x = b * 0.3f, y = -b * 0.3f).size(b)
+                    .clip(androidx.compose.foundation.shape.CircleShape).background(Color.White).padding(b * 0.08f)
+                    .clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFFFFB020)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("B", color = Color(0xFF181820), style = TextStyle(fontSize = (b.value * 0.62f).sp, fontWeight = FontWeight.Black, lineHeight = (b.value * 0.62f).sp))
+            }
+        }
     }
 }
 

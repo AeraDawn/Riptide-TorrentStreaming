@@ -1,0 +1,22 @@
+name: Build beta
+
+# Beta: every push to Riptide-Beta makes a prerelease "Riptide Beta N" (tag beta-N). The beta
+# apps install alongside the stable ones and only update to other betas.
+on:
+  push:
+    branches: [Riptide-Beta]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: beta-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  beta:
+    uses: ./.github/workflows/build-app.yml
+    with:
+      channel: beta
+    secrets: inherit

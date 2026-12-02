@@ -133,7 +133,7 @@ fun main(args: Array<String>) {
     handleArgs(args.toList())
 
     application {
-        val icon = remember { BitmapPainter(Thread.currentThread().contextClassLoader.getResourceAsStream("icon.png")!!.use { loadImageBitmap(it) }) }
+        val icon = remember { BitmapPainter(Thread.currentThread().contextClassLoader.getResourceAsStream(if (BuildChannel.BETA) "icon-beta.png" else "icon.png")!!.use { loadImageBitmap(it) }) }
         val state = rememberWindowState(size = DpSize(1360.dp, 880.dp), position = WindowPosition(Alignment.Center))
         val fullscreen by WindowControl.fullscreen
         Window(
@@ -144,7 +144,7 @@ fun main(args: Array<String>) {
                 Runtime.getRuntime().halt(0) // libtorrent/VLC threads shouldn't hold the process open
             },
             state = state,
-            title = "Riptide",
+            title = BuildChannel.APP_NAME,
             icon = io.github.aeradawn.riptide.ui.themedAppIcon(),
             onPreviewKeyEvent = { e ->
                 val playing = Playback.nowPlaying.value != null
