@@ -1,7 +1,7 @@
 package io.github.aeradawn.riptide.search
 
 /**
- * Recognises pornography in search results (Settings → Find torrents → Hide porn, on by
+ * Recognises pornography in search results (Settings → Find torrents → Filter Pornography, on by
  * default), from the site's category and from explicit names. Only porn: ordinary films with
  * adult ratings (R, M, 18) or sex in the title ("Sex Education") aren't affected.
  */
