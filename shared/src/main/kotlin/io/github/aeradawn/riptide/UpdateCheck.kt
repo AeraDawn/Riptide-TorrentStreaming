@@ -70,29 +70,53 @@ object UpdateCheck {
         return if (step < FIRST_STEP) 0 else step - FIRST_STEP + FIRST_BUILD
     }
 
+    private fun api(path: String) = Http.request("GET", "https://api.github.com/repos/$REPO/$path",
+        mapOf("Accept" to "application/vnd.github+json", "User-Agent" to "Riptide-updater"))
+
+    /** [rel] as a Release if it's this channel's, newer than [current] and has [asset]. */
+    private fun releaseOf(rel: org.json.JSONObject, asset: String, current: Int): Release? {
+        // Each channel only sees its own releases: stable "build-N", beta "beta-N" (prereleases).
+        if (rel.optBoolean("draft") || rel.optBoolean("prerelease") != BuildChannel.BETA) return null
+        val tag = rel.optString("tag_name")
+        if (!tag.startsWith(BuildChannel.TAG_PREFIX)) return null
+        val build = tag.removePrefix(BuildChannel.TAG_PREFIX).toIntOrNull() ?: return null
+        if (build <= current) return null
+        val list = rel.optJSONArray("assets") ?: return null
+        val assets = (0 until list.length()).map { list.getJSONObject(it) }
+            .filter { it.optString("state", "uploaded") == "uploaded" }
+            .associate { it.optString("name") to Asset(it.optString("browser_download_url"), it.optLong("size")) }
+        // Beta files are named after their version ("1-01-01-2027-Riptide-Beta.apk").
+        val wanted = assets[asset] ?: assets.entries.firstOrNull { it.key.endsWith("-$asset") }?.value ?: return null
+        return Release(build, rel.optString("name").ifBlank { "build $build" }, wanted.url, wanted.size, rel.optString("html_url", RELEASES_PAGE), assets)
+    }
+
     /** The newest release that has [asset] attached, or null if none is newer than [current]. */
     fun newest(asset: String, current: Int): Release? {
-        val r = Http.request("GET", "https://api.github.com/repos/$REPO/releases?per_page=100",
-            mapOf("Accept" to "application/vnd.github+json", "User-Agent" to "Riptide-updater"))
+        val r = api("releases?per_page=100")
         if (r.code == 404) throw IOException("Releases aren't public")
         if (!r.ok) throw IOException("GitHub answered ${r.code}")
         val arr = JSONArray(r.body)
         var best: Release? = null
         for (i in 0 until arr.length()) {
-            val rel = arr.getJSONObject(i)
-            // Each channel only sees its own releases: stable "build-N", beta "beta-N" (prereleases).
-            if (rel.optBoolean("draft") || rel.optBoolean("prerelease") != BuildChannel.BETA) continue
-            val tag = rel.optString("tag_name")
-            if (!tag.startsWith(BuildChannel.TAG_PREFIX)) continue
-            val build = tag.removePrefix(BuildChannel.TAG_PREFIX).toIntOrNull() ?: continue
-            if (build <= current || (best != null && build <= best.build)) continue
-            val list = rel.optJSONArray("assets") ?: continue
-            val assets = (0 until list.length()).map { list.getJSONObject(it) }
-                .filter { it.optString("state", "uploaded") == "uploaded" }
-                .associate { it.optString("name") to Asset(it.optString("browser_download_url"), it.optLong("size")) }
-            // Beta files are named after their version ("1-01-01-2027-Riptide-Beta.apk").
-            val wanted = assets[asset] ?: assets.entries.firstOrNull { it.key.endsWith("-$asset") }?.value ?: continue
-            best = Release(build, rel.optString("name").ifBlank { "build $build" }, wanted.url, wanted.size, rel.optString("html_url", RELEASES_PAGE), assets)
+            val rel = releaseOf(arr.getJSONObject(i), asset, current) ?: continue
+            if (best == null || rel.build > best.build) best = rel
+        }
+        // GitHub's release list can lag a new release by many minutes (seen: 20+), while its tag
+        // and the release fetched by tag are there at once. So also look at the newest tag.
+        runCatching {
+            val refs = api("git/matching-refs/tags/${BuildChannel.TAG_PREFIX}")
+            if (refs.ok) {
+                val tags = JSONArray(refs.body)
+                val top = (0 until tags.length())
+                    .mapNotNull { tags.getJSONObject(it).optString("ref").removePrefix("refs/tags/${BuildChannel.TAG_PREFIX}").toIntOrNull() }
+                    .filter { it > maxOf(current, best?.build ?: 0) }
+                    .sortedDescending()
+                for (n in top.take(3)) {
+                    val one = api("releases/tags/${BuildChannel.TAG_PREFIX}$n")
+                    val rel = if (one.ok) releaseOf(org.json.JSONObject(one.body), asset, current) else null
+                    if (rel != null) { best = rel; break }
+                }
+            }
         }
         return best
     }
