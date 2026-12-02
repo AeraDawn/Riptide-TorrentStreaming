@@ -27,6 +27,7 @@ object SettingsSync {
         "themeMode", "brightness", "barebones", "accent", "reduceMotion", "auroraGlow", "customHue", "glowLevel",
         "fontStyle", "textScale", "cornerScale", "headingStyle", "opaqueButtons", "iconFollowsTheme",
         "backgroundStyle", "seekBarStyle", "gridSize", "seasonStyle", "showContinueWatching", "showRatings",
+        "playerLook", "homeLook",
     )
 
     /** "android" or "windows": which appearance this device takes and sends. */

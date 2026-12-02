@@ -34,6 +34,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.Forward5
@@ -87,6 +90,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
     fun poke() { controls = true; poked = System.nanoTime() }
 
     val prefs = Settings.current
+    val look = prefs.player
     val skipMs = prefs.skipSeconds * 1000L
     val replayIcon = when (prefs.skipSeconds) { 5 -> Icons.Rounded.Replay5; 30 -> Icons.Rounded.Replay30; else -> Icons.Rounded.Replay10 }
     val forwardIcon = when (prefs.skipSeconds) { 5 -> Icons.Rounded.Forward5; 30 -> Icons.Rounded.Forward30; else -> Icons.Rounded.Forward10 }
@@ -191,19 +195,37 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 }
         )
 
-        AnimatedVisibility(showUi, enter = fadeIn(tween(180)), exit = fadeOut(tween(240))) {
+        AnimatedVisibility(showUi && look.scrim != "NONE", enter = fadeIn(tween(180)), exit = fadeOut(tween(240))) {
+            val k = look.scrimStrength
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.72f),
+                        if (look.scrim == "SOLID") Brush.verticalGradient(listOf(Color.Black.copy(alpha = (0.5f * k).coerceAtMost(0.9f)), Color.Black.copy(alpha = (0.5f * k).coerceAtMost(0.9f))))
+                        else Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = (0.72f * k).coerceAtMost(0.95f)),
                             0.28f to Color.Transparent,
                             0.6f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.85f),
+                            1f to Color.Black.copy(alpha = (0.85f * k).coerceAtMost(0.95f)),
                         )
                     )
             )
+        }
+
+        // Fine-print file details on the right (Settings → Player → File details).
+        if (look.fileInfo) {
+            var info by remember { mutableStateOf<List<String>>(emptyList()) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    val decoder = c.decoderInfo() // the player's formats: read on the main thread
+                    val torrent = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { torrentInfoLines(c.currentStream, position, duration) }
+                    info = torrent.take(2) + decoder + torrent.drop(2)
+                    delay(1000)
+                }
+            }
+            AnimatedVisibility(look.fileInfoAlways || showUi, Modifier.align(Alignment.CenterEnd), enter = fadeIn(), exit = fadeOut()) {
+                FileInfoReadout(info, look)
+            }
         }
 
         AnimatedVisibility(
@@ -212,22 +234,24 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
             enter = fadeIn() + slideInVertically { -it / 2 },
             exit = fadeOut() + slideOutVertically { -it / 2 },
         ) {
-            TopBar(c, onBack, onCast = { panel = SidePanel.CAST; poke() }) { c.locked = true; poke() }
+            TopBar(c, onBack, onCast = { panel = SidePanel.CAST; poke() }, onLock = { c.locked = true; poke() }, topStats = prefs.showPlayerStats && (look.statsPlace == "TOP" || !look.centerControls))
         }
 
         AnimatedVisibility(
-            showUi,
+            showUi && look.centerControls,
             modifier = Modifier.align(Alignment.Center),
             enter = fadeIn(tween(150)) + scaleIn(spring(dampingRatio = 0.6f, stiffness = 640f), initialScale = 0.8f),
             exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.85f),
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(44.dp)) {
-                    SpinButton(replayIcon, "Back ${prefs.skipSeconds} seconds", -1f) { c.seekBy(-skipMs); poke() }
-                    PlayPauseButton(c.isPlaying, buffering, ended = c.playbackState == Player.STATE_ENDED) { c.togglePlay(); poke() }
-                    SpinButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds", 1f) { c.seekBy(skipMs); poke() }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(44.dp * look.playSize)) {
+                    if (look.skipButtons) SpinButton(replayIcon, "Back ${prefs.skipSeconds} seconds", -1f) { c.seekBy(-skipMs); poke() }
+                    Box(Modifier.graphicsLayer { scaleX = look.playSize; scaleY = look.playSize }) {
+                        PlayPauseButton(c.isPlaying, buffering, ended = c.playbackState == Player.STATE_ENDED) { c.togglePlay(); poke() }
+                    }
+                    if (look.skipButtons) SpinButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds", 1f) { c.seekBy(skipMs); poke() }
                 }
-                if (prefs.showPlayerStats) StatsPill(c.stats)
+                if (prefs.showPlayerStats && look.statsPlace == "CENTER") StatsPill(c.stats)
             }
         }
 
@@ -248,6 +272,16 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 onTracks = { panel = SidePanel.TRACKS; poke() },
                 onResize = { toast = c.cycleResize(); poke() },
                 onNext = { c.playNext(); poke() },
+                inlinePlay = {
+                    if (!look.centerControls) {
+                        if (look.skipButtons) CircleIconButton(replayIcon, "Back ${prefs.skipSeconds} seconds") { c.seekBy(-skipMs); poke() }
+                        CircleIconButton(
+                            if (c.playbackState == Player.STATE_ENDED) Icons.Rounded.Replay else if (c.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            if (c.isPlaying) "Pause" else "Play",
+                        ) { c.togglePlay(); poke() }
+                        if (look.skipButtons) CircleIconButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds") { c.seekBy(skipMs); poke() }
+                    }
+                },
             )
         }
 

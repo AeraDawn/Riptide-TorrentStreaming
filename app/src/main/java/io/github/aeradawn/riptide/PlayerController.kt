@@ -534,6 +534,52 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
 
     val fileName: String? get() = stream?.fileName
 
+    /** The open torrent stream (for the file-details readout). */
+    val currentStream: TorrentStream? get() = stream
+
+    /** Decoder details for the file-details readout: picture and sound. Main thread only. */
+    fun decoderInfo(): List<String> = runCatching {
+        fun codec(mime: String?, codecs: String?): String {
+            val m = (mime ?: "").substringAfter('/').lowercase()
+            return when {
+                m.contains("avc") || codecs?.startsWith("avc") == true -> "H.264"
+                m.contains("hevc") || codecs?.startsWith("hvc") == true || codecs?.startsWith("hev") == true -> "H.265"
+                m.contains("av01") || m == "av1" -> "AV1"
+                m.contains("vp9") -> "VP9"
+                m.contains("mp4a") || m == "aac" -> "AAC"
+                m.contains("eac3") -> "E-AC-3"
+                m.contains("ac3") -> "AC-3"
+                m.contains("dts") -> "DTS"
+                m.contains("opus") -> "Opus"
+                m.contains("mpeg") && mime?.startsWith("audio") == true -> "MP3"
+                m.contains("flac") -> "FLAC"
+                m.isNotEmpty() -> m.uppercase()
+                else -> codecs ?: "?"
+            }
+        }
+        val v = player.videoFormat
+        val a = player.audioFormat
+        listOfNotNull(
+            v?.let {
+                listOfNotNull(
+                    if (it.width > 0) "${it.width}×${it.height}" else null,
+                    codec(it.sampleMimeType, it.codecs),
+                    if (it.frameRate > 0) "%.3g fps".format(java.util.Locale.US, it.frameRate) else null,
+                    if (it.bitrate > 0) "%.1f Mb/s".format(java.util.Locale.US, it.bitrate / 1_000_000.0) else null,
+                ).joinToString(" · ")
+            },
+            a?.let {
+                listOfNotNull(
+                    codec(it.sampleMimeType, it.codecs),
+                    if (it.channelCount > 0) when (it.channelCount) { 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${it.channelCount} ch" } else null,
+                    if (it.sampleRate > 0) "${it.sampleRate / 1000} kHz" else null,
+                    it.language,
+                ).joinToString(" · ")
+            },
+            "ExoPlayer · ${player.videoSize.width}×${player.videoSize.height} on screen".takeIf { player.videoSize.width > 0 },
+        )
+    }.getOrDefault(emptyList())
+
     @Volatile private var shownCue: String? = null
 
     /** For the beta self-test. */

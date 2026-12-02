@@ -379,6 +379,41 @@ class PlayerController {
 
     val fileName: String? get() = stream?.fileName
 
+    /** The open torrent stream (for the file-details readout). */
+    val currentStream: TorrentStream? get() = stream
+
+    /**
+     * Decoder details for the file-details readout, from VLC's track info. Read by reflection so
+     * a vlcj version difference can only blank the lines, never break the build or the player.
+     */
+    fun decoderInfo(): List<String> = runCatching {
+        fun call(o: Any?, name: String): Any? = o?.let { runCatching { it.javaClass.getMethod(name).invoke(it) }.getOrNull() }
+        fun num(o: Any?, name: String) = (call(o, name) as? Number)?.toDouble() ?: 0.0
+        val info = call(mp.media(), "info")
+        val v = (call(info, "videoTracks") as? List<*>)?.firstOrNull()
+        val a = (call(info, "audioTracks") as? List<*>)?.firstOrNull()
+        val fps = num(v, "frameRate").let { r -> val base = num(v, "frameRateBase"); if (base > 0) r / base else r }
+        listOfNotNull(
+            v?.let {
+                listOfNotNull(
+                    num(it, "width").toInt().takeIf { w -> w > 0 }?.let { w -> "$w×${num(it, "height").toInt()}" },
+                    (call(it, "codecDescription") ?: call(it, "codecName"))?.toString()?.takeIf { c -> c.isNotBlank() },
+                    if (fps > 0) "%.3g fps".format(java.util.Locale.US, fps) else null,
+                    num(it, "bitRate").takeIf { b -> b > 0 }?.let { b -> "%.1f Mb/s".format(java.util.Locale.US, b / 1_000_000) },
+                ).joinToString(" · ")
+            },
+            a?.let {
+                listOfNotNull(
+                    (call(it, "codecDescription") ?: call(it, "codecName"))?.toString()?.takeIf { c -> c.isNotBlank() },
+                    num(it, "channels").toInt().takeIf { ch -> ch > 0 }?.let { ch -> when (ch) { 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "$ch ch" } },
+                    num(it, "rate").toInt().takeIf { r -> r > 0 }?.let { r -> "${r / 1000} kHz" },
+                    call(it, "language")?.toString()?.takeIf { l -> l.isNotBlank() },
+                ).joinToString(" · ")
+            },
+            "VLC",
+        )
+    }.getOrDefault(emptyList())
+
     fun saveProgress(ended: Boolean = false) {
         val v = video ?: return
         val dur = player.duration

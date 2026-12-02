@@ -66,6 +66,10 @@ data class AppSettings(
     val showRatings: Boolean = true,
     /** Show pages with several seasons: LIST (season cards) or TABS (chips above the episodes). */
     val seasonStyle: String = "LIST",
+    /** The player's look (ui/Looks.kt PlayerLook as JSON; empty = Modern). */
+    val playerLook: String = "",
+    /** The home screen's look (ui/Looks.kt HomeLook as JSON; empty = from the older poster settings). */
+    val homeLook: String = "",
     /** Anime gets its own tab (and leaves the Shows and Movies tabs). */
     val animeCategory: Boolean = false,
     /** Anime: English title, with the Japanese one in italics under it on the show's page. */
@@ -257,6 +261,11 @@ data class AppSettings(
         return sp
     }
 
+    /** The player's look, parsed. */
+    val player: io.github.aeradawn.riptide.ui.PlayerLook get() = io.github.aeradawn.riptide.ui.PlayerLook.parse(playerLook)
+    /** The home screen's look, parsed. */
+    val home: io.github.aeradawn.riptide.ui.HomeLook get() = io.github.aeradawn.riptide.ui.HomeLook.parse(homeLook, gridSize, showContinueWatching)
+
     fun toJson(): String = JSONObject().apply {
         put("themeMode", themeMode); put("brightness", brightness); put("barebones", barebones); put("autoUpdate", autoUpdate); put("accent", accent); put("reduceMotion", reduceMotion)
         put("auroraGlow", auroraGlow); put("customHue", customHue); put("glowLevel", glowLevel.toDouble())
@@ -266,6 +275,7 @@ data class AppSettings(
         put("searchSites", searchSites)
         put("gridSize", gridSize); put("showContinueWatching", showContinueWatching)
         put("showRatings", showRatings); put("seasonStyle", seasonStyle)
+        put("playerLook", playerLook); put("homeLook", homeLook)
         put("animeCategory", animeCategory); put("animeJapaneseTitle", animeJapaneseTitle)
         put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("upNextAtCredits", upNextAtCredits); put("resumeMode", resumeMode)
         put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize)
@@ -335,6 +345,8 @@ data class AppSettings(
                 showContinueWatching = j.optBoolean("showContinueWatching", d.showContinueWatching),
                 showRatings = j.optBoolean("showRatings", d.showRatings),
                 seasonStyle = j.optString("seasonStyle", d.seasonStyle),
+                playerLook = j.optString("playerLook", d.playerLook),
+                homeLook = j.optString("homeLook", d.homeLook),
                 animeCategory = j.optBoolean("animeCategory", d.animeCategory),
                 animeJapaneseTitle = j.optBoolean("animeJapaneseTitle", d.animeJapaneseTitle),
                 autoPlayNext = j.optBoolean("autoPlayNext", d.autoPlayNext),

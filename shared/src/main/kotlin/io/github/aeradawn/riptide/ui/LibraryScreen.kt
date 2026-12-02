@@ -182,20 +182,35 @@ private fun LibraryScreenContent(
 
     val selection = rememberSelection<Long>()
     val selectionScope = rememberCoroutineScope()
+    // The home screen's look (Settings → Appearance → Home screen).
+    val home = settings.home
+    val gap = when (home.spacing) { "TIGHT" -> 0.55f; "ROOMY" -> 1.5f; else -> 1f }
+    val posterWidth = if (Platform.isDesktop) when (home.posterSize) { "SMALL" -> 140.dp; "LARGE" -> 230.dp; else -> 180.dp }
+        else when (home.posterSize) { "SMALL" -> 92.dp; "LARGE" -> 148.dp; else -> 112.dp }
+    // Shelves: a sideways row per kind on the home tab, per genre on the others (each title once).
+    val shelves = remember(filtered, home.layout, mode, query, genre) {
+        if (home.layout != "SHELVES" || query.isNotBlank() || genre != null) emptyList()
+        else if (mode == LibraryMode.HOME) listOf(
+            "Movies" to filtered.filter { it.kind == Kind.MOVIE && !(settings.animeCategory && it.anime) },
+            "Shows" to filtered.filter { it.kind == Kind.SHOW && !(settings.animeCategory && it.anime) },
+            "Anime" to filtered.filter { settings.animeCategory && it.anime },
+        ).filter { it.second.isNotEmpty() }
+        else filtered.groupBy { it.genreList.firstOrNull() ?: "Other" }.entries.sortedByDescending { it.value.size }.map { it.key to it.value }
+    }
+    val hero = remember(continueWatching, all) {
+        continueWatching.firstOrNull()?.second ?: all.filter { it.backdropUrl != null }.maxByOrNull { it.addedAt }
+    }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         Aurora(Modifier.backdropArea(380.dp))
 
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(
-                if (Platform.isDesktop) when (settings.gridSize) { "SMALL" -> 140.dp; "LARGE" -> 230.dp; else -> 180.dp }
-                else when (settings.gridSize) { "SMALL" -> 92.dp; "LARGE" -> 148.dp; else -> 112.dp }
-            ),
+            columns = if (home.layout == "LIST") GridCells.Adaptive(if (Platform.isDesktop) 440.dp else 320.dp) else GridCells.Adaptive(posterWidth),
             modifier = Modifier.fillMaxSize(),
             contentPadding = if (Platform.isDesktop) PaddingValues(start = 36.dp, end = 36.dp, bottom = 110.dp + bottomInset)
                 else PaddingValues(start = 16.dp, end = 16.dp, bottom = 128.dp + bottomInset),
-            horizontalArrangement = Arrangement.spacedBy(if (Platform.isDesktop) 20.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (Platform.isDesktop) 26.dp else 18.dp),
+            horizontalArrangement = Arrangement.spacedBy((if (Platform.isDesktop) 20.dp else 12.dp) * gap),
+            verticalArrangement = Arrangement.spacedBy((if (Platform.isDesktop) 26.dp else 18.dp) * gap),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
@@ -209,7 +224,7 @@ private fun LibraryScreenContent(
                     }
                 }
             }
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            if (home.header || mode == LibraryMode.SEARCH) item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     Text(
                         when (mode) {
@@ -241,7 +256,10 @@ private fun LibraryScreenContent(
                     )
                 }
             }
-            if (all.isNotEmpty()) {
+            if (mode == LibraryMode.HOME && home.hero && query.isBlank()) hero?.let { h ->
+                item(span = { GridItemSpan(maxLineSpan) }) { HeroBanner(h, continueWatching.firstOrNull()?.takeIf { it.second.id == h.id }?.first) { onOpen(h.id) } }
+            }
+            if (all.isNotEmpty() && (home.search || mode == LibraryMode.SEARCH)) {
                 item(span = { GridItemSpan(maxLineSpan) }) { SearchField(query, searchFocus) { query = it } }
             }
             if (mode == LibraryMode.SEARCH) {
@@ -267,7 +285,7 @@ private fun LibraryScreenContent(
                     }
                 }
             }
-            if (mode == LibraryMode.HOME && settings.showContinueWatching && continueWatching.isNotEmpty() && query.isBlank()) {
+            if (mode == LibraryMode.HOME && home.continueWatching && continueWatching.isNotEmpty() && query.isBlank()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionCaption("Continue watching")
@@ -282,10 +300,10 @@ private fun LibraryScreenContent(
                     }
                 }
             }
-            if (all.isNotEmpty()) {
+            if (all.isNotEmpty() && (home.filters || home.genres || mode == LibraryMode.SEARCH)) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (home.filters || mode == LibraryMode.SEARCH) Row(verticalAlignment = Alignment.CenterVertically) {
                             if (mode == LibraryMode.HOME || mode == LibraryMode.SEARCH) {
                                 KindSwitch(kind, Modifier.weight(1f)) { chosenKind = it }
                             } else {
@@ -299,7 +317,7 @@ private fun LibraryScreenContent(
                             Spacer(Modifier.width(8.dp))
                             SortButton(sort) { sort = it }
                         }
-                        if (genres.isNotEmpty()) {
+                        if (genres.isNotEmpty() && (home.genres || mode == LibraryMode.SEARCH)) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 itemsIndexed(listOf<String?>(null) + genres) { _, g ->
                                     Chip(g ?: "All genres", selected = genre == g) { genre = g }
@@ -321,6 +339,35 @@ private fun LibraryScreenContent(
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                 }
+                shelves.isNotEmpty() -> shelves.forEach { (name, list) ->
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "shelf-$name") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionCaption("$name · ${list.size}")
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy((if (Platform.isDesktop) 20.dp else 12.dp) * gap), contentPadding = PaddingValues(end = 16.dp)) {
+                                itemsIndexed(list, key = { _, m -> m.id }) { i, m ->
+                                    val animate = m.id !in introduced
+                                    introduced += m.id
+                                    PosterTile(
+                                        media = m, videos = byMedia[m.id].orEmpty(), loading = m.id in matching,
+                                        modifier = Modifier.width(posterWidth).entrance(i, animate),
+                                        selecting = selection.active, selected = m.id in selection,
+                                        onLongClick = { selection.toggle(m.id) }, look = home,
+                                    ) { selection.click(m.id) { onOpen(m.id) } }
+                                }
+                            }
+                        }
+                    }
+                }
+                home.layout == "LIST" -> itemsIndexed(filtered, key = { _, m -> m.id }) { i, m ->
+                    val animate = m.id !in introduced
+                    introduced += m.id
+                    ListTile(
+                        media = m, videos = byMedia[m.id].orEmpty(), loading = m.id in matching,
+                        modifier = Modifier.animateItem().entrance(i, animate),
+                        selecting = selection.active, selected = m.id in selection,
+                        onLongClick = { selection.toggle(m.id) }, look = home,
+                    ) { selection.click(m.id) { onOpen(m.id) } }
+                }
                 else -> itemsIndexed(filtered, key = { _, m -> m.id }) { i, m ->
                     val animate = m.id !in introduced
                     introduced += m.id
@@ -332,6 +379,7 @@ private fun LibraryScreenContent(
                         selecting = selection.active,
                         selected = m.id in selection,
                         onLongClick = { selection.toggle(m.id) },
+                        look = home,
                     ) { selection.click(m.id) { onOpen(m.id) } }
                 }
             }
@@ -494,6 +542,7 @@ private fun PosterTile(
     selecting: Boolean = false,
     selected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    look: HomeLook = HomeLook(),
     onClick: () -> Unit,
 ) {
     val inProgress = videos.filter { it.positionMs > 0 && !it.watched }.maxByOrNull { it.lastPlayedAt }
@@ -506,7 +555,7 @@ private fun PosterTile(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .sharedBounds(if (LocalPosterGroup.current == PosterFlight.from) "poster-${media.id}" else "poster-${LocalPosterGroup.current}-${media.id}", durationMs = 170) // the trip back home: quick
-                .clip(RoundedCornerShape(r(16)))
+                .clip(RoundedCornerShape(r(16) * look.posterCorners))
                 .selectedOutline(selected)
                 .then(if (loading) Modifier.shimmer() else Modifier)
         ) {
@@ -516,7 +565,7 @@ private fun PosterTile(
                     .fillMaxSize()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Palette.Scrim.copy(alpha = 0.7f))))
             )
-            if (media.kind == Kind.SHOW) {
+            if (media.kind == Kind.SHOW && look.badges) {
                 TileBadge(
                     if (unwatchedEpisodes > 0) "$unwatchedEpisodes new" else "TV",
                     Modifier.align(Alignment.TopStart).padding(7.dp),
@@ -524,19 +573,90 @@ private fun PosterTile(
                 )
             }
             if (selecting) SelectionMark(true, selected, Modifier.align(Alignment.TopEnd).padding(7.dp))
-            else if (allWatched) TileBadge("✓ Watched", Modifier.align(Alignment.TopEnd).padding(7.dp))
+            else if (allWatched && look.badges) TileBadge("✓ Watched", Modifier.align(Alignment.TopEnd).padding(7.dp))
             inProgress?.let {
                 ProgressLine(it.progress, Modifier.align(Alignment.BottomCenter).padding(8.dp))
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(media.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            listOfNotNull(media.year?.toString(), media.genreList.firstOrNull()).joinToString(" · ").ifEmpty { if (media.kind == Kind.SHOW) "Show" else "Movie" },
-            style = MaterialTheme.typography.labelSmall,
-            color = Palette.TextFaint,
-            maxLines = 1,
-        )
+        if (look.captions) {
+            Spacer(Modifier.height(8.dp))
+            Text(media.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(media.year?.toString(), media.genreList.firstOrNull()).joinToString(" · ").ifEmpty { if (media.kind == Kind.SHOW) "Show" else "Movie" },
+                style = MaterialTheme.typography.labelSmall,
+                color = Palette.TextFaint,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** The list layout: small poster, title, year and genres, progress. */
+@Composable
+private fun ListTile(
+    media: MediaEntity,
+    videos: List<VideoEntity>,
+    loading: Boolean,
+    modifier: Modifier = Modifier,
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    look: HomeLook,
+    onClick: () -> Unit,
+) {
+    val inProgress = videos.filter { it.positionMs > 0 && !it.watched }.maxByOrNull { it.lastPlayedAt }
+    val unwatched = if (media.kind == Kind.SHOW) videos.count { !it.watched && it.episode != null } else 0
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(r(14)))
+            .selectedOutline(selected)
+            .background(Palette.glass(0.04f))
+            .bouncyClickable(pressedScale = 0.98f, onLongClick = onLongClick, onClick = onClick)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.width(if (look.posterSize == "LARGE") 84.dp else if (look.posterSize == "SMALL") 52.dp else 66.dp)
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(r(10) * look.posterCorners))
+                .then(if (loading) Modifier.shimmer() else Modifier)
+        ) { PosterImage(media, Modifier.fillMaxSize(), textSize = 10) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(media.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (look.captions) Text(
+                listOfNotNull(media.year?.toString(), if (media.anime) "Anime" else if (media.kind == Kind.SHOW) "Show" else "Movie", media.genreList.take(2).joinToString(", ").ifEmpty { null })
+                    .joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1,
+            )
+            if (look.badges && unwatched > 0) Text("$unwatched new", style = MaterialTheme.typography.labelSmall, color = Palette.Coral)
+            inProgress?.let { ProgressLine(it.progress, Modifier.fillMaxWidth(0.6f)) }
+        }
+        if (selecting) SelectionMark(true, selected)
+    }
+}
+
+/** The featured banner: the title you watched last (or added last), wide, with its backdrop. */
+@Composable
+private fun HeroBanner(media: MediaEntity, resume: VideoEntity?, onOpen: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(if (Platform.isDesktop) 3f else 16f / 9f)
+            .clip(RoundedCornerShape(r(20)))
+            .bouncyClickable(pressedScale = 0.98f, onClick = onOpen)
+    ) {
+        NetImage(media.backdropUrl ?: media.posterUrl, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
+        Column(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (resume != null) "Continue watching" else "Recently added", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
+            Text(media.title, style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            resume?.let { v ->
+                Text(v.label, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
+                ProgressLine(v.progress, Modifier.fillMaxWidth(0.4f))
+            }
+        }
     }
 }
 

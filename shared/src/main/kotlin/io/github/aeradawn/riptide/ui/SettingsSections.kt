@@ -119,10 +119,8 @@ internal fun AppearanceSettings(d: SettingsDraft) {
             }) { preview(s.copy(glowLevel = it)) }
         }
     }
+    HomeLookSettings(s) { s = it }
     Group("Library") {
-        Label("Poster size")
-        Choice(listOf("SMALL" to "Small", "MEDIUM" to "Medium", "LARGE" to "Large"), s.gridSize) { s = s.copy(gridSize = it) }
-        Toggle("Continue watching row", "Shows what you were in the middle of at the top.", s.showContinueWatching) { s = s.copy(showContinueWatching = it) }
         Toggle("Show rating badges", "IMDb, Rotten Tomatoes and Metacritic on title pages.", s.showRatings) { s = s.copy(showRatings = it) }
         Label("Seasons on show pages")
         Choice(listOf("LIST" to "Season list", "TABS" to "Tabs above episodes"), s.seasonStyle) { s = s.copy(seasonStyle = it) }
@@ -178,6 +176,7 @@ internal fun PlayerSettings(d: SettingsDraft) {
         ) { s = s.copy(seekBarStyle = it) }
         SeekBarPreview(s.seekBarStyle)
     }
+    PlayerLookSettings(s) { s = it }
     Group("Casting") {
         Label("Convert for the TV")
         Choice(listOf("AUTO" to "When needed", "ALWAYS" to "Always", "NEVER" to "Never"), s.castConvert) { s = s.copy(castConvert = it) }

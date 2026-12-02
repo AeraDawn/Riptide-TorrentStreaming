@@ -20,6 +20,10 @@ object Transfers {
         val paused: Boolean,
         val pinned: Boolean,
         val streaming: Boolean,
+        /** Shared from the cache (passive seeding): nothing is being downloaded for it. */
+        val fromCache: Boolean = false,
+        /** For cache sharing: the files with data here (name, bytes here, file size). */
+        val files: List<Triple<String, Long, Long>> = emptyList(),
     ) {
         val ratio: Double get() = if (downloaded > 0) uploaded.toDouble() / downloaded else 0.0
         val finished: Boolean get() = wanted > 0 && downloaded >= wanted
@@ -64,9 +68,22 @@ object Transfers {
                 paused = paused,
                 pinned = DownloadPins.isPinnedTorrent(hash),
                 streaming = hash == streaming,
+                fromCache = wanted == 0L && hash != streaming,
+                files = if (wanted == 0L && hash != streaming) cachedFiles(th) else emptyList(),
             )
         }.sortedWith(compareByDescending<Transfer> { it.streaming }.thenByDescending { it.downRate + it.upRate }.thenBy { it.name.lowercase() })
     }
+
+    /** Files of [th] with any data on this device, largest share first. */
+    private fun cachedFiles(th: org.libtorrent4j.TorrentHandle): List<Triple<String, Long, Long>> = runCatching {
+        val fs = th.torrentFile()?.files() ?: return emptyList()
+        // Looked up by name: the exact fileProgress overloads differ between libtorrent4j versions.
+        val have = (th.javaClass.methods.firstOrNull { it.name == "fileProgress" && it.parameterCount == 0 }?.invoke(th) as? LongArray) ?: return emptyList()
+        (0 until fs.numFiles()).mapNotNull { i ->
+            val got = have.getOrNull(i) ?: 0L
+            if (got <= 0) null else Triple(fs.filePath(i).substringAfterLast('/'), got, fs.fileSize(i))
+        }.sortedByDescending { it.second }
+    }.getOrDefault(emptyList())
 
     fun pause(hash: String) {
         userPaused += hash

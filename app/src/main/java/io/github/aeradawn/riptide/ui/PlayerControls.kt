@@ -102,7 +102,8 @@ import kotlin.math.sin
 
 @OptIn(UnstableApi::class)
 @Composable
-internal fun TopBar(c: PlayerController, onBack: () -> Unit, onCast: () -> Unit, onLock: () -> Unit) {
+internal fun TopBar(c: PlayerController, onBack: () -> Unit, onCast: () -> Unit, onLock: () -> Unit, topStats: Boolean = false) {
+    val look = Settings.current.player
     Row(
         Modifier
             .introFade(0.5f)
@@ -113,12 +114,15 @@ internal fun TopBar(c: PlayerController, onBack: () -> Unit, onCast: () -> Unit,
     ) {
         CircleIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = onBack)
         Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(c.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            c.subtitle?.let {
-                Text(it, style = MaterialTheme.typography.labelMedium, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f), horizontalAlignment = if (look.titleCentered) Alignment.CenterHorizontally else Alignment.Start) {
+            if (look.showTitle) {
+                Text(c.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                c.subtitle?.let {
+                    Text(it, style = MaterialTheme.typography.labelMedium, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
+        if (topStats) { StatsPill(c.stats); Spacer(Modifier.width(10.dp)) }
         CircleIconButton(Icons.Rounded.Cast, "Cast to TV", onClick = onCast)
         Spacer(Modifier.width(10.dp))
         CircleIconButton(Icons.Rounded.Lock, "Lock controls", onClick = onLock)
@@ -138,30 +142,55 @@ internal fun BottomBar(
     onTracks: () -> Unit,
     onResize: () -> Unit,
     onNext: () -> Unit,
+    /** Play button in the bar (when the look has no big middle buttons). */
+    inlinePlay: @Composable () -> Unit = {},
 ) {
+    val look = Settings.current.player
+    val panel = look.bottomPanel
     Column(
         Modifier
             .fillMaxWidth()
             .safeDrawingPadding()
-            .padding(horizontal = 20.dp, vertical = 6.dp),
-    ) {
-        Row(Modifier.introFade(0.45f), verticalAlignment = Alignment.CenterVertically) {
-            Text(formatDuration(position), color = Color.White, style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.weight(1f))
-            Text(
-                if (duration > 0) "-" + formatDuration(duration - position) else "--:--",
-                color = Palette.TextDim,
-                style = MaterialTheme.typography.labelLarge,
+            .padding(horizontal = if (panel == "BAR") 0.dp else 20.dp, vertical = if (panel == "BAR") 0.dp else 6.dp)
+            .then(
+                when (panel) {
+                    "GLASS" -> Modifier.clip(RoundedCornerShape(r(22))).background(Color.White.copy(alpha = 0.12f)).border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(r(22)))
+                    "BAR" -> Modifier.background(Color(0xF00B1020))
+                    else -> Modifier
+                }
             )
+            .padding(horizontal = if (panel == "NONE") 0.dp else 16.dp, vertical = if (panel == "NONE") 0.dp else 8.dp),
+    ) {
+        val left = formatDuration(position)
+        val right = if (duration <= 0) "--:--" else if (look.timeRight == "TOTAL") formatDuration(duration) else "-" + formatDuration(duration - position)
+        if (look.timeLayout == "ABOVE") {
+            Row(Modifier.introFade(0.45f), verticalAlignment = Alignment.CenterVertically) {
+                Text(left, color = Color.White, style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.weight(1f))
+                Text(right, color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
+            }
+            TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek, thicknessScale = look.seekThickness)
+        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(left, color = Color.White, style = MaterialTheme.typography.labelLarge)
+            Box(Modifier.weight(1f)) { TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek, thicknessScale = look.seekThickness) }
+            Text(right, color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
         }
-        TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PillButton(if (c.speed == 1f) "Speed" else "${c.speed}×", Icons.Rounded.Speed, onClick = onSpeed)
-            PillButton("Audio & subtitles", Icons.Rounded.Subtitles, onClick = onTracks)
-            PillButton(c.resizeLabel, Icons.Rounded.AspectRatio, onClick = onResize)
+            inlinePlay()
+            if (look.buttonStyle == "ICONS") {
+                CircleIconButton(Icons.Rounded.Speed, if (c.speed == 1f) "Speed" else "${c.speed}×", onClick = onSpeed)
+                CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks)
+                CircleIconButton(Icons.Rounded.AspectRatio, c.resizeLabel, onClick = onResize)
+                if (c.speed != 1f) Text("${c.speed}×", color = Color.White, style = MaterialTheme.typography.labelLarge)
+            } else {
+                PillButton(if (c.speed == 1f) "Speed" else "${c.speed}×", Icons.Rounded.Speed, onClick = onSpeed)
+                PillButton("Audio & subtitles", Icons.Rounded.Subtitles, onClick = onTracks)
+                PillButton(c.resizeLabel, Icons.Rounded.AspectRatio, onClick = onResize)
+            }
             Spacer(Modifier.weight(1f))
             c.next?.let { n ->
-                PillButton("Next · ${n.label}", Icons.Rounded.SkipNext, highlight = true, onClick = onNext)
+                if (look.buttonStyle == "ICONS") CircleIconButton(Icons.Rounded.SkipNext, "Next · ${n.label}", onClick = onNext)
+                else PillButton("Next · ${n.label}", Icons.Rounded.SkipNext, highlight = true, onClick = onNext)
             }
         }
     }
@@ -178,11 +207,13 @@ internal fun TorrentSeekBar(
     onSeek: (Long) -> Unit,
     /** The player's opening animation; off on the casting screen, which has none. */
     intro: Boolean = true,
+    /** Bar thickness, from the player look. */
+    thicknessScale: Float = 1f,
 ) {
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
-    val thickness by animateDpAsState(if (dragging) 8.dp else 4.dp, spring(dampingRatio = 0.6f), label = "t")
-    val thumb by animateDpAsState(if (dragging) 11.dp else 7.dp, spring(dampingRatio = 0.5f), label = "th")
+    val thickness by animateDpAsState(if (dragging) 8.dp * thicknessScale else 4.dp * thicknessScale, spring(dampingRatio = 0.6f), label = "t")
+    val thumb by animateDpAsState(if (dragging) 11.dp * thicknessScale.coerceAtLeast(1f) else 7.dp * thicknessScale.coerceAtLeast(1f), spring(dampingRatio = 0.5f), label = "th")
     val fraction = if (dragging) dragFraction else if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
 
     BoxWithConstraints(

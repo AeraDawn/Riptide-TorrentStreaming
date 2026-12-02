@@ -79,7 +79,33 @@ fun TransfersPage() {
         if (loaded && list.isEmpty()) {
             Hint("Nothing is downloading or seeding. Torrents appear here while you stream, download for later, or share them.")
         }
-        list.forEach { t -> TransferCard(t, onPause = { Transfers.pause(t.hash) }, onResume = { Transfers.resume(t.hash) }, onDelete = { confirmDelete = t }) }
+        list.filter { !it.fromCache }.forEach { t -> TransferCard(t, onPause = { Transfers.pause(t.hash) }, onResume = { Transfers.resume(t.hash) }, onDelete = { confirmDelete = t }) }
+        // Settings → Storage → "Seed everything cached": what's being shared, file by file.
+        val cached = list.filter { it.fromCache }
+        if (cached.isNotEmpty()) Panel {
+            SectionCaption("Sharing from cache")
+            Hint("Pieces left over from streaming, shared with no more downloading. ${cached.sumOf { it.files.size }} file${if (cached.sumOf { it.files.size } == 1) "" else "s"} in ${cached.size} torrent${if (cached.size == 1) "" else "s"}; ${formatBytes(cached.sumOf { it.upRate.toLong() })}/s up.")
+            cached.forEach { t ->
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(t.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("↑ ${formatBytes(t.upRate.toLong())}/s · ${t.peers} peer${if (t.peers == 1) "" else "s"}", style = MaterialTheme.typography.labelMedium, color = Palette.Mint)
+                        Spacer(Modifier.width(6.dp))
+                        CircleIconButton(if (t.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (t.paused) "Resume" else "Pause") { if (t.paused) Transfers.resume(t.hash) else Transfers.pause(t.hash) }
+                        Spacer(Modifier.width(6.dp))
+                        CircleIconButton(Icons.Rounded.Delete, "Delete cached pieces") { confirmDelete = t }
+                    }
+                    t.files.take(12).forEach { (name, have, size) ->
+                        Text(
+                            "$name — ${formatBytes(have)} of ${formatBytes(size)}" + if (size > 0) " (${(have * 100 / size).toInt()}%)" else "",
+                            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (t.files.size > 12) Text("and ${t.files.size - 12} more", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
+                    Text("Uploaded ${formatBytes(t.uploaded)}", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+                }
+            }
+        }
     }
 
     confirmDelete?.let { t ->
