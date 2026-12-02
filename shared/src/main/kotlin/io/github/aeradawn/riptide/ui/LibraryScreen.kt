@@ -145,7 +145,8 @@ private fun LibraryScreenContent(
         androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
     }
     var genre by rememberSaveable { mutableStateOf<String?>(null) }
-    var sort by rememberSaveable { mutableStateOf(SortBy.RECENT) }
+    // Home: most recently played first when the home look asks for it.
+    var sort by rememberSaveable(settings.home.recentFirst) { mutableStateOf(if (mode == LibraryMode.HOME && settings.home.recentFirst) SortBy.WATCHED else SortBy.RECENT) }
     var query by rememberSaveable { mutableStateOf("") }
     var unwatchedOnly by rememberSaveable { mutableStateOf(false) }
 
@@ -198,6 +199,9 @@ private fun LibraryScreenContent(
         ).filter { it.second.isNotEmpty() }
         else filtered.groupBy { it.genreList.firstOrNull() ?: "Other" }.entries.sortedByDescending { it.value.size }.map { it.key to it.value }
     }
+    // Home: at most the look's number of titles (with a button for the rest); the other tabs show all.
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    val homeLimit = if (mode == LibraryMode.HOME && query.isBlank() && genre == null && !showAll && home.limit > 0) home.limit else Int.MAX_VALUE
     val hero = remember(continueWatching, all) {
         continueWatching.firstOrNull()?.second ?: all.filter { it.backdropUrl != null }.maxByOrNull { it.addedAt }
     }
@@ -346,6 +350,7 @@ private fun LibraryScreenContent(
                     item(span = { GridItemSpan(maxLineSpan) }, key = "shelf-$name") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             SectionCaption("$name · ${list.size}")
+                            val list = list.take(homeLimit)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy((if (Platform.isDesktop) 20.dp else 12.dp) * gap), contentPadding = PaddingValues(end = 16.dp)) {
                                 itemsIndexed(list, key = { _, m -> m.id }) { i, m ->
                                     val animate = m.id !in introduced
@@ -361,7 +366,7 @@ private fun LibraryScreenContent(
                         }
                     }
                 }
-                home.layout == "LIST" -> itemsIndexed(filtered, key = { _, m -> m.id }) { i, m ->
+                home.layout == "LIST" -> itemsIndexed(filtered.take(homeLimit), key = { _, m -> m.id }) { i, m ->
                     val animate = m.id !in introduced
                     introduced += m.id
                     ListTile(
@@ -371,7 +376,7 @@ private fun LibraryScreenContent(
                         onLongClick = { selection.toggle(m.id) }, look = home,
                     ) { selection.click(m.id) { onOpen(m.id) } }
                 }
-                else -> itemsIndexed(filtered, key = { _, m -> m.id }) { i, m ->
+                else -> itemsIndexed(filtered.take(homeLimit), key = { _, m -> m.id }) { i, m ->
                     val animate = m.id !in introduced
                     introduced += m.id
                     PosterTile(
@@ -384,6 +389,13 @@ private fun LibraryScreenContent(
                         onLongClick = { selection.toggle(m.id) },
                         look = home,
                     ) { selection.click(m.id) { onOpen(m.id) } }
+                }
+            }
+            // More than the Home tab's limit: a button for the rest.
+            val hidden = if (shelves.isNotEmpty()) shelves.sumOf { (it.second.size - homeLimit).coerceAtLeast(0) } else (filtered.size - homeLimit).coerceAtLeast(0)
+            if (hidden > 0 && homeLimit != Int.MAX_VALUE) item(span = { GridItemSpan(maxLineSpan) }) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    GhostButton("Show all ${filtered.size}") { showAll = true }
                 }
             }
         }

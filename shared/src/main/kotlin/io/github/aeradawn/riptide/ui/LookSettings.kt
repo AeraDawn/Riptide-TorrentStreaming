@@ -85,6 +85,8 @@ internal fun HomeLookSettings(s: AppSettings, onChange: (AppSettings) -> Unit) {
         Label("Spacing")
         Choice(listOf("TIGHT" to "Tight", "NORMAL" to "Normal", "ROOMY" to "Roomy"), look.spacing) { v -> set(look.edited { copy(spacing = v) }) }
         Steps("Poster corners", listOf(0f, 0.3f, 0.6f, 1f, 1.5f), look.posterCorners, { when (it) { 0f -> "Square"; 1f -> "Normal"; else -> "${(it * 100).toInt()}%" } }) { v -> set(look.edited { copy(posterCorners = v) }) }
+        Toggle("Most recently played first", "On the Home tab (otherwise most recently added first). The sort button still changes it.", look.recentFirst) { v -> set(look.edited { copy(recentFirst = v) }) }
+        Steps("Titles on the Home tab", listOf(6, 12, 18, 24, 36, 48, 0), look.limit, { if (it == 0) "All" else "$it" }) { v -> set(look.edited { copy(limit = v) }) }
         Toggle("Heading", "“Your library” and how many titles.", look.header) { v -> set(look.edited { copy(header = v) }) }
         Toggle("Featured banner", "A big banner for what you watched last.", look.hero) { v -> set(look.edited { copy(hero = v) }) }
         Toggle("Search bar", null, look.search) { v -> set(look.edited { copy(search = v) }) }

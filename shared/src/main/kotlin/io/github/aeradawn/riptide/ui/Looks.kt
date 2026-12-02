@@ -64,27 +64,7 @@ data class PlayerLook(
     val seekThickness: Float = 1f,
     /** Download speed and peers: CENTER (under play) or TOP (top bar). */
     val statsPlace: String = "CENTER",
-    /** The play button for looks without the big middle buttons: a small gradient disc, in the bar. */
-@Composable
-fun BarPlayButton(playing: Boolean, ended: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.size(46.dp).clip(CircleShape).background(BrandGradient).bouncyClickable(pressedScale = 0.88f, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        androidx.compose.material3.Icon(
-            when {
-                ended -> androidx.compose.material.icons.Icons.Rounded.Replay
-                playing -> androidx.compose.material.icons.Icons.Rounded.Pause
-                else -> androidx.compose.material.icons.Icons.Rounded.PlayArrow
-            },
-            if (ended) "Replay" else if (playing) "Pause" else "Play",
-            tint = Color.White,
-            modifier = Modifier.size(26.dp),
-        )
-    }
-}
-
-/** Fine-print file details on the right of the video. */
+    /** Fine-print file details on the right of the video. */
     val fileInfo: Boolean = false,
     /** Fine print stays when the controls hide (otherwise it shows with them). */
     val fileInfoAlways: Boolean = true,
@@ -183,12 +163,16 @@ data class HomeLook(
     val captions: Boolean = true,
     /** "3 new", "TV" and "Watched" labels on posters. */
     val badges: Boolean = true,
+    /** Home tab: most recently played first (otherwise most recently added). */
+    val recentFirst: Boolean = false,
+    /** Home tab: at most this many titles (0 = all); the Shows, Movies and Anime tabs show everything. */
+    val limit: Int = 12,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("preset", preset); put("layout", layout); put("posterSize", posterSize); put("spacing", spacing)
         put("posterCorners", posterCorners.toDouble()); put("header", header); put("hero", hero); put("search", search)
         put("continueWatching", continueWatching); put("filters", filters); put("genres", genres)
-        put("captions", captions); put("badges", badges)
+        put("captions", captions); put("badges", badges); put("recentFirst", recentFirst); put("limit", limit)
     }.toString()
 
     fun edited(change: HomeLook.() -> HomeLook): HomeLook = change(this).let { it.copy(preset = it.matchingPreset()) }
@@ -216,6 +200,8 @@ data class HomeLook(
                     genres = j.optBoolean("genres", d.genres),
                     captions = j.optBoolean("captions", d.captions),
                     badges = j.optBoolean("badges", d.badges),
+                    recentFirst = j.optBoolean("recentFirst", d.recentFirst),
+                    limit = j.optInt("limit", d.limit),
                 )
             }.getOrDefault(d)
         }
@@ -223,12 +209,12 @@ data class HomeLook(
         /** The presets. STANDARD is the home screen as it has always looked. */
         val PRESETS: Map<String, HomeLook> = linkedMapOf(
             "STANDARD" to HomeLook(),
-            "SHOWCASE" to HomeLook(preset = "SHOWCASE", layout = "SHELVES", posterSize = "LARGE", spacing = "ROOMY", hero = true, genres = false),
+            "SHOWCASE" to HomeLook(preset = "SHOWCASE", layout = "SHELVES", posterSize = "LARGE", spacing = "ROOMY", hero = true, genres = false, recentFirst = true),
             "COMPACT" to HomeLook(preset = "COMPACT", posterSize = "SMALL", spacing = "TIGHT", header = false, genres = false, posterCorners = 0.6f),
             "LIST" to HomeLook(preset = "LIST", layout = "LIST", posterSize = "SMALL", header = false),
             "WALL" to HomeLook(
                 preset = "WALL", posterSize = "SMALL", spacing = "TIGHT", posterCorners = 0.3f, header = false, search = false,
-                continueWatching = false, filters = false, genres = false, captions = false, badges = false,
+                continueWatching = false, filters = false, genres = false, captions = false, badges = false, limit = 0,
             ),
         )
 
@@ -418,6 +404,26 @@ fun <T> PresetRow(
                 Text(name, style = MaterialTheme.typography.labelLarge, color = if (on) Palette.Coral else Palette.Text, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
         }
+    }
+}
+
+/** The play button for looks without the big middle buttons: a small gradient disc, in the bar. */
+@Composable
+fun BarPlayButton(playing: Boolean, ended: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(46.dp).clip(CircleShape).background(BrandGradient).bouncyClickable(pressedScale = 0.88f, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Icon(
+            when {
+                ended -> androidx.compose.material.icons.Icons.Rounded.Replay
+                playing -> androidx.compose.material.icons.Icons.Rounded.Pause
+                else -> androidx.compose.material.icons.Icons.Rounded.PlayArrow
+            },
+            if (ended) "Replay" else if (playing) "Pause" else "Play",
+            tint = Color.White,
+            modifier = Modifier.size(26.dp),
+        )
     }
 }
 
