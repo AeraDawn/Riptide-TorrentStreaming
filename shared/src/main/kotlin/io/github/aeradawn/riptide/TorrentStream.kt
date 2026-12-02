@@ -184,7 +184,7 @@ class TorrentStream(
     }
 
     /**
-     * Focus: while the player is waiting on a piece, the rest of this file stops downloading,
+     * Focus: while the player is waiting on a piece, the rest of this file drops to the lowest priority,
      * so every peer's request queue holds only what's needed now. (Otherwise, with large pieces
      * and a fast swarm, peers were kept busy with the rest of the episode — tens of MB/s — while
      * the piece the player needed waited half a minute.) Lifted again once the pieces around the
@@ -206,7 +206,10 @@ class TorrentStream(
                 // Leave the first and last piece alone: they may be shared with neighbouring files.
                 for (p in (firstPiece + 1) until lastPiece) {
                     if (p in keepHead || p in keepTail || p in keepNear) prios[p] = org.libtorrent4j.Priority.TOP_PRIORITY
-                    else if (prios[p] != org.libtorrent4j.Priority.IGNORE && !handle.havePiece(p)) prios[p] = org.libtorrent4j.Priority.IGNORE
+                    // Lowest priority, not "don't download": with nothing else wanted, libtorrent
+                    // counts the torrent finished once the focused pieces arrive and drops every
+                    // seed (the self-test log: 18 peers to 0 right after a seek).
+                    else if (prios[p] != org.libtorrent4j.Priority.IGNORE && !handle.havePiece(p)) prios[p] = org.libtorrent4j.Priority.LOW
                 }
                 handle.prioritizePieces(prios)
                 focused = true
@@ -224,9 +227,12 @@ class TorrentStream(
         Unit
     }
 
-    /** The pieces from [piece] for a few seconds of playback are all here. */
-    private fun nearbyReady(piece: Int): Boolean =
-        (piece..min(lastPiece, piece + min(windowPieces, 3) - 1)).all { handle.havePiece(it) }
+    /**
+     * The pieces from [piece] for some seconds of playback are all here ([count] pieces; more
+     * to lift focus than to need it, so it doesn't flip on and off with every read).
+     */
+    private fun nearbyReady(piece: Int, count: Int = 3): Boolean =
+        (piece..min(lastPiece, piece + min(windowPieces, count) - 1)).all { handle.havePiece(it) }
 
     /**
      * Wait until data at [position] exists on disk and return how many bytes (≤ [maxLen])
@@ -246,7 +252,7 @@ class TorrentStream(
                 if (now - lastResume > 5_000) { lastResume = now; runCatching { handle.resume() } }
                 TorrentEngine.awaitPiece(handle, piece) { isClosed() || released }
             }
-            if (focused && nearbyReady(piece)) setFocus(false, piece)
+            if (focused && nearbyReady(piece, 8)) setFocus(false, piece)
         }
         val pieceEndInFile = (piece + 1) * pieceLength - fileOffset
         return min(maxLen.toLong(), min(pieceEndInFile, length) - position).toInt()

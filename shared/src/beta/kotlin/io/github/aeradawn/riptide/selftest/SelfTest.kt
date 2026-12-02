@@ -273,7 +273,7 @@ object SelfTest {
                     @Suppress("UNREACHABLE_CODE") ""
                 }
 
-                step("  Seeking", 40) {
+                step("  Seeking", 60) {
                     val dur = p.durationMs
                     for (fraction in listOf(0.5, 0.15)) {
                         val target = (dur * fraction).toLong()
@@ -415,17 +415,37 @@ object SelfTest {
         uploading.value = true
         scope.launch {
             try {
-                val text = report().take(900_000)
-                val link = runCatching { post("https://paste.rs/", text.toByteArray(), "text/plain; charset=utf-8").trim() }
-                    .getOrNull()?.takeIf { it.startsWith("http") }
-                    ?: runCatching {
-                        val form = "content=" + java.net.URLEncoder.encode(text.take(240_000), "UTF-8") + "&syntax=text&expiry_days=30"
+                val full = report()
+                val errors = mutableListOf<String>()
+                // Several paste sites, each tried with a smaller copy if it refuses the size.
+                val sites: List<Pair<String, (String) -> String>> = listOf(
+                    "paste.rs" to { t -> post("https://paste.rs/", t.toByteArray(), "text/plain; charset=utf-8").trim() },
+                    "pastes.dev" to { t ->
+                        val key = JSONObjectCompat.key(post("https://api.pastes.dev/post", t.toByteArray(), "text/plain; charset=utf-8"))
+                        "https://api.pastes.dev/$key"
+                    },
+                    "dpaste.com" to { t ->
+                        val form = "content=" + java.net.URLEncoder.encode(t, "UTF-8") + "&syntax=text&expiry_days=30"
                         post("https://dpaste.com/api/v2/", form.toByteArray(), "application/x-www-form-urlencoded").trim()
-                    }.getOrNull()?.takeIf { it.startsWith("http") }
+                    },
+                )
+                var link: String? = null
+                outer@ for ((name, send) in sites) for (size in listOf(900_000, 400_000, 150_000)) {
+                    val text = if (full.length <= size) full else full.take(4_000) + "\n…(log trimmed to fit)…\n" + full.takeLast(size - 4_100)
+                    val r = runCatching { send(text) }
+                    val url = r.getOrNull()?.takeIf { it.startsWith("http") }
+                    if (url != null) { link = url; break@outer }
+                    errors += "$name (${size / 1000} KB): ${r.exceptionOrNull()?.message ?: r.getOrNull()?.take(80)}"
+                    if (full.length <= size) break
+                }
                 uploaded.value = link
-                note(if (link != null) "Self-test log uploaded: $link" else "Couldn't upload the self-test log")
+                note(if (link != null) "Self-test log uploaded: $link" else "Couldn't upload the self-test log: ${errors.joinToString("; ")}")
             } finally { uploading.value = false }
         }
+    }
+
+    private object JSONObjectCompat {
+        fun key(json: String): String = org.json.JSONObject(json).getString("key")
     }
 
     private fun post(url: String, body: ByteArray, type: String): String {
@@ -435,7 +455,7 @@ object SelfTest {
         c.setRequestProperty("Content-Type", type)
         c.setRequestProperty("User-Agent", "Riptide-selftest")
         c.outputStream.use { it.write(body) }
-        if (c.responseCode !in 200..299) error("${c.responseCode}")
+        if (c.responseCode !in 200..299) error("HTTP ${c.responseCode} ${runCatching { c.errorStream?.bufferedReader()?.readText()?.take(120) }.getOrNull().orEmpty()}")
         return c.inputStream.bufferedReader().readText()
     }
 
