@@ -302,6 +302,7 @@ fun HomeLookPreview(look: HomeLook, modifier: Modifier = Modifier, wide: Boolean
             .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(10)))
     ) {
         val u = maxWidth / 100
+        val full = maxWidth
         val gap = when (look.spacing) { "TIGHT" -> u * 1.5f; "ROOMY" -> u * 5; else -> u * 3 }
         val cols = (if (wide) 2 else 1) * when (look.posterSize) { "SMALL" -> 4; "LARGE" -> 2; else -> 3 }
         val corner = u * 2 * look.posterCorners
@@ -340,7 +341,7 @@ fun HomeLookPreview(look: HomeLook, modifier: Modifier = Modifier, wide: Boolean
                 "SHELVES" -> repeat(3) {
                     Column(verticalArrangement = Arrangement.spacedBy(u * 1.5f)) {
                         Box(Modifier.width(u * 22).height(u * 2.5f).clip(RoundedCornerShape(u)).background(Palette.Text.copy(alpha = 0.5f)))
-                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) { repeat(cols + 1) { tile(Modifier.width((maxWidth - u * 10) / cols - gap)) } }
+                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) { repeat(cols + 1) { tile(Modifier.width((full - u * 10) / cols - gap)) } }
                     }
                 }
                 else -> repeat(3) {
