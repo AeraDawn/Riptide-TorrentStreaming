@@ -52,6 +52,8 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.RemoveDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -347,7 +349,16 @@ fun DetailsScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.align(Alignment.Center).padding(horizontal = 60.dp).graphicsLayer { alpha = barAlpha },
             )
-            Box(Modifier.align(Alignment.CenterEnd)) {
+            Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+                // Favourite: shown in a row at the top of the Shows / Movies / Anime pages.
+                val favKeys by io.github.aeradawn.riptide.Favorites.keys.collectAsState()
+                val fav = io.github.aeradawn.riptide.Favorites.isFavorite(m, favKeys)
+                CircleIconButton(
+                    if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    if (fav) "Remove from favourites" else "Add to favourites",
+                ) { io.github.aeradawn.riptide.Favorites.toggle(m) }
+                Spacer(Modifier.width(6.dp))
+                Box {
                 var menu by remember { mutableStateOf(false) }
                 CircleIconButton(Icons.Rounded.MoreVert, "More") { menu = true }
                 DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = Palette.Dusk) {
@@ -382,6 +393,7 @@ fun DetailsScreen(
                         onClick = { menu = false; confirmRemove = true },
                     )
                 }
+            }
             }
         }
         SelectionBar(

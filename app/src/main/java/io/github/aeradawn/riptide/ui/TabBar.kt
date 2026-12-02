@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
@@ -51,12 +52,23 @@ val AllTabs: List<Triple<String, String, ImageVector>> = listOf(
     Triple("shows", "Shows", Icons.Rounded.Tv),
     Triple("movies", "Movies", Icons.Rounded.Movie),
     Triple("anime", "Anime", Icons.Rounded.AutoAwesome),
+    Triple("collection", "Library", Icons.Rounded.VideoLibrary),
     Triple("settings", "Settings", Icons.Rounded.Settings),
 )
 
 /** The tabs showing: Anime only when it's its own category (Settings → Library). */
 val Tabs: List<Triple<String, String, ImageVector>>
-    get() = AllTabs.filter { it.first != "anime" || io.github.aeradawn.riptide.Settings.current.animeCategory }
+    get() = visibleTabs(io.github.aeradawn.riptide.Settings.current)
+
+/** Which tabs show: Library replaces Shows, Movies and Anime when it's on; Anime only as its own category. */
+fun visibleTabs(s: io.github.aeradawn.riptide.AppSettings) = AllTabs.filter {
+    when (it.first) {
+        "shows", "movies" -> !s.combinedLibrary
+        "anime" -> s.animeCategory && !s.combinedLibrary
+        "collection" -> s.combinedLibrary
+        else -> true
+    }
+}
 
 /** Height the bar takes up above the navigation bar, so screens can leave room for it. */
 val TabBarHeight = 84.dp
@@ -64,8 +76,7 @@ val TabBarHeight = 84.dp
 /** Floating pill tab bar with a gradient highlight that slides to the selected tab. */
 @Composable
 fun TabBar(current: String?, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
-    val animeTab = io.github.aeradawn.riptide.Settings.flow.collectAsState().value.animeCategory
-    val tabs = AllTabs.filter { it.first != "anime" || animeTab }
+    val tabs = visibleTabs(io.github.aeradawn.riptide.Settings.flow.collectAsState().value)
     val index = tabs.indexOfFirst { it.first == current }.coerceAtLeast(0)
     Box(
         modifier

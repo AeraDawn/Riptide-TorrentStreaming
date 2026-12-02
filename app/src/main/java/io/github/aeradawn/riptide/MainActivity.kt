@@ -196,6 +196,7 @@ private fun StreamApp() {
                         "shows" to LibraryMode.SHOWS,
                         "movies" to LibraryMode.MOVIES,
                         "anime" to LibraryMode.ANIME,
+                        "collection" to LibraryMode.LIBRARY,
                     ).forEach { (route, mode) ->
                         composable(
                             route,

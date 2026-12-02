@@ -1,6 +1,7 @@
 package io.github.aeradawn.riptide.ui
 
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -77,6 +78,7 @@ private val items = listOf(
     NavItem("Shows", Icons.Rounded.Tv, Screen.Tab(LibraryMode.SHOWS)),
     NavItem("Movies", Icons.Rounded.Movie, Screen.Tab(LibraryMode.MOVIES)),
     NavItem("Anime", Icons.Rounded.AutoAwesome, Screen.Tab(LibraryMode.ANIME)),
+    NavItem("Library", Icons.Rounded.VideoLibrary, Screen.Tab(LibraryMode.LIBRARY)),
     NavItem("Find torrents", Icons.Rounded.TravelExplore, Screen.Find("")),
 )
 
@@ -102,8 +104,16 @@ fun Sidebar(current: Screen, onSelect: (Screen) -> Unit, onAdd: () -> Unit) {
                     Text("TS", color = Color.White, style = MaterialTheme.typography.labelLarge)
                 }
             }
-            val animeTab = io.github.aeradawn.riptide.Settings.flow.collectAsState().value.animeCategory
-            items.filter { animeTab || it.label != "Anime" }.forEach { item ->
+            // Library replaces Shows, Movies and Anime when it's on; Anime shows only as its own category.
+            val st = io.github.aeradawn.riptide.Settings.flow.collectAsState().value
+            items.filter {
+                when (it.label) {
+                    "Shows", "Movies" -> !st.combinedLibrary
+                    "Anime" -> st.animeCategory && !st.combinedLibrary
+                    "Library" -> st.combinedLibrary
+                    else -> true
+                }
+            }.forEach { item ->
                 SideItem(item.label, item.icon, selected = root == item.screen, wide = wide) { onSelect(item.screen) }
             }
             Spacer(Modifier.height(10.dp))

@@ -84,6 +84,8 @@ data class AppSettings(
     /** Download the start and end of upcoming episodes: OFF, EPISODES (next [prepareCount]), SEASON or SHOW. */
     val prepareAhead: String = "OFF",
     val prepareCount: Int = 3,
+    /** One Library tab for shows, movies and anime (swipe between them) instead of separate tabs. */
+    val combinedLibrary: Boolean = false,
     /** Anime gets its own tab (and leaves the Shows and Movies tabs). */
     val animeCategory: Boolean = false,
     /** Anime: English title, with the Japanese one in italics under it on the show's page. */
@@ -291,6 +293,7 @@ data class AppSettings(
         put("showRatings", showRatings); put("seasonStyle", seasonStyle)
         put("playerLook", playerLook); put("homeLook", homeLook)
         put("partialPieces", partialPieces); put("rememberPeers", rememberPeers); put("prepareAhead", prepareAhead); put("prepareCount", prepareCount)
+        put("combinedLibrary", combinedLibrary)
         put("animeCategory", animeCategory); put("animeJapaneseTitle", animeJapaneseTitle)
         put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("upNextAtCredits", upNextAtCredits); put("resumeMode", resumeMode)
         put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize)
@@ -367,6 +370,7 @@ data class AppSettings(
                 prepareCount = j.optInt("prepareCount", d.prepareCount),
                 homeLook = j.optString("homeLook", d.homeLook),
                 animeCategory = j.optBoolean("animeCategory", d.animeCategory),
+                combinedLibrary = j.optBoolean("combinedLibrary", d.combinedLibrary),
                 animeJapaneseTitle = j.optBoolean("animeJapaneseTitle", d.animeJapaneseTitle),
                 autoPlayNext = j.optBoolean("autoPlayNext", d.autoPlayNext),
                 upNextSeconds = j.optInt("upNextSeconds", d.upNextSeconds),

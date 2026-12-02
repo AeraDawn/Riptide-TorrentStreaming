@@ -124,6 +124,7 @@ internal fun AppearanceSettings(d: SettingsDraft) {
         Toggle("Show rating badges", "IMDb, Rotten Tomatoes and Metacritic on title pages.", s.showRatings) { s = s.copy(showRatings = it) }
         Label("Seasons on show pages")
         Choice(listOf("LIST" to "Season list", "TABS" to "Tabs above episodes"), s.seasonStyle) { s = s.copy(seasonStyle = it) }
+        Toggle("One Library button", "Shows, movies and anime in a single tab, in three sections: swipe sideways between them.", s.combinedLibrary) { s = s.copy(combinedLibrary = it) }
         Toggle("Anime as its own category", "Anime gets its own tab and leaves Shows and Movies. Anime is recognised from AniList when a title is matched.", s.animeCategory) { s = s.copy(animeCategory = it) }
         Toggle("Japanese titles for anime", "In romaji, in italics under the English title on an anime's page.", s.animeJapaneseTitle) { s = s.copy(animeJapaneseTitle = it) }
     }

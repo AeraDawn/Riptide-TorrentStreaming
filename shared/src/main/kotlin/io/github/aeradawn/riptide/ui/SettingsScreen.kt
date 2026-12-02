@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -205,11 +206,31 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
     val confirmResetState = remember { mutableStateOf(false) }
     var confirmReset by confirmResetState
 
+    // Settings changed elsewhere while this page is open (the self-test turning the verbose log
+    // and file details on and back off, a sync from another device): an unedited page follows
+    // them, so it never shows — or saves — stale values.
+    LaunchedEffect(Unit) {
+        Settings.flow.collect { latest ->
+            if (latest != saved && draft().copy(searchSites = saved.searchSites) == saved) {
+                saved = latest; s = latest
+                port = latest.listenPort.takeIf { it > 0 }?.toString() ?: ""
+            }
+        }
+    }
+
     fun save() {
-        val next = draft().copy(searchSites = Settings.current.searchSites) // saved as they change
+        // Only what was changed on this page is written, over the settings as they are now:
+        // writing back the whole copy taken when the page opened undid changes made meanwhile
+        // (the self-test's file details stayed on after a Save here).
+        val base = org.json.JSONObject(saved.toJson())
+        val mine = org.json.JSONObject(draft().toJson())
+        val now = org.json.JSONObject(Settings.current.toJson())
+        for (k in mine.keys()) if (!base.has(k) || base.get(k).toString() != mine.get(k).toString()) now.put(k, mine.get(k))
+        val next = AppSettings.fromJson(now.toString()).copy(searchSites = Settings.current.searchSites) // saved as they change
         Settings.update(next)
         if (next.omdbKey.isNotBlank() && next.omdbKey != saved.omdbKey) Library.refreshAll()
         saved = next
+        s = next
     }
     fun discard() = Settings.applyTheme(saved) // undo live previews
     fun leave(action: () -> Unit) { if (dirty) pendingExit = action else action() }

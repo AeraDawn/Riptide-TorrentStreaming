@@ -94,7 +94,8 @@ import io.github.aeradawn.riptide.Settings
 import io.github.aeradawn.riptide.VideoEntity
 
 /** The same library page, focused differently for each bottom tab. */
-enum class LibraryMode { HOME, SEARCH, SHOWS, MOVIES, ANIME }
+/** LIBRARY: shows, movies and anime as swipeable sections of one tab (CombinedLibrary). */
+enum class LibraryMode { HOME, SEARCH, SHOWS, MOVIES, ANIME, LIBRARY }
 
 private enum class SortBy(val label: String) { RECENT("Recently added"), WATCHED("Last watched"), TITLE("Title"), RATING("Rating"), YEAR("Year") }
 
@@ -111,9 +112,15 @@ fun LibraryScreen(
     onFind: (String) -> Unit = {},
     /** Space kept free at the bottom for the tab bar. */
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
+    /** In the combined Library tab: the section switcher, shown in place of the heading. */
+    sections: (@Composable () -> Unit)? = null,
 ) {
+    if (mode == LibraryMode.LIBRARY) {
+        CombinedLibrary(onOpen, onAdd, onDiagnostics, onFind, bottomInset)
+        return
+    }
     androidx.compose.runtime.CompositionLocalProvider(LocalPosterGroup provides mode.name) {
-        LibraryScreenContent(onOpen = onOpen, onAdd = onAdd, onDiagnostics = onDiagnostics, mode = mode, onFind = onFind, bottomInset = bottomInset)
+        LibraryScreenContent(onOpen = onOpen, onAdd = onAdd, onDiagnostics = onDiagnostics, mode = mode, onFind = onFind, bottomInset = bottomInset, sections = sections)
     }
 }
 
@@ -127,6 +134,7 @@ private fun LibraryScreenContent(
     onFind: (String) -> Unit,
     /** Space kept free at the bottom for the tab bar. */
     bottomInset: androidx.compose.ui.unit.Dp,
+    sections: (@Composable () -> Unit)? = null,
 ) {
     val media by remember { Library.dao.allMedia() }.collectAsState(initial = null)
     val allVideos by remember { Library.dao.allVideos() }.collectAsState(initial = emptyList())
@@ -139,7 +147,7 @@ private fun LibraryScreenContent(
     var chosenKind by rememberSaveable { mutableStateOf("ALL") }
     val kind = when (mode) { LibraryMode.SHOWS -> Kind.SHOW; LibraryMode.MOVIES -> Kind.MOVIE; LibraryMode.ANIME -> "ALL"; else -> chosenKind }
     // With the Anime tab on, anime lives there and not under Shows or Movies.
-    val animeTab = settings.animeCategory
+    val animeTab = settings.animeCategory || settings.combinedLibrary
     val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     if (mode == LibraryMode.SEARCH) {
         androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
@@ -184,20 +192,31 @@ private fun LibraryScreenContent(
 
     val selection = rememberSelection<Long>()
     val selectionScope = rememberCoroutineScope()
-    // The home screen's look (Settings → Appearance → Home screen).
-    val home = settings.home
+    // The home screen's look (Settings → Appearance → Home screen). On the Shows, Movies and
+    // Anime pages, grid or list and poster size can be changed right there (kept per page).
+    val pageView = mode == LibraryMode.SHOWS || mode == LibraryMode.MOVIES || mode == LibraryMode.ANIME
+    val viewPrefs = remember { io.github.aeradawn.riptide.Prefs("library-view") }
+    var pageLayout by remember(mode) { mutableStateOf(viewPrefs.getString("${mode.name}.layout", null)) }
+    var pageSize by remember(mode) { mutableStateOf(viewPrefs.getString("${mode.name}.size", null)) }
+    val home = settings.home.let { h -> if (!pageView) h else h.copy(layout = pageLayout ?: h.layout, posterSize = pageSize ?: h.posterSize) }
+    // Favourites: their own row at the top of the Shows, Movies and Anime pages.
+    val favKeys by io.github.aeradawn.riptide.Favorites.keys.collectAsState()
+    val favorites = if (pageView && query.isBlank()) filtered.filter { io.github.aeradawn.riptide.Favorites.isFavorite(it, favKeys) } else emptyList()
+    val favoriteIds = favorites.map { it.id }.toSet()
+    // Everything else (a favourite appears once, in its row).
+    val rest = if (favorites.isEmpty()) filtered else filtered.filter { it.id !in favoriteIds }
     val gap = when (home.spacing) { "TIGHT" -> 0.55f; "ROOMY" -> 1.5f; else -> 1f }
     val posterWidth = if (Platform.isDesktop) when (home.posterSize) { "SMALL" -> 140.dp; "LARGE" -> 230.dp; else -> 180.dp }
         else when (home.posterSize) { "SMALL" -> 92.dp; "LARGE" -> 148.dp; else -> 112.dp }
     // Shelves: a sideways row per kind on the home tab, per genre on the others (each title once).
-    val shelves = remember(filtered, home.layout, mode, query, genre) {
+    val shelves = remember(rest, home.layout, mode, query, genre) {
         if (home.layout != "SHELVES" || query.isNotBlank() || genre != null) emptyList()
         else if (mode == LibraryMode.HOME) listOf(
-            "Movies" to filtered.filter { it.kind == Kind.MOVIE && !(settings.animeCategory && it.anime) },
-            "Shows" to filtered.filter { it.kind == Kind.SHOW && !(settings.animeCategory && it.anime) },
-            "Anime" to filtered.filter { settings.animeCategory && it.anime },
+            "Movies" to rest.filter { it.kind == Kind.MOVIE && !(settings.animeCategory && it.anime) },
+            "Shows" to rest.filter { it.kind == Kind.SHOW && !(settings.animeCategory && it.anime) },
+            "Anime" to rest.filter { settings.animeCategory && it.anime },
         ).filter { it.second.isNotEmpty() }
-        else filtered.groupBy { it.genreList.firstOrNull() ?: "Other" }.entries.sortedByDescending { it.value.size }.map { it.key to it.value }
+        else rest.groupBy { it.genreList.firstOrNull() ?: "Other" }.entries.sortedByDescending { it.value.size }.map { it.key to it.value }
     }
     // Home: at most the look's number of titles (with a button for the rest); the other tabs show all.
     var showAll by rememberSaveable { mutableStateOf(false) }
@@ -229,15 +248,16 @@ private fun LibraryScreenContent(
                     }
                 }
             }
-            if (home.header || mode == LibraryMode.SEARCH) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (home.header || mode == LibraryMode.SEARCH || sections != null || pageView) item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    Text(
+                    if (sections != null) sections() else Text(
                         when (mode) {
                             LibraryMode.HOME -> "Your library"
                             LibraryMode.SEARCH -> "Search"
                             LibraryMode.SHOWS -> "Shows"
                             LibraryMode.MOVIES -> "Movies"
                             LibraryMode.ANIME -> "Anime"
+                            LibraryMode.LIBRARY -> "Library"
                         },
                         style = MaterialTheme.typography.displaySmall,
                     )
@@ -259,6 +279,16 @@ private fun LibraryScreenContent(
                         style = MaterialTheme.typography.bodyMedium,
                         color = Palette.TextDim,
                     )
+                    // This page's own view: grid or list, and poster size (kept per page).
+                    if (pageView) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        fun keep(key: String, v: String) = viewPrefs.edit().putString("${mode.name}.$key", v).apply()
+                        ViewChip("Grid", home.layout != "LIST") { pageLayout = "GRID"; keep("layout", "GRID") }
+                        ViewChip("List", home.layout == "LIST") { pageLayout = "LIST"; keep("layout", "LIST") }
+                        Spacer(Modifier.width(10.dp))
+                        listOf("SMALL" to "S", "MEDIUM" to "M", "LARGE" to "L").forEach { (v, label) ->
+                            ViewChip(label, home.posterSize == v) { pageSize = v; keep("size", v) }
+                        }
+                    }
                 }
             }
             if (mode == LibraryMode.HOME && home.hero && query.isBlank()) hero?.let { h ->
@@ -335,6 +365,21 @@ private fun LibraryScreenContent(
                 }
             }
 
+            if (favorites.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }, key = "favorites") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionCaption("Favourites · ${favorites.size}")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy((if (Platform.isDesktop) 20.dp else 12.dp) * gap), contentPadding = PaddingValues(end = 16.dp)) {
+                        itemsIndexed(favorites, key = { _, m -> "fav-${m.id}" }) { i, m ->
+                            PosterTile(
+                                media = m, videos = byMedia[m.id].orEmpty(), loading = m.id in matching,
+                                modifier = Modifier.width(posterWidth),
+                                selecting = selection.active, selected = m.id in selection,
+                                onLongClick = { selection.toggle(m.id) }, look = home,
+                            ) { selection.click(m.id) { onOpen(m.id) } }
+                        }
+                    }
+                }
+            }
             when {
                 media == null -> Unit
                 all.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) { EmptyLibrary(onAdd) }
@@ -366,7 +411,7 @@ private fun LibraryScreenContent(
                         }
                     }
                 }
-                home.layout == "LIST" -> itemsIndexed(filtered.take(homeLimit), key = { _, m -> m.id }) { i, m ->
+                home.layout == "LIST" -> itemsIndexed(rest.take(homeLimit), key = { _, m -> m.id }) { i, m ->
                     val animate = m.id !in introduced
                     introduced += m.id
                     ListTile(
@@ -376,7 +421,7 @@ private fun LibraryScreenContent(
                         onLongClick = { selection.toggle(m.id) }, look = home,
                     ) { selection.click(m.id) { onOpen(m.id) } }
                 }
-                else -> itemsIndexed(filtered.take(homeLimit), key = { _, m -> m.id }) { i, m ->
+                else -> itemsIndexed(rest.take(homeLimit), key = { _, m -> m.id }) { i, m ->
                     val animate = m.id !in introduced
                     introduced += m.id
                     PosterTile(
@@ -392,7 +437,7 @@ private fun LibraryScreenContent(
                 }
             }
             // More than the Home tab's limit: a button for the rest.
-            val hidden = if (shelves.isNotEmpty()) shelves.sumOf { (it.second.size - homeLimit).coerceAtLeast(0) } else (filtered.size - homeLimit).coerceAtLeast(0)
+            val hidden = if (shelves.isNotEmpty()) shelves.sumOf { (it.second.size - homeLimit).coerceAtLeast(0) } else (rest.size - homeLimit).coerceAtLeast(0)
             if (hidden > 0 && homeLimit != Int.MAX_VALUE) item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                     GhostButton("Show all ${filtered.size}") { showAll = true }
@@ -403,6 +448,8 @@ private fun LibraryScreenContent(
         SelectionBar(
             selection,
             listOf(
+                SelectionAction("Add to favourites") { val ids = selection.items.toSet(); io.github.aeradawn.riptide.Favorites.set(all.filter { it.id in ids }, true) },
+                SelectionAction("Remove from favourites") { val ids = selection.items.toSet(); io.github.aeradawn.riptide.Favorites.set(all.filter { it.id in ids }, false) },
                 SelectionAction("Mark watched") { selectionScope.launch { Library.setMediaWatched(selection.items, true) } },
                 SelectionAction("Mark unwatched") { selectionScope.launch { Library.setMediaWatched(selection.items, false) } },
                 SelectionAction("Download") { val ids = selection.items; selectionScope.launch { io.github.aeradawn.riptide.DownloadPins.download(Library.videosOf(ids)) } },
@@ -794,4 +841,18 @@ private fun AddButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
             Text("Add", style = MaterialTheme.typography.titleSmall, color = Color.White)
         }
     }
+}
+
+
+/** A small on/off pill for the page's view controls (grid or list, poster size). */
+@Composable
+private fun ViewChip(text: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(r(10)))
+            .background(if (on) Palette.Coral.copy(alpha = 0.22f) else Palette.glass(0.06f))
+            .border(1.dp, if (on) Palette.Coral.copy(alpha = 0.7f) else Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(10)))
+            .bouncyClickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) { Text(text, style = MaterialTheme.typography.labelLarge, color = if (on) Palette.Text else Palette.TextDim) }
 }
