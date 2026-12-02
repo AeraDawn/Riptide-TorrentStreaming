@@ -162,6 +162,7 @@ class TorrentStream(
         windowStart = start
         windowEnd = end
         prioritizeTail()
+        if (!nearbyReady(start)) { setFocus(false, start); setFocus(true, start) }
     }
 
     private fun moveWindow(start: Int) {
@@ -175,9 +176,56 @@ class TorrentStream(
         windowEnd = end
         if (sliding) for (piece in start..min(end, start + 2)) if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, 150 + (piece - start) * 120)
         for (piece in from..end) {
-            if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, 150 + (piece - start) * 120)
+            if (!handle.havePiece(piece)) {
+                if (focused) runCatching { handle.piecePriority(piece, org.libtorrent4j.Priority.TOP_PRIORITY) }
+                handle.setPieceDeadline(piece, 150 + (piece - start) * 120)
+            }
         }
     }
+
+    /**
+     * Focus: while the player is waiting on a piece, the rest of this file stops downloading,
+     * so every peer's request queue holds only what's needed now. (Otherwise, with large pieces
+     * and a fast swarm, peers were kept busy with the rest of the episode — tens of MB/s — while
+     * the piece the player needed waited half a minute.) Lifted again once the pieces around the
+     * play position are in, so the rest downloads in the background.
+     */
+    @Volatile private var focused = false
+    private var unfocused: Array<org.libtorrent4j.Priority>? = null
+    private val focusLock = Any()
+
+    private fun setFocus(on: Boolean, around: Int) = synchronized(focusLock) {
+        if (on == focused || released || !handle.isValid) return
+        runCatching {
+            val prios = handle.piecePriorities()
+            if (on) {
+                unfocused = prios.copyOf()
+                val keepHead = firstPiece..min(lastPiece, firstPiece + headPieces - 1)
+                val keepTail = max(firstPiece, lastPiece - 1)..lastPiece
+                val keepNear = around..min(lastPiece, around + windowPieces - 1)
+                // Leave the first and last piece alone: they may be shared with neighbouring files.
+                for (p in (firstPiece + 1) until lastPiece) {
+                    if (p in keepHead || p in keepTail || p in keepNear) prios[p] = org.libtorrent4j.Priority.TOP_PRIORITY
+                    else if (prios[p] != org.libtorrent4j.Priority.IGNORE && !handle.havePiece(p)) prios[p] = org.libtorrent4j.Priority.IGNORE
+                }
+                handle.prioritizePieces(prios)
+                focused = true
+                TorrentEngine.debug("STREAM") { "focus on pieces $around..${keepNear.last} (rest of $fileName paused)" }
+            } else {
+                unfocused?.let { saved ->
+                    for (p in (firstPiece + 1) until lastPiece) if (p < saved.size) prios[p] = saved[p]
+                    handle.prioritizePieces(prios)
+                }
+                unfocused = null
+                focused = false
+                TorrentEngine.debug("STREAM") { "focus lifted; $fileName downloads in the background again" }
+            }
+        }.onFailure { TorrentEngine.debug("STREAM") { "focus change failed: $it" } }
+    }
+
+    /** The pieces from [piece] for a few seconds of playback are all here. */
+    private fun nearbyReady(piece: Int): Boolean =
+        (piece..min(lastPiece, piece + min(windowPieces, 3) - 1)).all { handle.havePiece(it) }
 
     /**
      * Wait until data at [position] exists on disk and return how many bytes (≤ [maxLen])
@@ -190,12 +238,14 @@ class TorrentStream(
             moveWindow(piece)
             // The player is waiting on this exact piece right now: make it the most urgent.
             if (!handle.havePiece(piece)) {
+                setFocus(true, piece)
                 handle.setPieceDeadline(piece, 0)
                 // A paused torrent (e.g. seeding was stopped) would never deliver it.
                 val now = System.currentTimeMillis()
                 if (now - lastResume > 5_000) { lastResume = now; runCatching { handle.resume() } }
                 TorrentEngine.awaitPiece(handle, piece) { isClosed() || released }
             }
+            if (focused && nearbyReady(piece)) setFocus(false, piece)
         }
         val pieceEndInFile = (piece + 1) * pieceLength - fileOffset
         return min(maxLen.toLong(), min(pieceEndInFile, length) - position).toInt()
@@ -311,6 +361,7 @@ class TorrentStream(
     }
 
     fun release() {
+        if (focused) { released = false; setFocus(false, 0) }
         released = true
         if (handle.isValid) handle.clearPieceDeadlines()
     }

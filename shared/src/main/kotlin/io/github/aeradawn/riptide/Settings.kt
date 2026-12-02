@@ -220,7 +220,9 @@ data class AppSettings(
         // Streaming: urgent pieces must not wait on one slow peer. Keep more requests in flight
         // (the "max outstanding piece requests reached" warning), give up on a stalled request
         // sooner, and let several peers be asked for the same urgent block.
-        sp.setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 1500)
+        // (Not deeper than the default: a deep queue at each peer, full of the rest of the file,
+        // kept the piece the player needed waiting.)
+        sp.setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), 500)
         sp.setInteger(settings_pack.int_types.max_allowed_in_request_queue.swigValue(), 2000)
         sp.setInteger(settings_pack.int_types.request_timeout.swigValue(), 10)
         sp.setInteger(settings_pack.int_types.piece_timeout.swigValue(), 10)

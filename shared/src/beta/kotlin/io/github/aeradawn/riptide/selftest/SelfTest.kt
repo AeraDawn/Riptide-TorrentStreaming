@@ -57,16 +57,22 @@ object SelfTest {
         Case(
             "Night of the Living Dead (1968), 1080p",
             "magnet:?xt=urn:btih:11ea02584fa6351956f35671962ab46354d99060&dn=Night+of+the+Living+Dead+1968+1080p" +
+                "&xs=https%3A%2F%2Fitorrents.org%2Ftorrent%2F11EA02584FA6351956F35671962AB46354D99060.torrent" +
                 "&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce" +
-                "&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce",
+                "&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce" +
+                "&tr=https%3A%2F%2Ftracker.opentrackr.org%3A443%2Fannounce&tr=http%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce" +
+                "&tr=https%3A%2F%2Ftracker.tamersunion.org%3A443%2Fannounce&tr=http%3A%2F%2Ftracker.bt4g.com%3A2095%2Fannounce",
             ".mp4",
             loadSeconds = 60,
         ),
         Case(
             "Charade (1963), 1080p",
             "magnet:?xt=urn:btih:099e87036120d8dd3a19fc4147f9294a8ebd8109&dn=Charade+1963+1080p" +
+                "&xs=https%3A%2F%2Fitorrents.org%2Ftorrent%2F099E87036120D8DD3A19FC4147F9294A8EBD8109.torrent" +
                 "&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce" +
-                "&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce",
+                "&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce" +
+                "&tr=https%3A%2F%2Ftracker.opentrackr.org%3A443%2Fannounce&tr=http%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce" +
+                "&tr=https%3A%2F%2Ftracker.tamersunion.org%3A443%2Fannounce&tr=http%3A%2F%2Ftracker.bt4g.com%3A2095%2Fannounce",
             ".mp4",
             loadSeconds = 45,
         ),
@@ -202,7 +208,9 @@ object SelfTest {
         add(Line(case.label, null))
         var hash: String? = null
         try {
-            val t = withTimeout(30_000) { TorrentEngine.fetchMetadata(case.magnet) }
+            add(Line("  Finding the torrent…", null))
+            val t = try { withTimeout(45_000) { TorrentEngine.fetchMetadata(case.magnet) } }
+                catch (e: kotlinx.coroutines.TimeoutCancellationException) { error("couldn't get the torrent's details within 45s (DHT/trackers unreachable?)") }
             val h = TorrentStore.hashOf(t.info)
             hash = h
             touched += h

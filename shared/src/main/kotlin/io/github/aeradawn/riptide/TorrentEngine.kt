@@ -274,7 +274,9 @@ object TorrentEngine {
                 delay(250)
             }
         }
-        val bytes = session.fetchMagnet(magnet, 120, saveDir)
+        // fetchMagnet blocks inside libtorrent and can't be interrupted: run it on its own thread
+        // and stop waiting when this coroutine is cancelled (e.g. the self-test's Stop button).
+        val bytes = awaitBlocking("fetch-magnet") { session.fetchMagnet(magnet, 120, saveDir) }
             ?: throw IOException(
                 "Couldn't get torrent metadata from peers (timed out). " +
                     "For private trackers, download the .torrent file instead."
@@ -284,6 +286,13 @@ object TorrentEngine {
     }
 
     fun parseTorrentFile(bytes: ByteArray): LoadedTorrent = LoadedTorrent.from(bytes)
+
+    /** Runs a blocking, uninterruptible [block] on a new thread; cancelling the caller stops the wait. */
+    private suspend fun <T> awaitBlocking(name: String, block: () -> T): T {
+        val result = kotlinx.coroutines.CompletableDeferred<T>()
+        Thread({ runCatching(block).fold({ result.complete(it) }, { result.completeExceptionally(it) }) }, name).apply { isDaemon = true }.start()
+        return result.await()
+    }
 
     /** The magnet's xs= .torrent, if it downloads and its info-hash is the magnet's. */
     private fun fromExactSource(magnet: String): LoadedTorrent? {
