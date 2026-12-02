@@ -115,7 +115,12 @@ private fun RemoveDialog(videos: List<VideoEntity>, onDone: () -> Unit) {
                 color = Palette.TextDim,
             )
         },
-        confirmButton = { TextButton(onClick = { DownloadPins.unpin(videos); onDone() }) { Text("Remove", color = Palette.Coral) } },
+        confirmButton = {
+            // (Not the dialog's own scope: it closes straight away.)
+            TextButton(onClick = { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { DownloadPins.cancel(videos) }; onDone() }) {
+                Text("Remove", color = Palette.Coral)
+            }
+        },
         dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } },
     )
 }

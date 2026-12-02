@@ -49,6 +49,12 @@ object TorrentStore {
             .apply()
     }
 
+    /** Stop wanting [indices] of [hash] (cancelled downloads). */
+    fun unremember(hash: String, indices: Collection<Int>) {
+        val left = files(hash) - indices.map { it.toString() }.toSet()
+        prefs.edit().putStringSet("files_$hash", left).apply()
+    }
+
     fun files(hash: String): Set<String> = prefs.getStringSet("files_$hash", emptySet())!!.toSet()
 
     /** Torrents with seeding state (i.e. something was streamed from them). */

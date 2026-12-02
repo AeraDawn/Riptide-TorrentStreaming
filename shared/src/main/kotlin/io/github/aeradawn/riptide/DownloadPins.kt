@@ -36,6 +36,18 @@ object DownloadPins {
 
     fun pin(videos: List<VideoEntity>) { ensure(); videos.forEach { pins += "${it.infoHash}:${it.fileIndex}" }; save() }
     fun unpin(videos: List<VideoEntity>) { ensure(); videos.forEach { pins -= "${it.infoHash}:${it.fileIndex}" }; save() }
+
+    /**
+     * Cancel/remove downloads: unpin [videos] and stop the torrent fetching whatever of them is
+     * still missing (also when they were part of a bigger batch).
+     */
+    suspend fun cancel(videos: List<VideoEntity>) {
+        unpin(videos)
+        for ((hash, vs) in videos.groupBy { it.infoHash }) {
+            runCatching { TorrentEngine.stopDownloading(hash, vs.map { it.fileIndex }) }
+                .onFailure { TorrentEngine.note("APP", "Couldn't stop downloading ${hash.take(8)}: ${it.message}") }
+        }
+    }
     fun forgetTorrent(hash: String) { ensure(); if (pins.removeIf { it.startsWith("$hash:") }) save() }
 
     /** Download [videos] in the background and keep them. */

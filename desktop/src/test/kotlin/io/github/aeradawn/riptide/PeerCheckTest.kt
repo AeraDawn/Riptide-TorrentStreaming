@@ -11,14 +11,15 @@ import kotlin.test.Test
  * seeds and download speed over a minute of streaming. Used to choose the self-test torrents.
  */
 class PeerCheckTest {
+    private val tr = "&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce"
     private val candidates = listOf(
-        "webtorrent-sintel" to "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=wss%3A%2F%2Ftracker.webtorrent.dev&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2F&xs=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2Fsintel.torrent",
-        "webtorrent-bbb" to "magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&dn=Big+Buck+Bunny&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2F&xs=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2Fbig-buck-bunny.torrent",
-        "webtorrent-tos" to "magnet:?xt=urn:btih:209c8226b299b308beaf2b9cd3fb49212dbd13ec&dn=Tears+of+Steel&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2F&xs=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2Ftears-of-steel.torrent",
-        "webtorrent-cosmos" to "magnet:?xt=urn:btih:c9e15763f722f23e98a29decdfae341b98d53056&dn=Cosmos+Laundromat&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2F&xs=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2Fcosmos-laundromat.torrent",
-        "ia-bbb-4k60" to "magnet:?xt=urn:btih:6120ed078e587fb0ffd42e6dafee2c1a767a4a3d&dn=big-buck-bunny-4k-60fps&tr=http%3A%2F%2Fbt1.archive.org%3A6969%2Fannounce&tr=http%3A%2F%2Fbt2.archive.org%3A6969%2Fannounce&xs=https%3A%2F%2Farchive.org%2Fdownload%2Fbig-buck-bunny-4k-60fps%2Fbig-buck-bunny-4k-60fps_archive.torrent",
-        "ia-tos" to "magnet:?xt=urn:btih:6017b98802e817efe25792f247dac599b10db96a&dn=Tears-of-Steel&tr=http%3A%2F%2Fbt1.archive.org%3A6969%2Fannounce&tr=http%3A%2F%2Fbt2.archive.org%3A6969%2Fannounce&xs=https%3A%2F%2Farchive.org%2Fdownload%2FTears-of-Steel%2FTears-of-Steel_archive.torrent",
-        "ia-bbb-1440" to "magnet:?xt=urn:btih:5340e47c094d0bb65d6371189c9d9f867000fb2f&dn=big-buck-bunny-1440p-60-fps-vp-8&tr=http%3A%2F%2Fbt1.archive.org%3A6969%2Fannounce&tr=http%3A%2F%2Fbt2.archive.org%3A6969%2Fannounce&xs=https%3A%2F%2Farchive.org%2Fdownload%2Fbig-buck-bunny-1440p-60-fps-vp-8%2Fbig-buck-bunny-1440p-60-fps-vp-8_archive.torrent",
+        "notld-1080p" to "magnet:?xt=urn:btih:11ea02584fa6351956f35671962ab46354d99060$tr",
+        "notld-2160p" to "magnet:?xt=urn:btih:65fc916711647cfe3a5ab0e3718f776414a5914f$tr",
+        "notld-720p" to "magnet:?xt=urn:btih:50b7dafb7137cbecf045f78e8efbe4ac1a90d139$tr",
+        "charade-1080p" to "magnet:?xt=urn:btih:099e87036120d8dd3a19fc4147f9294a8ebd8109$tr",
+        "hisgirlfriday-1080p" to "magnet:?xt=urn:btih:5d1cd67d7de2c2da4850203aa9e0bbcf8388e2d6$tr",
+        "hisgirlfriday-720p" to "magnet:?xt=urn:btih:7b7fd6f6fc54874cafeafc7aebb94c0d43ab522a$tr",
+        "sintel-720p" to "magnet:?xt=urn:btih:a779fa758f2229586eebc2e5960eb32fe5659596$tr",
     )
 
     private fun log(msg: String) = println("[peer-check] $msg")
@@ -33,7 +34,7 @@ class PeerCheckTest {
         Settings.init(); TorrentStore.init(); TorrentEngine.init()
         for ((name, magnet) in candidates) runCatching {
             val t0 = System.currentTimeMillis()
-            val t = runBlocking { withTimeout(90_000) { TorrentEngine.fetchMetadata(magnet) } }
+            val t = runBlocking { withTimeout(60_000) { TorrentEngine.fetchMetadata(magnet) } }
             val meta = System.currentTimeMillis() - t0
             val f = t.info.files()
             val idx = (0 until f.numFiles()).filter { f.filePath(it).substringAfterLast('.').lowercase() in setOf("mp4", "mkv", "webm", "m4v") }.maxBy { f.fileSize(it) }
@@ -41,7 +42,7 @@ class PeerCheckTest {
             var maxPeers = 0; var maxSeeds = 0; var firstByte = -1L
             val start = System.currentTimeMillis()
             val h = TorrentEngine.handleFor(TorrentStore.hashOf(t.info))
-            while (System.currentTimeMillis() - start < 60_000) {
+            while (System.currentTimeMillis() - start < 45_000) {
                 val st = h?.status()
                 maxPeers = maxOf(maxPeers, st?.numPeers() ?: 0)
                 maxSeeds = maxOf(maxSeeds, st?.numSeeds() ?: 0)
@@ -50,7 +51,7 @@ class PeerCheckTest {
             }
             val done = h?.status()?.totalWantedDone() ?: 0
             val lists = h?.status()?.let { "swarm: ${it.listPeers()} peers / ${it.listSeeds()} seeds known" } ?: ""
-            log("$name: ${f.filePath(idx)} ${f.fileSize(idx) / 1_048_576}MB | metadata ${meta}ms | max ${maxPeers} peers (${maxSeeds} seeds) | $lists | first data ${firstByte}ms | ${done / 1_048_576}MB in 60s (${done / 60 / 1024} KB/s)")
+            log("$name: ${f.filePath(idx)} ${f.fileSize(idx) / 1_048_576}MB | metadata ${meta}ms | max ${maxPeers} peers (${maxSeeds} seeds) | $lists | first data ${firstByte}ms | ${done / 1_048_576}MB in 45s (${done / 45 / 1024} KB/s)")
             TorrentEngine.deleteData(TorrentStore.hashOf(t.info))
         }.onFailure { log("$name: FAILED $it") }
     }

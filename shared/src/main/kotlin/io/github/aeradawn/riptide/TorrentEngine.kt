@@ -409,6 +409,22 @@ object TorrentEngine {
         SeedService.start()
     }
 
+    /**
+     * Cancel downloading [files] of [hash]: the torrent stops fetching them (what's already on
+     * disk stays, and still plays). The file being watched keeps streaming.
+     */
+    suspend fun stopDownloading(hash: String, files: List<Int>) = withContext(Dispatchers.IO) {
+        val playing = currentStream?.takeIf { it.infoHash == hash }?.fileIndex
+        val cancel = files.filter { it != playing }
+        if (cancel.isEmpty()) return@withContext
+        TorrentStore.unremember(hash, cancel)
+        managed[hash]?.takeIf { it.isValid }?.let { th ->
+            val n = th.torrentFile()?.numFiles() ?: 0
+            cancel.filter { it in 0 until n }.forEach { runCatching { th.filePriority(it, Priority.IGNORE) } }
+        }
+        log("APP", "Stopped downloading ${cancel.size} file${if (cancel.size == 1) "" else "s"} of ${hash.take(8)}")
+    }
+
     /** How much of a file is downloaded (0..1), or null when its torrent isn't loaded. */
     fun fileProgress(hash: String, index: Int): Float? {
         val th = managed[hash]?.takeIf { it.isValid } ?: return null

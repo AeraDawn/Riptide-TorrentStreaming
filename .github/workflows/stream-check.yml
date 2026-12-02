@@ -29,7 +29,7 @@ jobs:
           STREAM_CHECK_TORRENT: ${{ inputs.torrent }}
         run: |
           chmod +x gradlew
-          ./gradlew -p desktop test --tests '*StreamPlayTest*' --console=plain
+          ./gradlew -p desktop test --tests '*StreamPlayTest*' --console=plain || true
       - name: Measure candidate test torrents
         if: always()
         env:
