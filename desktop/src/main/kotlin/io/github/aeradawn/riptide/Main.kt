@@ -113,7 +113,9 @@ object Nav {
 
 fun main(args: Array<String>) {
     // jpackage tells the app its version; running from the IDE there is none.
-    io.github.aeradawn.riptide.ui.AppVersion.name = System.getProperty("jpackage.app-version").orEmpty()
+    // Beta installers carry a plain 1.0.<build> (Windows needs numbers); show the dated version instead.
+    io.github.aeradawn.riptide.ui.AppVersion.name =
+        BuildChannel.VERSION_NAME.takeIf { BuildChannel.BETA && it.isNotBlank() } ?: System.getProperty("jpackage.app-version").orEmpty()
     if (SingleInstance.forwardToRunning(args)) exitProcess(0)
     CrashLog.install()
     NativeLibs.load()

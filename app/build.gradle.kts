@@ -35,11 +35,16 @@ File(channelSrc, "io/github/aeradawn/riptide/BuildChannel.kt").apply {
         |    const val APP_NAME = "${if (beta) "Riptide Beta" else "Riptide"}"
         |    /** Releases of this channel are tagged with this prefix plus the build number. */
         |    const val TAG_PREFIX = "${if (beta) "beta-" else "build-"}"
+        |    /** The build number (CI run number; 0 locally). */
+        |    const val BUILD = ${System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0}
+        |    /** The beta's dated version, e.g. "1-01-01-2027" (empty for stable builds). */
+        |    const val VERSION_NAME = "${if (beta) System.getenv("RIPTIDE_VERSION_NAME").orEmpty() else ""}"
         |}
         |""".trimMargin()
     )
 }
-val appVersion = if (beta) "beta $buildNumber" else riptideVersion(buildNumber)
+// Beta: the dated version CI works out ("<builds that day>-MM-DD-YYYY"), e.g. 1-01-01-2027.
+val appVersion = if (beta) System.getenv("RIPTIDE_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "beta $buildNumber" else riptideVersion(buildNumber)
 // For the release name in CI.
 rootProject.file(".riptide-version").writeText(appVersion)
 // Permanent signing key, decoded from the SIGNING_KEYSTORE_B64 repo secret by the workflow.

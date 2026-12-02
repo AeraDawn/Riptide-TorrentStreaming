@@ -80,7 +80,8 @@ object UpdateCheck {
             val assets = (0 until list.length()).map { list.getJSONObject(it) }
                 .filter { it.optString("state", "uploaded") == "uploaded" }
                 .associate { it.optString("name") to Asset(it.optString("browser_download_url"), it.optLong("size")) }
-            val wanted = assets[asset] ?: continue
+            // Beta files are named after their version ("1-01-01-2027-Riptide-Beta.apk").
+            val wanted = assets[asset] ?: assets.entries.firstOrNull { it.key.endsWith("-$asset") }?.value ?: continue
             best = Release(build, rel.optString("name").ifBlank { "build $build" }, wanted.url, wanted.size, rel.optString("html_url", RELEASES_PAGE), assets)
         }
         return best

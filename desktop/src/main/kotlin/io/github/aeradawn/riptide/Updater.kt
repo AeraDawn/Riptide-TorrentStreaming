@@ -33,7 +33,8 @@ object Updater {
     @Volatile private var running = false
 
     private val dir get() = File(Platform.cacheDir, "updates")
-    val currentBuild: Int get() = UpdateCheck.buildOf(io.github.aeradawn.riptide.ui.AppVersion.name)
+    val currentBuild: Int get() =
+        if (BuildChannel.BETA) BuildChannel.BUILD else UpdateCheck.buildOf(io.github.aeradawn.riptide.ui.AppVersion.name)
 
     /** The folder Riptide runs from (holds Riptide.exe), or null when not a packaged build. */
     private val installDir: File? get() = System.getProperty("jpackage.app-path")?.let { File(it).parentFile }
