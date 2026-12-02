@@ -80,8 +80,8 @@ data class AppSettings(
     val defaultResize: String = "FIT",
     /** LANDSCAPE, AUTO (any rotation), DEVICE (follow the phone's rotation lock). */
     val orientation: String = if (Platform.isDesktop) "AUTO" else "LANDSCAPE",
-    val gestureBrightness: Boolean = true,
-    val gestureVolume: Boolean = true,
+    val gestureBrightness: Boolean = false,
+    val gestureVolume: Boolean = false,
     val doubleTapSeek: Boolean = true,
     val controlsTimeoutSec: Int = 4,
     val showPlayerStats: Boolean = true,
