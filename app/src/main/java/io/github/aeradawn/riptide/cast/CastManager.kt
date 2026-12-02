@@ -669,10 +669,10 @@ object CastManager {
             )
             main.launch {
                 airplayHosts[id] = host to port
-                val before = Settings.current.castConvert
-                if (convert && subtitleFile == null && before != "ALWAYS") Settings.update(Settings.current.copy(castConvert = "ALWAYS"))
+                val before = io.github.aeradawn.riptide.Settings.current.castConvert
+                if (convert && subtitleFile == null && before != "ALWAYS") io.github.aeradawn.riptide.Settings.update(io.github.aeradawn.riptide.Settings.current.copy(castConvert = "ALWAYS"))
                 try { cast(context, device, media) } finally {
-                    if (Settings.current.castConvert != before) Settings.update(Settings.current.copy(castConvert = before))
+                    if (io.github.aeradawn.riptide.Settings.current.castConvert != before) io.github.aeradawn.riptide.Settings.update(io.github.aeradawn.riptide.Settings.current.copy(castConvert = before))
                 }
             }
             return true
