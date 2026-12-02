@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 # A newer push makes any build still running for an older commit pointless: cancel it.
 concurrency:
