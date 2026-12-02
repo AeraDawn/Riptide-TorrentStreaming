@@ -253,6 +253,21 @@ private fun StreamApp() {
         io.github.aeradawn.riptide.sync.SyncManager.requestSync(1_500)
     }
     val nowPlaying by Playback.nowPlaying.collectAsState()
+    // Beta self-test: open the screens it asks for.
+    LaunchedEffect(Unit) {
+        TestHooks.navigate.collect { r ->
+            when {
+                r == "back" -> Nav.back()
+                r.startsWith("tab:") -> Nav.tab(Screen.Tab(LibraryMode.valueOf(r.removePrefix("tab:"))))
+                r == "settings" -> Nav.tab(Screen.Settings(null))
+                r.startsWith("settings:") -> Nav.tab(Screen.Settings(io.github.aeradawn.riptide.ui.SettingsSection.of(r.removePrefix("settings:"))))
+                r == "find" -> Nav.go(Screen.Find(""))
+                r == "diagnostics" -> Nav.go(Screen.Diagnostics)
+                r == "storage" -> Nav.go(Screen.Storage)
+                r == "sync" -> Nav.go(Screen.Sync)
+            }
+        }
+    }
     var crash by remember { mutableStateOf(CrashLog.lastCrash) }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {

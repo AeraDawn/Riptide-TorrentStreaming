@@ -64,6 +64,34 @@ object Platform {
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
         Toasts.show("Copied")
     }
+
+    /**
+     * The player's volume, 0..1 (Windows' own volume isn't touched). Used by the beta self-test,
+     * which mutes the player and puts it back.
+     */
+    var mediaVolume: Float
+        get() = if (TestHooks.muted) 0f else 1f
+        set(v) { TestHooks.muted = v <= 0f }
+
+    /**
+     * Beta self-test: convert [stream] for a TV (no TV needed) from [fromMs] until the first
+     * segments are ready; true if they were. Cleans up after itself.
+     */
+    suspend fun testConvert(stream: TorrentStream, fromMs: Long, timeoutMs: Long): Boolean {
+        val dir = File(cacheDir, "selftest-hls").apply { deleteRecursively(); mkdirs() }
+        val c = io.github.aeradawn.riptide.cast.VlcConverter(
+            io.github.aeradawn.riptide.cast.StreamServer.localUrlFor(stream, lane = "convert"), fromMs, dir, 720, null, null,
+        )
+        c.onStatus = { TorrentEngine.note("SELFTEST", "converter: $it") }
+        return try {
+            c.start()
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { runCatching { c.ready.await() }.isSuccess } == true
+        } finally {
+            c.stop()
+            kotlinx.coroutines.delay(1_500)
+            dir.deleteRecursively()
+        }
+    }
 }
 
 /** Small "toast" messages, shown at the bottom of the window. */

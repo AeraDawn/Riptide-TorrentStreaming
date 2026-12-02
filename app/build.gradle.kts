@@ -57,6 +57,8 @@ android {
     // Code shared with the Windows app (desktop/ adds the same folder).
     sourceSets["main"].java.srcDir("../shared/src/main/kotlin")
     sourceSets["main"].java.srcDir(channelSrc)
+    // The self-test exists only in beta builds (stable ones get an empty stand-in).
+    sourceSets["main"].java.srcDir(if (beta) "../shared/src/beta/kotlin" else "../shared/src/stable/kotlin")
     // Beta: its name and the icon with the B badge (src/beta/res, made by scripts/make_beta_icons.py)
     // laid over the normal resources.
     if (beta) listOf("debug", "release").forEach { sourceSets[it].res.srcDir("src/beta/res") }

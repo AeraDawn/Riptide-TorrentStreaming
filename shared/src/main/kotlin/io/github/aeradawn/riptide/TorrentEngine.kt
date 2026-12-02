@@ -262,6 +262,8 @@ object TorrentEngine {
     /** Resolve a magnet link to full torrent metadata (file list etc.) via DHT/trackers. */
     suspend fun fetchMetadata(magnet: String): LoadedTorrent = withContext(Dispatchers.IO) {
         ensureStarted()
+        // xs= (exact source): a .torrent to download directly, used if its info-hash matches.
+        fromExactSource(magnet)?.let { return@withContext it }
         if (Settings.current.dhtOn) {
             // Give the DHT a moment to bootstrap; magnets without trackers depend on it.
             val dhtDeadline = System.currentTimeMillis() + 10_000
@@ -279,6 +281,24 @@ object TorrentEngine {
     }
 
     fun parseTorrentFile(bytes: ByteArray): LoadedTorrent = LoadedTorrent.from(bytes)
+
+    /** The magnet's xs= .torrent, if it downloads and its info-hash is the magnet's. */
+    private fun fromExactSource(magnet: String): LoadedTorrent? {
+        val want = Regex("(?i)urn:btih:([0-9a-f]{40})").find(magnet)?.groupValues?.get(1)?.lowercase() ?: return null
+        val sources = magnet.substringAfter('?').split('&').filter { it.startsWith("xs=") }
+            .map { java.net.URLDecoder.decode(it.removePrefix("xs="), "UTF-8") }.filter { it.startsWith("http") }
+        for (src in sources) {
+            val t = runCatching {
+                val c = java.net.URL(src).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 15_000; c.readTimeout = 30_000
+                c.setRequestProperty("User-Agent", "Riptide")
+                c.inputStream.use { it.readBytes() }.takeIf { it.size in 1..20_000_000 }?.let { LoadedTorrent.from(it, LoadedTorrent.magnetTrackers(magnet)) }
+            }.getOrNull() ?: continue
+            if (TorrentStore.hashOf(t.info) == want) { log("APP", "Got the torrent for ${want.take(8)} from its exact source"); return t }
+            log("APP", "The exact source for ${want.take(8)} is a different torrent; asking peers instead")
+        }
+        return null
+    }
 
     /** Add [ti] if it isn't in the session yet, with only [wanted] files enabled. */
     private suspend fun addOrFind(t: LoadedTorrent, wanted: Map<Int, Priority>): TorrentHandle {

@@ -89,6 +89,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             }
 
             override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                shownCue = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("\n").ifBlank { null }
                 if (firstCueLogged || cueGroup.cues.isEmpty()) return
                 firstCueLogged = true
                 val t = player.currentPosition / 1000
@@ -105,6 +106,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
 
     fun open(s: TorrentStream, hash: String, index: Int, forCast: Boolean = false) {
         stream = s
+        TestHooks.player = probe
         subtitlesChecked = false
         autoChecked = false
         onlineHits = null
@@ -532,6 +534,35 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
 
     val fileName: String? get() = stream?.fileName
 
+    @Volatile private var shownCue: String? = null
+
+    /** For the beta self-test. */
+    private val probe = object : PlayerProbe {
+        override val stream get() = this@PlayerController.stream
+        override val positionMs get() = probeState.first
+        override val durationMs get() = probeState.second
+        override val playing get() = probeState.third
+        override val error get() = this@PlayerController.error
+        override val shownSubtitle get() = shownCue
+        override val subtitlesOn get() = probeSubs
+        override fun seekTo(ms: Long) { activity.runOnUiThread { this@PlayerController.seekTo(ms) } }
+        override fun pause() { activity.runOnUiThread { player.pause() } }
+        override fun play() { activity.runOnUiThread { player.play() } }
+        override fun loadSubtitleFile(file: java.io.File) {
+            activity.runOnUiThread { addSubtitles(ExternalSub(file.absolutePath, "Self-test", "en")) }
+        }
+        override fun close() {
+            activity.runOnUiThread {
+                // Forget the subtitles the test attached, then leave.
+                ExternalSubtitles.save(activity, openedHash, openedIndex, emptyList())
+                activity.finish()
+            }
+        }
+    }
+    /** Player state copied on the main thread each second, for the self-test's thread. */
+    @Volatile private var probeState = Triple(0L, 0L, false)
+    @Volatile private var probeSubs = false
+
     fun saveProgress() {
         val v = video ?: return
         // While casting the phone's player is stopped: the TV's position is the real one.
@@ -746,6 +777,9 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             while (isActive) {
                 lookUpCredits()
                 checkCredits(positionNow())
+                probeState = Triple(player.currentPosition, player.duration.coerceAtLeast(0), player.isPlaying)
+                probeSubs = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+                if (TestHooks.muted && player.volume != 0f) player.volume = 0f
                 stream?.let { s ->
                     stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
                     pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }

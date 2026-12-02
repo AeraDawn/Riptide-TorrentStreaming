@@ -33,6 +33,13 @@ object TorrentStore {
         File(dir, "$hash.torrent").delete()
     }
 
+    /** Forget a torrent completely: its .torrent and everything noted about it. */
+    fun forget(hash: String) {
+        deleteTorrentFile(hash)
+        prefs.edit().remove("files_$hash").remove("done_$hash").apply()
+        forgetSeeding(hash)
+    }
+
     fun remember(t: LoadedTorrent, fileIndex: Int) {
         val hash = hashOf(t.info)
         saveTorrent(t)

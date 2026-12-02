@@ -65,6 +65,38 @@ object Platform {
         )
     }
 
+    /** Media volume, 0..1 (the phone's music volume). Used by the beta self-test. */
+    var mediaVolume: Float
+        get() {
+            val a = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            return a.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / a.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        }
+        set(v) {
+            val a = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            val max = a.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+            runCatching { a.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (v.coerceIn(0f, 1f) * max).roundToIntCompat(), 0) }
+        }
+
+    private fun Float.roundToIntCompat() = kotlin.math.round(this).toInt()
+
+    /**
+     * Beta self-test: convert [stream] for a TV (no TV needed) from [fromMs] until the first
+     * segments are ready; true if they were. Cleans up after itself.
+     */
+    suspend fun testConvert(stream: TorrentStream, fromMs: Long, timeoutMs: Long): Boolean {
+        val dir = java.io.File(context.cacheDir, "selftest-hls").apply { deleteRecursively(); mkdirs() }
+        val t = io.github.aeradawn.riptide.transcode.HlsTranscoder(context, stream, fromMs, dir, 720)
+        t.onStatus = { TorrentEngine.note("SELFTEST", "converter: $it") }
+        return try {
+            t.start()
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { runCatching { t.ready.await() }.isSuccess } == true
+        } finally {
+            t.stop()
+            kotlinx.coroutines.delay(1_000)
+            dir.deleteRecursively()
+        }
+    }
+
     /** Puts text on the clipboard and says so. */
     fun copy(text: String) {
         val cm = context.getSystemService(android.content.ClipboardManager::class.java)

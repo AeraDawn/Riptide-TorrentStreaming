@@ -428,6 +428,7 @@ internal fun AdvancedSettings(d: SettingsDraft) {
         Toggle("Verbose log", "Logs everything for debugging: every torrent event, every read the player makes and the player's own messages, also saved to a log file (Diagnostics → Log file). Slower and uses some storage; turn it off when you're done. Applies to videos opened after saving.", s.verboseLog) { s = s.copy(verboseLog = it) }
         NavRow("Open diagnostics", "Live log of what the torrent engine is doing") { leave(onDiagnostics) }
     }
+    io.github.aeradawn.riptide.selftest.SelfTestSettings()
     Group("Setup") {
         NavRow("Run first-time setup again", "Google Drive sync, torrent sites${if (Platform.isDesktop) "" else " and permissions"}") {
             leave { Settings.update(Settings.current.copy(setupDone = false)) }

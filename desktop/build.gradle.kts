@@ -57,6 +57,8 @@ kotlin {
     // Code shared with the Android app.
     sourceSets["main"].kotlin.srcDir("../shared/src/main/kotlin")
     sourceSets["main"].kotlin.srcDir(channelSrc)
+    // The self-test exists only in beta builds (stable ones get an empty stand-in).
+    sourceSets["main"].kotlin.srcDir(if (beta) "../shared/src/beta/kotlin" else "../shared/src/stable/kotlin")
     // Tests for the shared code run here, on a plain JVM (CI runs them on every push).
     sourceSets["test"].kotlin.srcDir("../shared/src/test/kotlin")
 }

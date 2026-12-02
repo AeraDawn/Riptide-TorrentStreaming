@@ -95,6 +95,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        TestHooks.player = null
         player?.release()
         player = null
         if (isFinishing) {

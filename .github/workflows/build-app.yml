@@ -22,7 +22,33 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       files: ${{ steps.v.outputs.files }}
+      android: ${{ steps.c.outputs.android }}
+      windows: ${{ steps.c.outputs.windows }}
+      changed: ${{ steps.c.outputs.changed }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # What this push changed, so only the parts it touches are rebuilt and checked. Stable
+      # (main) builds always build everything; so does a push whose previous commit is unknown.
+      - id: c
+        run: |
+          before="${{ github.event.before }}"
+          if [ "${{ inputs.channel }}" != beta ] || [ -z "$before" ] || [ "$before" = 0000000000000000000000000000000000000000 ] \
+             || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
+            files=$(git ls-files)
+            android=true; windows=true
+          else
+            files=$(git diff --name-only "$before" "${{ github.sha }}")
+            echo "Changed since $before:"; echo "$files"
+            android=false; windows=false
+            echo "$files" | grep -qE '^(app/|shared/src/(main|beta|stable)/|build\.gradle|settings\.gradle|gradle|VERSION|\.github/workflows/build-app)' && android=true
+            echo "$files" | grep -qE '^(desktop/(src/main|build|icons|resources|settings|gradle)|shared/src/(main|beta|stable)/|gradle|VERSION|\.github/workflows/build-app)' && windows=true
+          fi
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          { echo "changed<<EOF"; echo "$files"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+          echo "Build Android: $android, Windows: $windows"
       - id: v
         env:
           GH_TOKEN: ${{ github.token }}
@@ -45,6 +71,7 @@ jobs:
 
   build:
     needs: meta
+    if: ${{ needs.meta.outputs.android == 'true' }}
     env:
       RIPTIDE_VERSION_NAME: ${{ needs.meta.outputs.version }}
       FILES: ${{ needs.meta.outputs.files }}
@@ -112,6 +139,7 @@ jobs:
 
   # The check-over (scripts/check.sh): repo hygiene, code checks, unit tests, both apps compile.
   test:
+    needs: meta
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -120,8 +148,10 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - name: Check everything
-        run: bash scripts/check.sh
+      - name: Check what changed
+        env:
+          CHANGED: ${{ needs.meta.outputs.changed }}
+        run: bash scripts/check.sh --ci
       - name: Lint report
         if: always()
         uses: actions/upload-artifact@v4
@@ -140,7 +170,7 @@ jobs:
   windows:
     runs-on: windows-latest
     needs: [meta, build]
-    if: ${{ !cancelled() && needs.meta.result == 'success' }}
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.meta.outputs.windows == 'true' && needs.build.result != 'failure' }}
     env:
       RIPTIDE_VERSION_NAME: ${{ needs.meta.outputs.version }}
       FILES: ${{ needs.meta.outputs.files }}

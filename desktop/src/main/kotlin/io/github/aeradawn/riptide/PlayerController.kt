@@ -105,6 +105,8 @@ class PlayerController {
                     polledTime = mp.status().time().coerceAtLeast(0)
                     polledLength = mp.status().length().coerceAtLeast(0)
                     polledPlaying = mp.status().isPlaying
+                    // Beta self-test: keep the player silent while it runs.
+                    if (mp.audio().isMute != TestHooks.muted) mp.audio().setMute(TestHooks.muted)
                     if (TorrentEngine.verbose) {
                         val st = "state=${mp.status().state()} playing=$polledPlaying time=$polledTime/$polledLength"
                         if (st.substringBefore(" time") != lastState.substringBefore(" time") || (t0 / 1000) % 5 == 0L) {
@@ -299,6 +301,7 @@ class PlayerController {
 
     fun open(s: TorrentStream, hash: String, index: Int) {
         stream = s
+        TestHooks.player = probe
         error = null
         stats = null
         pieces = BooleanArray(0)
@@ -514,7 +517,29 @@ class PlayerController {
         runCatching { mp.audio().setMute(muted) }
     }
 
+    /** For the beta self-test. */
+    private val probe = object : PlayerProbe {
+        override val stream get() = this@PlayerController.stream
+        override val positionMs get() = polledTime
+        override val durationMs get() = polledLength
+        override val playing get() = !released && polledPlaying
+        override val error get() = this@PlayerController.error
+        override val shownSubtitle: String? get() = null
+        override val subtitlesOn get() = runCatching { mp.subpictures().track() >= 0 }.getOrDefault(false)
+        override fun seekTo(ms: Long) = ui { this@PlayerController.seekTo(ms) }
+        override fun pause() = player.pause()
+        override fun play() = player.play()
+        override fun loadSubtitleFile(file: java.io.File) {
+            vlc("test subtitles") {
+                mp.subpictures().setSubTitleFile(file)
+                ui { tracksVersion++ }
+            }
+        }
+        override fun close() = ui { Playback.close() }
+    }
+
     fun release() {
+        if (TestHooks.player === probe) TestHooks.player = null
         if (released) return
         saveProgress()
         released = true

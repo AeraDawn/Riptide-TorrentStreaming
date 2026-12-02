@@ -154,6 +154,21 @@ private fun StreamApp() {
         AddController.state.collect { if (it !is AddController.State.Idle) showAdd = true }
     }
     LaunchedEffect(Unit) { Playback.errors.collect { snackbar.showSnackbar(it) } }
+    // Beta self-test: open the screens it asks for.
+    LaunchedEffect(Unit) {
+        TestHooks.navigate.collect { r ->
+            runCatching {
+                when {
+                    r == "back" -> nav.popBackStack()
+                    r.startsWith("tab:") -> nav.navigate(r.removePrefix("tab:").lowercase().let { if (it == "home") "library" else it }) { launchSingleTop = true }
+                    r == "settings" -> nav.navigate("settings") { launchSingleTop = true }
+                    r.startsWith("settings:") -> nav.navigate("settings/" + r.removePrefix("settings:"))
+                    r == "find" -> nav.navigate("find?q=")
+                    else -> nav.navigate(r)
+                }
+            }.onFailure { TorrentEngine.note("SELFTEST", "Couldn't open $r: $it") }
+        }
+    }
     // Turning on "Seed everything cached" starts sharing straight away.
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     LaunchedEffect(Unit) {
