@@ -203,7 +203,11 @@ class TorrentStream(
                 val keepHead = firstPiece..min(lastPiece, firstPiece + headPieces - 1)
                 val keepTail = max(firstPiece, lastPiece - 1)..lastPiece
                 val keepNear = around..min(lastPiece, around + windowPieces - 1)
-                val nearEnd = keepNear.last >= lastPiece - 2
+                // Pausing the rest is only safe while something we keep is still missing: with
+                // nothing left to download, libtorrent counts the torrent finished, tells peers
+                // it's upload-only and the seeds hang up (self-test log: 38 peers to 0 in 3 s).
+                val stillMissing = keepNear.count { !handle.havePiece(it) } >= 4
+                val nearEnd = keepNear.last >= lastPiece - 2 || !stillMissing
                 // Leave the first and last piece alone: they may be shared with neighbouring files.
                 for (p in (firstPiece + 1) until lastPiece) {
                     if (p in keepHead || p in keepTail || p in keepNear) prios[p] = org.libtorrent4j.Priority.TOP_PRIORITY
@@ -278,6 +282,9 @@ class TorrentStream(
             moveWindow(piece)
             // The player is waiting on this exact piece right now: make it the most urgent.
             if (!handle.havePiece(piece)) {
+                // After a jump focus is set around the estimated spot; if the player reads from
+                // outside it (it often starts a little earlier), move it to where the player is.
+                if (focused && piece !in focusAround..min(lastPiece, focusAround + windowPieces - 1)) setFocus(false, piece)
                 setFocus(true, piece)
                 handle.setPieceDeadline(piece, 0)
                 // A paused torrent (e.g. seeding was stopped) would never deliver it.

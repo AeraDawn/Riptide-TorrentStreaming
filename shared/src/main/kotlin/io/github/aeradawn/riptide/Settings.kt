@@ -229,6 +229,9 @@ data class AppSettings(
         sp.setInteger(settings_pack.int_types.request_timeout.swigValue(), 5)
         sp.setInteger(settings_pack.int_types.piece_timeout.swigValue(), 5)
         sp.setBoolean(settings_pack.bool_types.strict_end_game_mode.swigValue(), false)
+        // Don't hang up on seeds the moment a stream has, for a second, nothing left it wants
+        // (between seeks); the next piece it needs is usually requested from them right after.
+        sp.setBoolean(settings_pack.bool_types.close_redundant_connections.swigValue(), false)
 
         val policy = when (encryption) {
             Encryption.REQUIRE -> settings_pack.enc_policy.pe_forced
