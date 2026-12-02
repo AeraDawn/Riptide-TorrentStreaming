@@ -71,7 +71,17 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     private var volumeLevel = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() /
         audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
 
+    // For the file-details readout: the decoders ExoPlayer picked and frames it dropped.
+    private var videoDecoder: String? = null
+    private var audioDecoder: String? = null
+    private var droppedFrames = 0
+
     init {
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) { videoDecoder = decoderName }
+            override fun onAudioDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) { audioDecoder = decoderName }
+            override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) { this@PlayerController.droppedFrames += droppedFrames }
+        })
         if (TorrentEngine.verbose) player.addAnalyticsListener(VerbosePlayerLog)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -576,7 +586,16 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                     it.language,
                 ).joinToString(" · ")
             },
-            "ExoPlayer · ${player.videoSize.width}×${player.videoSize.height} on screen".takeIf { player.videoSize.width > 0 },
+            // Decoders: hardware ones are named after the chip ("c2.qti…", "OMX.…"); software ones
+            // are Google's or FFmpeg ("c2.android…", "OMX.google…", "ffmpeg").
+            videoDecoder?.let { d -> "video decoder: $d (${if (d.contains("android", true) || d.contains("google", true) || d.contains("ffmpeg", true)) "software" else "hardware"})" },
+            audioDecoder?.let { d -> "audio decoder: $d" },
+            "ExoPlayer · ${player.videoSize.width}×${player.videoSize.height} out · $droppedFrames dropped frames · ${player.playbackParameters.speed}×",
+            run {
+                val rt = Runtime.getRuntime()
+                "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · " +
+                    "${rt.availableProcessors()} cores · RAM ${(rt.totalMemory() - rt.freeMemory()) / 1048576}/${rt.maxMemory() / 1048576} MB"
+            },
         )
     }.getOrDefault(emptyList())
 

@@ -74,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -257,7 +258,9 @@ private fun LibraryScreenContent(
                 }
             }
             if (mode == LibraryMode.HOME && home.hero && query.isBlank()) hero?.let { h ->
-                item(span = { GridItemSpan(maxLineSpan) }) { HeroBanner(h, continueWatching.firstOrNull()?.takeIf { it.second.id == h.id }?.first) { onOpen(h.id) } }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    HeroBanner(h, continueWatching.firstOrNull()?.takeIf { it.second.id == h.id }?.first, bleed = if (Platform.isDesktop) 36.dp else 16.dp) { onOpen(h.id) }
+                }
             }
             if (all.isNotEmpty() && (home.search || mode == LibraryMode.SEARCH)) {
                 item(span = { GridItemSpan(maxLineSpan) }) { SearchField(query, searchFocus) { query = it } }
@@ -639,12 +642,17 @@ private fun ListTile(
 
 /** The featured banner: the title you watched last (or added last), wide, with its backdrop. */
 @Composable
-private fun HeroBanner(media: MediaEntity, resume: VideoEntity?, onOpen: () -> Unit) {
+private fun HeroBanner(media: MediaEntity, resume: VideoEntity?, bleed: androidx.compose.ui.unit.Dp, onOpen: () -> Unit) {
+    // A showcase banner runs edge to edge, past the grid's side padding, whatever the layout.
     Box(
         Modifier
-            .fillMaxWidth()
-            .aspectRatio(if (Platform.isDesktop) 3f else 16f / 9f)
-            .clip(RoundedCornerShape(r(20)))
+            .layout { m, c ->
+                val extra = bleed.roundToPx()
+                val w = c.maxWidth + extra * 2
+                val p = m.measure(c.copy(minWidth = w, maxWidth = w))
+                layout(c.maxWidth, p.height) { p.place(-extra, 0) }
+            }
+            .aspectRatio(if (Platform.isDesktop) 3f else 4f / 3f)
             .bouncyClickable(pressedScale = 0.98f, onClick = onOpen)
     ) {
         NetImage(media.backdropUrl ?: media.posterUrl, Modifier.fillMaxSize())

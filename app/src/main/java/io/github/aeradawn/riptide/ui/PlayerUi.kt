@@ -219,7 +219,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 while (true) {
                     val decoder = c.decoderInfo() // the player's formats: read on the main thread
                     val torrent = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { torrentInfoLines(c.currentStream, position, duration) }
-                    info = torrent.take(2) + decoder + torrent.drop(2)
+                    info = torrent.take(2) + decoder.dropLast(1) + torrent.drop(2) + kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { listOf(sessionInfoLine()) } + decoder.takeLast(1)
                     delay(1000)
                 }
             }
@@ -275,10 +275,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 inlinePlay = {
                     if (!look.centerControls) {
                         if (look.skipButtons) CircleIconButton(replayIcon, "Back ${prefs.skipSeconds} seconds") { c.seekBy(-skipMs); poke() }
-                        CircleIconButton(
-                            if (c.playbackState == Player.STATE_ENDED) Icons.Rounded.Replay else if (c.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            if (c.isPlaying) "Pause" else "Play",
-                        ) { c.togglePlay(); poke() }
+                        BarPlayButton(c.isPlaying, ended = c.playbackState == Player.STATE_ENDED) { c.togglePlay(); poke() }
                         if (look.skipButtons) CircleIconButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds") { c.seekBy(skipMs); poke() }
                     }
                 },

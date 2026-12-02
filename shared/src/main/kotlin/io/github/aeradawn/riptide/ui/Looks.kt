@@ -23,9 +23,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
@@ -60,7 +64,27 @@ data class PlayerLook(
     val seekThickness: Float = 1f,
     /** Download speed and peers: CENTER (under play) or TOP (top bar). */
     val statsPlace: String = "CENTER",
-    /** Fine-print file details on the right of the video. */
+    /** The play button for looks without the big middle buttons: a small gradient disc, in the bar. */
+@Composable
+fun BarPlayButton(playing: Boolean, ended: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(46.dp).clip(CircleShape).background(BrandGradient).bouncyClickable(pressedScale = 0.88f, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Icon(
+            when {
+                ended -> androidx.compose.material.icons.Icons.Rounded.Replay
+                playing -> androidx.compose.material.icons.Icons.Rounded.Pause
+                else -> androidx.compose.material.icons.Icons.Rounded.PlayArrow
+            },
+            if (ended) "Replay" else if (playing) "Pause" else "Play",
+            tint = Color.White,
+            modifier = Modifier.size(26.dp),
+        )
+    }
+}
+
+/** Fine-print file details on the right of the video. */
     val fileInfo: Boolean = false,
     /** Fine print stays when the controls hide (otherwise it shows with them). */
     val fileInfoAlways: Boolean = true,
@@ -232,20 +256,25 @@ fun PlayerLookPreview(look: PlayerLook, modifier: Modifier = Modifier) {
             "GRADIENT" -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to ink.copy(alpha = a), 0.3f to Color.Transparent, 0.6f to Color.Transparent, 1f to ink.copy(alpha = a * 1.2f))))
             "SOLID" -> Box(Modifier.fillMaxSize().background(ink.copy(alpha = a * 0.8f)))
         }
-        // Title.
-        if (look.showTitle) {
-            Box(
-                Modifier.align(if (look.titleCentered) Alignment.TopCenter else Alignment.TopStart)
-                    .padding(start = u * 6, end = u * 6, top = u * 4)
-                    .width(u * 30).height(u * 3).clip(RoundedCornerShape(u)).background(white.copy(alpha = 0.85f))
-            )
+        // Top bar: back, title, (speed & peers), cast, lock — as in the player.
+        val topStats = look.statsPlace == "TOP" || !look.centerControls
+        Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = u * 3, vertical = u * 3), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u * 2)) {
+            Box(Modifier.size(u * 5).clip(CircleShape).background(white.copy(alpha = 0.3f)))
+            Box(Modifier.weight(1f), contentAlignment = if (look.titleCentered) Alignment.Center else Alignment.CenterStart) {
+                if (look.showTitle) Box(Modifier.width(u * 26).height(u * 3).clip(RoundedCornerShape(u)).background(white.copy(alpha = 0.85f)))
+            }
+            if (topStats) Box(Modifier.width(u * 14).height(u * 3.5f).clip(CircleShape).background(white.copy(alpha = 0.35f)))
+            Box(Modifier.size(u * 5).clip(CircleShape).background(white.copy(alpha = 0.3f)))
+            Box(Modifier.size(u * 5).clip(CircleShape).background(white.copy(alpha = 0.3f)))
         }
-        if (look.statsPlace == "TOP") Box(Modifier.align(Alignment.TopEnd).padding(top = u * 4, end = u * 6).width(u * 14).height(u * 3).clip(CircleShape).background(white.copy(alpha = 0.35f)))
         // Middle.
-        if (look.centerControls) Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u * 7)) {
-            if (look.skipButtons) Box(Modifier.size(u * 6).clip(CircleShape).background(white.copy(alpha = 0.35f)))
-            Box(Modifier.size(u * 12 * look.playSize).clip(CircleShape).background(BrandGradient))
-            if (look.skipButtons) Box(Modifier.size(u * 6).clip(CircleShape).background(white.copy(alpha = 0.35f)))
+        if (look.centerControls) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(u * 2)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u * 7 * look.playSize)) {
+                if (look.skipButtons) Box(Modifier.size(u * 6).clip(CircleShape).background(white.copy(alpha = 0.35f)))
+                Box(Modifier.size(u * 12 * look.playSize).clip(CircleShape).background(BrandGradient))
+                if (look.skipButtons) Box(Modifier.size(u * 6).clip(CircleShape).background(white.copy(alpha = 0.35f)))
+            }
+            if (!topStats) Box(Modifier.width(u * 16).height(u * 3.5f).clip(CircleShape).background(white.copy(alpha = 0.3f)))
         }
         // Bottom controls.
         val panel = look.bottomPanel
@@ -268,15 +297,22 @@ fun PlayerLookPreview(look: PlayerLook, modifier: Modifier = Modifier) {
                 }
             }
             val time: @Composable () -> Unit = { Box(Modifier.width(u * 7).height(u * 2).clip(RoundedCornerShape(u)).background(white.copy(alpha = 0.7f))) }
+            // Without the middle buttons: skip, gradient play, skip — beside the seek bar when the
+            // times are beside it, otherwise at the start of the button row (as in the player).
+            val inline: @Composable () -> Unit = {
+                if (look.skipButtons) Box(Modifier.size(u * 4).clip(CircleShape).background(white.copy(alpha = 0.25f)))
+                Box(Modifier.size(u * 5).clip(CircleShape).background(BrandGradient))
+                if (look.skipButtons) Box(Modifier.size(u * 4).clip(CircleShape).background(white.copy(alpha = 0.25f)))
+            }
             if (look.timeLayout == "ABOVE") {
                 Row { time(); Spacer(Modifier.weight(1f)); time() }
                 bar(Modifier.fillMaxWidth())
             } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u * 2)) {
-                if (!look.centerControls) Box(Modifier.size(u * 5).clip(CircleShape).background(BrandGradient))
+                if (!look.centerControls) inline()
                 time(); bar(Modifier.weight(1f)); time()
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u * 1.5f)) {
-                if (!look.centerControls && look.timeLayout == "ABOVE") Box(Modifier.size(u * 5).clip(CircleShape).background(BrandGradient))
+                if (!look.centerControls && look.timeLayout == "ABOVE") inline()
                 repeat(3) {
                     if (look.buttonStyle == "PILLS") Box(Modifier.width(u * 13).height(u * 4).clip(CircleShape).background(white.copy(alpha = 0.25f)))
                     else Box(Modifier.size(u * 4).clip(CircleShape).background(white.copy(alpha = 0.25f)))
@@ -308,7 +344,11 @@ fun HomeLookPreview(look: HomeLook, modifier: Modifier = Modifier, wide: Boolean
         val corner = u * 2 * look.posterCorners
         Column(Modifier.fillMaxSize().padding(u * 5), verticalArrangement = Arrangement.spacedBy(u * 3)) {
             if (look.header) Box(Modifier.width(u * 45).height(u * 5).clip(RoundedCornerShape(u)).background(Palette.Text.copy(alpha = 0.7f)))
-            if (look.hero) Box(Modifier.fillMaxWidth().aspectRatio(16f / 8f).clip(RoundedCornerShape(u * 3)).background(Brush.linearGradient(listOf(Palette.Coral, Palette.Sky)))) {
+            // Edge to edge, as in the app (past the side padding).
+            if (look.hero) Box(Modifier.layout { m, c ->
+                val extra = (u * 5).roundToPx(); val w = c.maxWidth + extra * 2
+                val p = m.measure(c.copy(minWidth = w, maxWidth = w)); layout(c.maxWidth, p.height) { p.place(-extra, 0) }
+            }.aspectRatio(if (wide) 3f else 4f / 3f).background(Brush.linearGradient(listOf(Palette.Coral, Palette.Sky)))) {
                 Box(Modifier.align(Alignment.BottomStart).padding(u * 3).width(u * 30).height(u * 3).clip(RoundedCornerShape(u)).background(Color.White.copy(alpha = 0.85f)))
             }
             if (look.search) Box(Modifier.fillMaxWidth().height(u * 6).clip(RoundedCornerShape(u * 2)).background(dim))
@@ -403,15 +443,24 @@ fun FileInfoReadout(lines: List<String>, look: PlayerLook, modifier: Modifier = 
     }
 }
 
-/** Shared lines of the readout: the torrent side (the platforms add the decoder's details). */
+/**
+ * The torrent side of the file-details readout: the first two lines describe the file, the rest
+ * the stream (the platforms put the decoder's and device's details between and after).
+ * Native calls: call off the main thread.
+ */
 fun torrentInfoLines(stream: io.github.aeradawn.riptide.TorrentStream?, positionMs: Long, durationMs: Long): List<String> {
     val s = stream ?: return emptyList()
-    val st = runCatching { s.stats() }.getOrNull()
     fun mb(b: Long) = if (b >= 1L shl 30) "%.2f GB".format(java.util.Locale.US, b / 1073741824.0) else "%.0f MB".format(java.util.Locale.US, b / 1048576.0)
     val rate = if (durationMs > 0) s.length * 8 / (durationMs / 1000.0) / 1_000_000 else 0.0
-    return listOfNotNull(
+    return listOf(
         s.fileName.takeLast(64),
-        "${s.fileName.substringAfterLast('.', "").uppercase()} · ${mb(s.length)}" + (if (rate > 0) " · ≈%.1f Mb/s".format(java.util.Locale.US, rate) else ""),
-        st?.let { "peers ${it.peers} · ↓ ${formatBytes(it.downloadRate.toLong())}/s · ${(it.fileProgress * 100).toInt()}% here" },
-    )
+        "${s.fileName.substringAfterLast('.', "").uppercase()} · ${mb(s.length)}" + (if (rate > 0) " · avg %.1f Mb/s".format(java.util.Locale.US, rate) else "") +
+            " · ${io.github.aeradawn.riptide.formatDuration(positionMs)} / ${io.github.aeradawn.riptide.formatDuration(durationMs)}",
+    ) + s.debugInfo()
 }
+
+/** The session line of the readout: every torrent together. */
+fun sessionInfoLine(): String = runCatching {
+    val all = io.github.aeradawn.riptide.Transfers.list()
+    "session: ${all.size} torrent${if (all.size == 1) "" else "s"} · ↓ ${formatBytes(all.sumOf { it.downRate.toLong() })}/s ↑ ${formatBytes(all.sumOf { it.upRate.toLong() })}/s"
+}.getOrDefault("")

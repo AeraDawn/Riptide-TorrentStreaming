@@ -171,12 +171,14 @@ internal fun BottomBar(
             }
             TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek, thicknessScale = look.seekThickness)
         } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Play (and skip) beside the seek bar when the times are beside it, as in the preview.
+            inlinePlay()
             Text(left, color = Color.White, style = MaterialTheme.typography.labelLarge)
             Box(Modifier.weight(1f)) { TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek, thicknessScale = look.seekThickness) }
             Text(right, color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            inlinePlay()
+            if (look.timeLayout == "ABOVE") inlinePlay()
             if (look.buttonStyle == "ICONS") {
                 CircleIconButton(Icons.Rounded.Speed, if (c.speed == 1f) "Speed" else "${c.speed}×", onClick = onSpeed)
                 CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks)

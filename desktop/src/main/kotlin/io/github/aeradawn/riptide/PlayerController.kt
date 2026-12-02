@@ -410,7 +410,18 @@ class PlayerController {
                     call(it, "language")?.toString()?.takeIf { l -> l.isNotBlank() },
                 ).joinToString(" · ")
             },
-            "VLC",
+            run {
+                // By name: the binding's package moved between vlcj versions.
+                val ver = listOf("uk.co.caprica.vlcj.binding.lib.LibVlc", "uk.co.caprica.vlcj.binding.LibVlc").firstNotNullOfOrNull { n ->
+                    runCatching { Class.forName(n).getMethod("libvlc_get_version").invoke(null)?.toString() }.getOrNull()
+                }
+                "VLC ${ver ?: ""} · volume $volume%${if (muted) " (muted)" else ""} · ${speed}×"
+            },
+            run {
+                val rt = Runtime.getRuntime()
+                "${System.getProperty("os.name")} ${System.getProperty("os.version")} · ${System.getProperty("os.arch")} · " +
+                    "${rt.availableProcessors()} cores · Java ${System.getProperty("java.version")} · RAM ${(rt.totalMemory() - rt.freeMemory()) / 1048576}/${rt.maxMemory() / 1048576} MB"
+            },
         )
     }.getOrDefault(emptyList())
 

@@ -11,8 +11,15 @@ import java.net.URI
 enum class Encryption { PREFER, REQUIRE, OFF }
 
 /** libtorrent alert categories: error, peer, port mapping, storage, tracker, status, performance, piece progress. */
-/** Verbose log: every category except per-peer protocol chatter, per-block progress and uploads. */
-private val VERBOSE_ALERT_MASK = (0..22).filter { it != 11 && it != 15 }.fold(0) { m, b -> m or (1 shl b) }
+/**
+ * Verbose log (libtorrent 2 category bits): error 0, peer 1, port mapping 2, storage 3, tracker 4,
+ * connect 5, status 6, ip block 8, performance 9, dht 10, dht operations 18, piece progress 22
+ * and block progress 24 (which peer was asked for which block: PieceTrace tallies them per piece).
+ * Left out: the debug logs (session 13, torrent 14, peer 15, dht 17, port mapping 19, picker 20),
+ * incoming requests 16, file progress 21 and uploads 23 — thousands of lines a second that buried
+ * everything else. (The range 0..22 used before took those in and missed block progress.)
+ */
+private val VERBOSE_ALERT_MASK = listOf(0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 18, 22, 24).fold(0) { m, b -> m or (1 shl b) }
 private const val ALERT_MASK = (1 shl 0) or (1 shl 1) or (1 shl 2) or (1 shl 3) or (1 shl 4) or
     (1 shl 6) or (1 shl 9) or (1 shl 22)
 

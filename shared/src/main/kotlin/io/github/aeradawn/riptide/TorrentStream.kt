@@ -111,6 +111,36 @@ class TorrentStream(
 
     private fun pieceAt(filePos: Long): Int = ((fileOffset + filePos) / pieceLength).toInt()
 
+    /**
+     * Stream internals for the player's file-details readout: the piece being read, what's
+     * ready ahead of it, how much of the file is here, and what the downloader is focused on.
+     * Native calls: call off the main thread.
+     */
+    fun debugInfo(): List<String> = runCatching {
+        if (released || !handle.isValid) return emptyList()
+        val st = handle.status()
+        val at = pieceAt(readPosition)
+        var ahead = at
+        val limit = min(lastPiece, at + 512)
+        while (ahead <= limit && handle.havePiece(ahead)) ahead++
+        val readyPieces = ahead - at
+        var have = 0
+        val total = lastPiece - firstPiece + 1
+        // Counting every piece of a long film is cheap (a bitfield check each).
+        for (p in firstPiece..lastPiece) if (handle.havePiece(p)) have++
+        val kb = pieceLength / 1024
+        val avail = runCatching { (handle.javaClass.getMethod("pieceAvailability").invoke(handle) as? IntArray)?.getOrNull(at) }.getOrNull()
+        listOf(
+            "piece ${at - firstPiece + 1}/$total (#$at, $kb KB) · byte ${readPosition / 1048576} MB",
+            "ready ahead: $readyPieces piece${if (readyPieces == 1) "" else "s"} (${readyPieces * kb / 1024} MB)" + (avail?.let { " · $it peers have it" } ?: ""),
+            "file here: $have/$total pieces (${have * 100 / total.coerceAtLeast(1)}%)",
+            (if (focused) "focus: pieces $focusAround–${min(lastPiece, focusAround + windowPieces - 1)}, rest paused" else "focus: off, downloading in order") +
+                " · window $windowPieces",
+            "peers ${st.numPeers()} (${st.numSeeds()} seeds) · ↓ ${formatBytes(st.downloadRate().toLong())}/s ↑ ${formatBytes(st.uploadRate().toLong())}/s",
+            "${st.state().name.lowercase().replace('_', ' ')} · torrent ${(st.progress() * 100).toInt()}% · ${infoHash.take(8)}",
+        )
+    }.getOrDefault(emptyList())
+
     /** Called when the player opens the stream at a position (start or seek). */
     fun seekTo(position: Long) {
         readPosition = position

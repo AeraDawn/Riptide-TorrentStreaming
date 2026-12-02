@@ -73,7 +73,9 @@ internal fun HomeLookSettings(s: AppSettings, onChange: (AppSettings) -> Unit) {
         Hint("Pick a layout, then adjust any detail. Changing a detail makes it your own (Custom).")
         PresetRow(HomeLook.PRESET_NAMES, look.preset, HomeLook.PRESETS, if (Platform.isDesktop) 200.dp else 104.dp,
             preview = { l, m -> HomeLookPreview(l, m, wide = Platform.isDesktop) }) { key -> HomeLook.PRESETS[key]?.let { set(it) } }
-        Toggle("Adjust details", if (look.preset == "CUSTOM") "Your own layout (Custom)." else null, details) { details = it }
+        Label(if (look.preset == "CUSTOM") "Your layout (Custom)" else "Your layout")
+        HomeLookPreview(look, Modifier.fillMaxWidth(if (Platform.isDesktop) 0.6f else 0.5f), wide = Platform.isDesktop)
+        Toggle("Adjust details", null, details) { details = it }
     }
     if (details) Group("Home details") {
         Label("Layout")
