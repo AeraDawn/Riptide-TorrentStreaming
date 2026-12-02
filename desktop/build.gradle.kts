@@ -72,6 +72,8 @@ tasks.test {
     environment("SITE_CHECK_DUMP", System.getenv("SITE_CHECK_DUMP") ?: "")
     environment("STREAM_CHECK", System.getenv("STREAM_CHECK") ?: "")
     environment("PEER_CHECK", System.getenv("PEER_CHECK") ?: "")
+    environment("MATCH_CHECK", System.getenv("MATCH_CHECK") ?: "")
+    if (System.getenv("MATCH_CHECK") == "1") testLogging.showStandardStreams = true
     if (System.getenv("PEER_CHECK") == "1") testLogging.showStandardStreams = true
     environment("STREAM_CHECK_TORRENT", System.getenv("STREAM_CHECK_TORRENT") ?: "")
     if (System.getenv("STREAM_CHECK") == "1") testLogging.showStandardStreams = true
