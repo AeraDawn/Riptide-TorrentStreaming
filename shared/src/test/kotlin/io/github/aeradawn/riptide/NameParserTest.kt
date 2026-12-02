@@ -82,4 +82,10 @@ class NameParserTest {
         val p = NameParser.parse("[Erai-raws] Death Note - 01 ~ 37 [1080p][Multiple Subtitle]")
         assertEquals("Death Note", p.title)
     }
+
+    @Test fun hyphensAsSpaces() {
+        val p = NameParser.parse("death-note_1080p_2007")
+        assertEquals("death note", p.title)
+        assertEquals(2007, p.year)
+    }
 }

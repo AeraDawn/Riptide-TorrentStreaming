@@ -43,7 +43,9 @@ object NameParser {
         val hadGroup = leadingGroup.containsMatchIn(name)
         name = leadingGroup.replace(name, "")
         name = bracketTag.replace(name, " ")
-        val clean = name.replace('.', ' ').replace('_', ' ').replace(Regex("""\s+"""), " ").trim()
+        var clean = name.replace('.', ' ').replace('_', ' ').replace(Regex("""\s+"""), " ").trim()
+        // "death-note 1080p 2007": hyphens used as spaces (when the name has no other separators).
+        if (!name.contains(' ') && !name.contains('.') && Regex("""[A-Za-z]-[A-Za-z]""").containsMatchIn(clean)) clean = clean.replace('-', ' ')
 
         var season: Int? = null
         var episode: Int? = null

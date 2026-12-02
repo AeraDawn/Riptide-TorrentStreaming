@@ -33,7 +33,22 @@ object Library {
      */
     private suspend fun reparseEpisodes() {
         val prefs = Prefs("library")
-        if (prefs.getInt("reparse", 0) >= 1) return
+        val done = prefs.getInt("reparse", 0)
+        if (done >= 2) return
+        if (done == 1) {
+            // The first pass turned "movies" into shows but kept their movie match (e.g. a Death
+            // Note pack matched to the 2006 film): look those up again as shows.
+            for (m in dao.allMediaNow().filter { it.kind == Kind.SHOW && it.imdbId != null && it.matchState != MatchState.MANUAL }) {
+                val ok = runCatching { Metadata.details(m.imdbId!!, Kind.SHOW) }.isSuccess
+                if (!ok) {
+                    dao.updateMedia(m.copy(imdbId = null, posterUrl = null, backdropUrl = null, overview = null, matchState = MatchState.PENDING))
+                    autoMatch(m.id)
+                    TorrentEngine.note("APP", "Looked up ${m.title} again as a show")
+                }
+            }
+            prefs.edit().putInt("reparse", 2).apply()
+            return
+        }
         val all = dao.allVideosNow()
         for ((mediaId, vids) in all.groupBy { it.mediaId }) {
             val found = vids.filter { it.episode == null }.mapNotNull { v ->
@@ -43,12 +58,17 @@ object Library {
             val m = dao.mediaNow(mediaId) ?: continue
             if (m.kind == Kind.MOVIE && found.size + vids.count { it.episode != null } < 2) continue
             found.forEach { (v, p) -> dao.updateVideo(v.copy(season = p.season ?: 1, episode = p.episode)) }
-            if (m.kind == Kind.MOVIE) dao.updateMedia(m.copy(kind = Kind.SHOW))
-            val id = m.imdbId
-            if (id != null) runCatching { fetchEpisodes(mediaId, Metadata.details(id, Kind.SHOW)) }
+            if (m.kind == Kind.MOVIE) {
+                // It was matched as a film: look it up again as a show.
+                dao.updateMedia(m.copy(kind = Kind.SHOW, imdbId = null, posterUrl = null, backdropUrl = null, overview = null, matchState = MatchState.PENDING))
+                autoMatch(mediaId)
+            } else {
+                val id = m.imdbId
+                if (id != null) runCatching { fetchEpisodes(mediaId, Metadata.details(id, Kind.SHOW)) }
+            }
             TorrentEngine.note("APP", "Recognised ${found.size} episode${if (found.size == 1) "" else "s"} of ${m.title}")
         }
-        prefs.edit().putInt("reparse", 1).apply()
+        prefs.edit().putInt("reparse", 2).apply()
     }
 
     private const val MIN_EPISODE_BYTES = 30L * 1024 * 1024
