@@ -81,18 +81,20 @@ object Library {
         val a = Metadata.animeInfo(m.title, m.year)
             ?: detected.takeIf { NameParser.normalize(it) != NameParser.normalize(m.title) }?.let { Metadata.animeInfo(it, m.year) }
             ?: return m.copy(anime = false, nativeTitle = null)
-        return m.copy(anime = true, nativeTitle = a.native, title = a.english ?: m.title)
+        // The Japanese title in romaji ("Shingeki no Kyojin"), not Japanese script.
+        return m.copy(anime = true, nativeTitle = a.romaji ?: a.native, title = a.english ?: m.title)
     }
 
     /** Once: find the anime among what's already in the library. */
     private suspend fun findAnime() {
         val prefs = Prefs("library")
-        if (prefs.getInt("anime", 0) >= 1) return
-        for (m in dao.allMediaNow().filter { it.imdbId != null && !it.anime && it.genreList.any { g -> g.equals("Animation", true) } }) {
+        // v2: Japanese titles in romaji (v1 stored Japanese script), so anime is looked up again.
+        if (prefs.getInt("anime", 0) >= 2) return
+        for (m in dao.allMediaNow().filter { it.imdbId != null && it.genreList.any { g -> g.equals("Animation", true) } }) {
             val u = runCatching { withAnime(m, m.genreList, m.detectedTitle) }.getOrNull() ?: continue
-            if (u.anime) { dao.updateMedia(u); TorrentEngine.note("APP", "${u.title} is anime") }
+            if (u.anime) { dao.updateMedia(u); TorrentEngine.note("APP", "${u.title} is anime (${u.nativeTitle})") }
         }
-        prefs.edit().putInt("anime", 1).apply()
+        prefs.edit().putInt("anime", 2).apply()
     }
 
     private const val MIN_EPISODE_BYTES = 30L * 1024 * 1024

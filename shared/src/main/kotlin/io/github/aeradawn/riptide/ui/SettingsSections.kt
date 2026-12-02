@@ -125,7 +125,7 @@ internal fun AppearanceSettings(d: SettingsDraft) {
         Label("Seasons on show pages")
         Choice(listOf("LIST" to "Season list", "TABS" to "Tabs above episodes"), s.seasonStyle) { s = s.copy(seasonStyle = it) }
         Toggle("Anime as its own category", "Anime gets its own tab and leaves Shows and Movies. Anime is recognised from AniList when a title is matched.", s.animeCategory) { s = s.copy(animeCategory = it) }
-        Toggle("Japanese titles for anime", "Under the English title, in italics, on an anime's page.", s.animeJapaneseTitle) { s = s.copy(animeJapaneseTitle = it) }
+        Toggle("Japanese titles for anime", "In romaji, in italics under the English title on an anime's page.", s.animeJapaneseTitle) { s = s.copy(animeJapaneseTitle = it) }
     }
 }
 
