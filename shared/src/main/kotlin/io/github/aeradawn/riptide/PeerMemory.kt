@@ -28,7 +28,7 @@ object PeerMemory {
     @Synchronized private fun load(): MutableMap<String, MutableList<Peer>> = runCatching {
         val o = JSONObject(file.readText())
         val now = System.currentTimeMillis()
-        o.keySet().associateWith { k ->
+        o.keys().asSequence().toList().associateWith { k ->
             val a = o.getJSONArray(k)
             (0 until a.length()).map { a.getJSONObject(it) }
                 .map { Peer(it.getString("e"), it.optInt("r"), it.optLong("s")) }
