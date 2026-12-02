@@ -85,7 +85,10 @@ object TorrentEngine {
                     if (!verbose) return
                 }
                 if (verbose) {
-                    log(type.name, runCatching { alert.message() }.getOrDefault(""))
+                    // Per-block lines were ~90% of a verbose log; they're gathered per piece
+                    // and written as one line when the piece finishes (PieceTrace).
+                    if (PieceTrace.take(alert, type)) return
+                    log(type.name, PieceTrace.finishedLine(alert, type) ?: runCatching { alert.message() }.getOrDefault(""))
                     if (type != AlertType.TRACKER_ANNOUNCE && type != AlertType.TRACKER_REPLY && type != AlertType.TRACKER_WARNING && type != AlertType.TRACKER_ERROR) return
                 } else {
                 // Per-block and per-peer chatter would push everything useful out of the log.
@@ -183,6 +186,7 @@ object TorrentEngine {
                 if (!verbose || !started.get()) continue
                 runCatching {
                     val ss = session.stats()
+                    PieceTrace.sweep()?.let { log("TRAFFIC", it) }
                     log("HEARTBEAT", "session down=${call(session, "downloadRate")}B/s up=${call(session, "uploadRate")}B/s dhtNodes=${ss.dhtNodes()} torrents=${managed.size}")
                     for ((hash, th) in managedTorrents()) {
                         val st = th.status()
@@ -528,7 +532,9 @@ object TorrentEngine {
             if (report(now)) {
                 val st = runCatching { handle.status() }.getOrNull()
                 val dl = (call(handle, "pieceAvailability") as? IntArray)?.getOrNull(piece)
-                log("STREAM", "still waiting for piece $piece after ${now - since}ms: state=${st?.state()} down=${st?.downloadRate()} peers=${st?.numPeers()} availability=$dl prio=${call(handle, "piecePriority", piece)}")
+                val trace = runCatching { PieceTrace.describe(handle.infoHash().toHex(), piece) }.getOrNull()
+                log("STREAM", "still waiting for piece $piece after ${now - since}ms: state=${st?.state()} down=${st?.downloadRate()} peers=${st?.numPeers()} availability=$dl prio=${call(handle, "piecePriority", piece)}" +
+                    (trace?.let { " — $it" } ?: ""))
             }
             if (isClosed() || Thread.currentThread().isInterrupted) {
                 throw InterruptedIOException("Stream closed while waiting for piece $piece")

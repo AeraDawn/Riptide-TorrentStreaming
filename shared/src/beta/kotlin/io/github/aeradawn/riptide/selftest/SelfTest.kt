@@ -415,28 +415,29 @@ object SelfTest {
         uploading.value = true
         scope.launch {
             try {
-                val full = report()
+                // The whole verbose log (not the clipped copy for the clipboard), after the results.
+                val full = fullReport()
                 val errors = mutableListOf<String>()
-                // Several paste sites, each tried with a smaller copy if it refuses the size.
+                // pastes.dev takes gzip uploads, so even a long log fits; the others are fallbacks.
                 val sites: List<Pair<String, (String) -> String>> = listOf(
-                    "paste.rs" to { t -> post("https://paste.rs/", t.toByteArray(), "text/plain; charset=utf-8").trim() },
                     "pastes.dev" to { t ->
-                        val key = JSONObjectCompat.key(post("https://api.pastes.dev/post", t.toByteArray(), "text/plain; charset=utf-8"))
+                        val key = JSONObjectCompat.key(post("https://api.pastes.dev/post", gzip(t), "text/plain; charset=utf-8", gzip = true))
                         "https://api.pastes.dev/$key"
                     },
+                    "paste.rs" to { t -> post("https://paste.rs/", t.toByteArray(), "text/plain; charset=utf-8").trim() },
                     "dpaste.com" to { t ->
                         val form = "content=" + java.net.URLEncoder.encode(t, "UTF-8") + "&syntax=text&expiry_days=30"
                         post("https://dpaste.com/api/v2/", form.toByteArray(), "application/x-www-form-urlencoded").trim()
                     },
                 )
                 var link: String? = null
-                outer@ for ((name, send) in sites) for (size in listOf(900_000, 400_000, 150_000)) {
-                    val text = if (full.length <= size) full else full.take(4_000) + "\n…(log trimmed to fit)…\n" + full.takeLast(size - 4_100)
+                outer@ for ((name, send) in sites) for (size in listOf(Int.MAX_VALUE, 8_000_000, 900_000, 400_000)) {
+                    if (size != Int.MAX_VALUE && full.length <= size) continue
+                    val text = if (full.length <= size) full else full.take(20_000) + "\n…(log trimmed to fit)…\n" + full.takeLast(size - 20_100)
                     val r = runCatching { send(text) }
                     val url = r.getOrNull()?.takeIf { it.startsWith("http") }
                     if (url != null) { link = url; break@outer }
-                    errors += "$name (${size / 1000} KB): ${r.exceptionOrNull()?.message ?: r.getOrNull()?.take(80)}"
-                    if (full.length <= size) break
+                    errors += "$name (${if (size == Int.MAX_VALUE) full.length / 1000 else size / 1000} KB): ${r.exceptionOrNull()?.message ?: r.getOrNull()?.take(80)}"
                 }
                 uploaded.value = link
                 note(if (link != null) "Self-test log uploaded: $link" else "Couldn't upload the self-test log: ${errors.joinToString("; ")}")
@@ -448,11 +449,34 @@ object SelfTest {
         fun key(json: String): String = org.json.JSONObject(json).getString("key")
     }
 
-    private fun post(url: String, body: ByteArray, type: String): String {
+    private fun gzip(t: String): ByteArray {
+        val b = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(b).use { it.write(t.toByteArray()) }
+        return b.toByteArray()
+    }
+
+    /** The results, then the full verbose log file (or the in-memory log if there's no file). */
+    private fun fullReport(): String {
+        val file = io.github.aeradawn.riptide.VerboseLog.readAll() ?: return report()
+        return buildString {
+            appendLine("Riptide self-test (${io.github.aeradawn.riptide.ui.AppVersion.name})")
+            lines.value.forEach { l ->
+                appendLine((when (l.ok) { true -> "PASS  "; false -> "FAIL  "; null -> "" }) + l.step + if (l.detail.isNotBlank()) " — ${l.detail}" else "")
+            }
+            appendLine()
+            append(TorrentEngine.diagnostics().substringBefore("--- Recent events"))
+            appendLine("---- verbose.log (${file.length / 1000} KB) ----")
+            append(file)
+        }
+    }
+
+    private fun post(url: String, body: ByteArray, type: String, gzip: Boolean = false): String {
         val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
         c.requestMethod = "POST"; c.doOutput = true
-        c.connectTimeout = 20_000; c.readTimeout = 60_000
+        c.connectTimeout = 20_000; c.readTimeout = 120_000
         c.setRequestProperty("Content-Type", type)
+        if (gzip) c.setRequestProperty("Content-Encoding", "gzip")
+        c.setFixedLengthStreamingMode(body.size)
         c.setRequestProperty("User-Agent", "Riptide-selftest")
         c.outputStream.use { it.write(body) }
         if (c.responseCode !in 200..299) error("HTTP ${c.responseCode} ${runCatching { c.errorStream?.bufferedReader()?.readText()?.take(120) }.getOrNull().orEmpty()}")

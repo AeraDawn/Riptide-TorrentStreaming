@@ -203,16 +203,24 @@ class TorrentStream(
                 val keepHead = firstPiece..min(lastPiece, firstPiece + headPieces - 1)
                 val keepTail = max(firstPiece, lastPiece - 1)..lastPiece
                 val keepNear = around..min(lastPiece, around + windowPieces - 1)
+                val nearEnd = keepNear.last >= lastPiece - 2
                 // Leave the first and last piece alone: they may be shared with neighbouring files.
                 for (p in (firstPiece + 1) until lastPiece) {
                     if (p in keepHead || p in keepTail || p in keepNear) prios[p] = org.libtorrent4j.Priority.TOP_PRIORITY
-                    // Lowest priority, not "don't download": with nothing else wanted, libtorrent
-                    // counts the torrent finished once the focused pieces arrive and drops every
-                    // seed (the self-test log: 18 peers to 0 right after a seek).
-                    else if (prios[p] != org.libtorrent4j.Priority.IGNORE && !handle.havePiece(p)) prios[p] = org.libtorrent4j.Priority.LOW
+                    // Paused outright: at low priority peers' request queues still filled with
+                    // the rest of the film, and the piece the player needed waited behind them
+                    // (self-test log: piece 0 not even requested for 3 s, then 16 s to arrive,
+                    // while 34 MB of other pieces came in). With only needed pieces wanted,
+                    // libtorrent also enters end-game and asks a second peer for a slow block.
+                    // Near the end of the file the focused pieces could be all that's left, and
+                    // a "finished" torrent drops its seeds, so there it stays at low priority.
+                    else if (prios[p] != org.libtorrent4j.Priority.IGNORE && !handle.havePiece(p))
+                        prios[p] = if (nearEnd) org.libtorrent4j.Priority.LOW else org.libtorrent4j.Priority.IGNORE
                 }
                 handle.prioritizePieces(prios)
                 focused = true
+                focusAround = around
+                watchFocus()
                 TorrentEngine.debug("STREAM") { "focus on pieces $around..${keepNear.last} (rest of $fileName paused)" }
             } else {
                 unfocused?.let { saved ->
@@ -225,6 +233,31 @@ class TorrentStream(
             }
         }.onFailure { TorrentEngine.debug("STREAM") { "focus change failed: $it" } }
         Unit
+    }
+
+    @Volatile private var focusAround = 0
+
+    /**
+     * Lifts focus without waiting for the player's next read: once the pieces around the play
+     * position are in (the player may have a full buffer and not read for a while), if the
+     * torrent ever counts as finished (so seeds aren't dropped), or after 90 s at the most.
+     */
+    @Volatile private var focusGen = 0
+
+    private fun watchFocus() {
+        val since = System.currentTimeMillis()
+        val gen = ++focusGen
+        Thread({
+            while (focused && !released && gen == focusGen) {
+                runCatching { Thread.sleep(200) }
+                if (!focused || released || gen != focusGen) break
+                val done = runCatching {
+                    nearbyReady(focusAround, 8) || handle.status().isFinished ||
+                        System.currentTimeMillis() - since > 90_000
+                }.getOrDefault(true)
+                if (done) { setFocus(false, focusAround); break }
+            }
+        }, "stream-focus").apply { isDaemon = true }.start()
     }
 
     /**
@@ -258,6 +291,8 @@ class TorrentStream(
         return min(maxLen.toLong(), min(pieceEndInFile, length) - position).toInt()
     }
 
+    @Volatile private var lastProgress = 0f
+
     data class Stats(
         val downloadRate: Int,
         val uploadRate: Int,
@@ -281,7 +316,8 @@ class TorrentStream(
             downloadRate = st.downloadRate(),
             uploadRate = st.uploadRate(),
             peers = st.numPeers(),
-            fileProgress = if (wanted > 0) st.totalWantedDone().toFloat() / wanted else 0f,
+            // While focused, most of the file isn't "wanted", which would inflate the figure.
+            fileProgress = if (focused) lastProgress else (if (wanted > 0) st.totalWantedDone().toFloat() / wanted else 0f).also { lastProgress = it },
             bufferedAheadBytes = max(0, bufferedEnd - readPosition),
             state = runCatching { st.state().name.lowercase().replace('_', ' ') }.getOrDefault(""),
             tracker = TorrentEngine.trackerMessage(infoHash),

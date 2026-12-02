@@ -39,6 +39,12 @@ object VerboseLog {
         }
     }
 
+    /** The whole current log file, after writing out anything still buffered. */
+    fun readAll(): String? = runCatching {
+        writer.submit { runCatching { out?.flush() } }.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        file?.takeIf { it.exists() }?.readText()
+    }.getOrNull()
+
     /** Push buffered lines to disk (called every few seconds while verbose). */
     fun flush() { writer.execute { runCatching { out?.flush() } } }
 
