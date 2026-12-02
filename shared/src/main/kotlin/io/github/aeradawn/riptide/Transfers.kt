@@ -22,7 +22,7 @@ object Transfers {
         val streaming: Boolean,
         /** Shared from the cache (passive seeding): nothing is being downloaded for it. */
         val fromCache: Boolean = false,
-        /** For cache sharing: the files with data here (name, bytes here, file size). */
+        /** The files it's downloading or sharing (name, bytes here, file size). */
         val files: List<Triple<String, Long, Long>> = emptyList(),
     ) {
         val ratio: Double get() = if (downloaded > 0) uploaded.toDouble() / downloaded else 0.0
@@ -69,19 +69,24 @@ object Transfers {
                 pinned = DownloadPins.isPinnedTorrent(hash),
                 streaming = hash == streaming,
                 fromCache = wanted == 0L && hash != streaming,
-                files = if (wanted == 0L && hash != streaming) cachedFiles(th) else emptyList(),
+                files = filesOf(th),
             )
         }.sortedWith(compareByDescending<Transfer> { it.streaming }.thenByDescending { it.downRate + it.upRate }.thenBy { it.name.lowercase() })
     }
 
-    /** Files of [th] with any data on this device, largest share first. */
-    private fun cachedFiles(th: org.libtorrent4j.TorrentHandle): List<Triple<String, Long, Long>> = runCatching {
+    /**
+     * Files of [th] it's downloading or sharing: any with data on this device, and any it's set
+     * to download; largest share first.
+     */
+    private fun filesOf(th: org.libtorrent4j.TorrentHandle): List<Triple<String, Long, Long>> = runCatching {
         val fs = th.torrentFile()?.files() ?: return emptyList()
-        // Looked up by name: the exact fileProgress overloads differ between libtorrent4j versions.
-        val have = (th.javaClass.methods.firstOrNull { it.name == "fileProgress" && it.parameterCount == 0 }?.invoke(th) as? LongArray) ?: return emptyList()
+        // Looked up by name: the exact overloads differ between libtorrent4j versions.
+        val have = th.javaClass.methods.firstOrNull { it.name == "fileProgress" && it.parameterCount == 0 }?.invoke(th) as? LongArray
+        val prios = runCatching { th.javaClass.methods.firstOrNull { it.name == "filePriorities" && it.parameterCount == 0 }?.invoke(th) as? Array<*> }.getOrNull()
         (0 until fs.numFiles()).mapNotNull { i ->
-            val got = have.getOrNull(i) ?: 0L
-            if (got <= 0) null else Triple(fs.filePath(i).substringAfterLast('/'), got, fs.fileSize(i))
+            val got = have?.getOrNull(i) ?: 0L
+            val wanted = (prios?.getOrNull(i) as? org.libtorrent4j.Priority)?.let { it != org.libtorrent4j.Priority.IGNORE } ?: false
+            if (got <= 0 && !wanted) null else Triple(fs.filePath(i).substringAfterLast('/'), got, fs.fileSize(i))
         }.sortedByDescending { it.second }
     }.getOrDefault(emptyList())
 

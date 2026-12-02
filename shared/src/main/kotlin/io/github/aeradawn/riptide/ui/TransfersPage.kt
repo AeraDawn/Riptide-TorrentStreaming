@@ -164,6 +164,16 @@ private fun TransferCard(t: Transfers.Transfer, onPause: () -> Unit, onResume: (
             "Uploaded ${formatBytes(t.uploaded)} · ratio ${"%.2f".format(java.util.Locale.US, t.ratio)}",
             style = MaterialTheme.typography.labelMedium, color = Palette.TextDim,
         )
+        // Which files it's downloading or sharing.
+        if (t.files.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            t.files.take(8).forEach { (name, have, size) ->
+                Text(
+                    "$name — ${formatBytes(have)} of ${formatBytes(size)}" + if (size > 0) " (${(have * 100 / size).toInt()}%)" else "",
+                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (t.files.size > 8) Text("and ${t.files.size - 8} more", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
+        }
     }
 }
 
