@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -308,6 +309,196 @@ private fun LavaSky(modifier: Modifier, intensity: Float) {
     }
 }
 
+/**
+ * Tropical island: a sun (or moon, in a dark theme) over a lagoon, clouds drifting by, waves
+ * rolling in layers with glints on the water, and an island whose palm trees sway.
+ */
+@Composable
+private fun TropicalSky(modifier: Modifier, intensity: Float) {
+    var t = 0.25f   // waves, sway, glints
+    var drift = 0.4f // clouds
+    if (!ThemeState.reduceMotion) {
+        val tr = rememberInfiniteTransition(label = "tropical")
+        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart), label = "t").value
+        drift = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(60000, easing = LinearEasing), RepeatMode.Restart), label = "drift").value
+    }
+    // Light look: daytime. Dark and black looks: a night sky with stars and a moon.
+    val day = Palette.Ink.luminance() > 0.5f
+    val skyTop = if (day) mixC(Palette.Sky, Color.White, 0.15f) else mixC(Color(0xFF050B24), Palette.Ink, 0.3f)
+    val skyLow = if (day) mixC(Palette.Amber, Color.White, 0.55f) else mixC(Color(0xFF1B2A5C), Palette.Sky, 0.12f)
+    val sea = if (day) mixC(Palette.Sky, Palette.Mint, 0.35f) else mixC(Palette.Sky, Palette.Ink, 0.55f)
+    val sun = if (day) Palette.Amber else Color(0xFFF3F0DC)
+    val land = if (day) mixC(Palette.Mint, Color.Black, 0.35f) else mixC(Palette.Mint, Palette.Ink, 0.7f)
+    val sand = if (day) mixC(Palette.Amber, Color.White, 0.45f) else mixC(Palette.Amber, Palette.Ink, 0.6f)
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val k = intensity.coerceIn(0f, 1f)
+        val horizon = h * 0.46f
+        val tau = 2 * PI
+        // Sky.
+        drawRect(Brush.verticalGradient(listOf(skyTop.copy(alpha = 0.95f * k), skyLow.copy(alpha = 0.85f * k)), endY = horizon))
+        // Stars at night.
+        if (!day) for (i in 0 until 70) {
+            val sx = ((i * 7919) % 1000) / 1000f * w
+            val sy = ((i * 104729) % 1000) / 1000f * horizon * 0.8f
+            val tw = 0.5f + 0.5f * sin(tau * (t * 3 + i * 0.37)).toFloat()
+            drawCircle(Color.White.copy(alpha = 0.55f * tw * k), radius = 1.2f + (i % 3) * 0.5f, center = Offset(sx, sy))
+        }
+        // Sun or moon, with its glow and its path on the water.
+        val sunC = Offset(w * 0.72f, horizon * 0.52f)
+        val sr = minOf(w, h) * 0.075f
+        drawCircle(Brush.radialGradient(listOf(sun.copy(alpha = 0.45f * k), Color.Transparent), center = sunC, radius = sr * 4f), radius = sr * 4f, center = sunC)
+        drawCircle(sun.copy(alpha = 0.95f * k), radius = sr, center = sunC)
+        // At night a crescent: the sky's colour over most of the disc.
+        if (!day) drawCircle(skyTop.copy(alpha = k), radius = sr * 0.92f, center = sunC + Offset(sr * 0.45f, -sr * 0.2f))
+        // Clouds drifting across.
+        for (i in 0 until 4) {
+            val cx = ((drift + i * 0.29f) % 1f) * (w * 1.4f) - w * 0.2f
+            val cy = horizon * (0.18f + 0.14f * (i % 3))
+            val cw = w * (0.16f + 0.05f * (i % 2))
+            val c = Color.White.copy(alpha = (if (day) 0.7f else 0.18f) * k)
+            drawOval(c, topLeft = Offset(cx - cw / 2, cy - cw * 0.12f), size = androidx.compose.ui.geometry.Size(cw, cw * 0.24f))
+            drawOval(c, topLeft = Offset(cx - cw * 0.25f, cy - cw * 0.24f), size = androidx.compose.ui.geometry.Size(cw * 0.5f, cw * 0.3f))
+        }
+        // Sea.
+        drawRect(Brush.verticalGradient(listOf(sea.copy(alpha = 0.9f * k), mixC(sea, Palette.Ink, 0.5f).copy(alpha = 0.9f * k)), startY = horizon, endY = h), topLeft = Offset(0f, horizon))
+        // The sun's path: glints that shimmer.
+        for (i in 0 until 26) {
+            val gy = horizon + (h - horizon) * (i / 26f) * 0.8f
+            val spread = sr * (0.6f + i * 0.18f)
+            val gx = sunC.x + spread * sin(tau * (t * 2 + i * 0.41)).toFloat()
+            val a = (0.55f - i * 0.018f).coerceAtLeast(0f) * (0.5f + 0.5f * sin(tau * (t * 4 + i * 0.7)).toFloat())
+            drawLine(sun.copy(alpha = a * k), Offset(gx - spread * 0.35f, gy), Offset(gx + spread * 0.35f, gy), strokeWidth = 2f)
+        }
+        // Island: a mound with a sandy rim, and two palms that sway.
+        val ix = w * 0.24f
+        val iw = w * 0.34f
+        drawOval(sand.copy(alpha = 0.95f * k), topLeft = Offset(ix - iw / 2, horizon - h * 0.035f), size = androidx.compose.ui.geometry.Size(iw, h * 0.075f))
+        drawOval(land.copy(alpha = 0.95f * k), topLeft = Offset(ix - iw * 0.38f, horizon - h * 0.06f), size = androidx.compose.ui.geometry.Size(iw * 0.76f, h * 0.08f))
+        fun palm(baseX: Float, height: Float, lean: Float, phase: Float) {
+            val sway = 0.06f * sin(tau * (t + phase)).toFloat()
+            val base = Offset(baseX, horizon - h * 0.03f)
+            val top = Offset(baseX + height * (lean + sway), base.y - height)
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(base.x, base.y)
+                quadraticTo(base.x + height * lean * 0.2f, base.y - height * 0.55f, top.x, top.y)
+            }
+            drawPath(path, land.copy(alpha = k), style = androidx.compose.ui.graphics.drawscope.Stroke(width = height * 0.06f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+            for (f in 0 until 6) {
+                val ang = (-150 + f * 50 + 10 * sin(tau * (t * 1.3 + phase + f * 0.1))).toFloat() * (PI / 180).toFloat()
+                val len = height * (0.42f + 0.06f * (f % 2))
+                val tip = Offset(top.x + len * kotlin.math.cos(ang), top.y + len * sin(ang) + len * 0.35f)
+                val mid = Offset((top.x + tip.x) / 2, minOf(top.y, tip.y) - len * 0.12f)
+                val frond = androidx.compose.ui.graphics.Path().apply { moveTo(top.x, top.y); quadraticTo(mid.x, mid.y, tip.x, tip.y) }
+                drawPath(frond, land.copy(alpha = k), style = androidx.compose.ui.graphics.drawscope.Stroke(width = height * 0.05f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+            }
+        }
+        palm(ix - iw * 0.08f, h * 0.2f, 0.18f, 0f)
+        palm(ix + iw * 0.12f, h * 0.15f, -0.12f, 0.35f)
+        // Waves rolling in, three layers, faster nearer.
+        for (layer in 0 until 3) {
+            val y0 = horizon + (h - horizon) * (0.12f + layer * 0.16f)
+            val amp = h * (0.006f + layer * 0.004f)
+            val len = w / (3f - layer * 0.6f)
+            val shift = t * len * (1 + layer)
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(0f, h)
+                var x = 0f
+                lineTo(0f, y0)
+                while (x <= w) {
+                    lineTo(x, y0 + amp * sin(tau * ((x + shift) / len)).toFloat())
+                    x += 8f
+                }
+                lineTo(w, h); close()
+            }
+            drawPath(path, mixC(sea, Palette.Ink, 0.15f + layer * 0.15f).copy(alpha = (0.45f + layer * 0.15f) * k))
+            // Foam on the crest.
+            var x = 0f
+            while (x <= w) {
+                val y = y0 + amp * sin(tau * ((x + shift) / len)).toFloat()
+                if (sin(tau * ((x + shift) / len)).toFloat() < -0.7f) drawCircle(Color.White.copy(alpha = 0.35f * k), radius = 1.6f, center = Offset(x, y))
+                x += 6f
+            }
+        }
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.55f, endY = h))
+    }
+}
+
+/**
+ * Deep space: three layers of stars drifting at different speeds and twinkling, a spiral galaxy
+ * turning slowly, nebula clouds, a ringed planet, and now and then a shooting star.
+ */
+@Composable
+private fun GalaxySky(modifier: Modifier, intensity: Float) {
+    var t = 0.2f    // twinkle, shooting stars
+    var spin = 0.3f // galaxy, drift
+    if (!ThemeState.reduceMotion) {
+        val tr = rememberInfiniteTransition(label = "galaxy")
+        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(12000, easing = LinearEasing), RepeatMode.Restart), label = "t").value
+        spin = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(120000, easing = LinearEasing), RepeatMode.Restart), label = "spin").value
+    }
+    val light = Palette.Ink.luminance() > 0.5f
+    val space = if (light) mixC(Palette.Violet, Color(0xFF0B0820), 0.75f) else mixC(Color(0xFF070514), Palette.Ink, 0.4f)
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val k = intensity.coerceIn(0f, 1f)
+        val tau = 2 * PI
+        drawRect(Brush.verticalGradient(listOf(space.copy(alpha = 0.97f * k), mixC(space, Palette.Violet, 0.18f).copy(alpha = 0.9f * k)), endY = h))
+        // Nebulae.
+        fun cloud(c: Color, x: Float, y: Float, r: Float, a: Float) =
+            drawCircle(Brush.radialGradient(listOf(c.copy(alpha = a * k), Color.Transparent), center = Offset(x, y), radius = r), radius = r, center = Offset(x, y))
+        cloud(Palette.Violet, w * (0.25f + 0.03f * sin(tau * spin).toFloat()), h * 0.3f, w * 0.45f, 0.35f)
+        cloud(Palette.Coral, w * 0.8f, h * (0.18f + 0.02f * sin(tau * spin * 2).toFloat()), w * 0.32f, 0.22f)
+        cloud(Palette.Sky, w * 0.6f, h * 0.65f, w * 0.4f, 0.18f)
+        // Stars: far ones slow and small, near ones faster and brighter.
+        for (layer in 0 until 3) {
+            val count = 60 - layer * 15
+            for (i in 0 until count) {
+                val sx = (((i * 7919 + layer * 431) % 1000) / 1000f + spin * (0.15f + layer * 0.2f)) % 1f
+                val sy = ((i * 104729 + layer * 211) % 1000) / 1000f
+                val tw = 0.55f + 0.45f * sin(tau * (t * (2 + layer) + i * 0.61)).toFloat()
+                val r = 0.8f + layer * 0.7f + (i % 3) * 0.3f
+                val c = when (i % 7) { 0 -> mixC(Palette.Sky, Color.White, 0.5f); 1 -> mixC(Palette.Amber, Color.White, 0.5f); else -> Color.White }
+                drawCircle(c.copy(alpha = (0.35f + layer * 0.2f) * tw * k), radius = r, center = Offset(sx * w, sy * h))
+            }
+        }
+        // A spiral galaxy, turning.
+        val gc = Offset(w * 0.68f, h * 0.36f)
+        val gr = minOf(w, h) * 0.28f
+        cloud(mixC(Palette.Amber, Color.White, 0.4f), gc.x, gc.y, gr * 0.35f, 0.55f)
+        for (arm in 0 until 2) for (i in 0 until 90) {
+            val f = i / 90f
+            val ang = tau * (spin + arm * 0.5 + f * 1.2)
+            val rad = gr * f
+            val jitter = ((i * 37 + arm * 11) % 10 - 5) / 5f * gr * 0.04f
+            val x = gc.x + (rad + jitter) * kotlin.math.cos(ang).toFloat()
+            val y = gc.y + (rad + jitter) * sin(ang).toFloat() * 0.45f // tilted
+            val c = mixC(mixC(Palette.Violet, Palette.Sky, f), Color.White, 0.3f * (1 - f))
+            drawCircle(c.copy(alpha = (0.75f - f * 0.5f) * k), radius = 1.2f + (1 - f) * 1.6f, center = Offset(x, y))
+        }
+        // A ringed planet.
+        val pc = Offset(w * 0.18f, h * 0.62f)
+        val pr = minOf(w, h) * 0.07f
+        val ring = androidx.compose.ui.graphics.drawscope.Stroke(width = pr * 0.12f)
+        drawOval(mixC(Palette.Amber, Palette.Coral, 0.3f).copy(alpha = 0.5f * k), topLeft = Offset(pc.x - pr * 2f, pc.y - pr * 0.45f), size = androidx.compose.ui.geometry.Size(pr * 4f, pr * 0.9f), style = ring)
+        drawCircle(Brush.linearGradient(listOf(mixC(Palette.Coral, Color.White, 0.3f).copy(alpha = k), mixC(Palette.Violet, Palette.Ink, 0.4f).copy(alpha = k)), start = pc - Offset(pr, pr), end = pc + Offset(pr, pr)), radius = pr, center = pc)
+        // The ring's front half over the planet.
+        drawArc(mixC(Palette.Amber, Palette.Coral, 0.3f).copy(alpha = 0.7f * k), 0f, 180f, false, topLeft = Offset(pc.x - pr * 2f, pc.y - pr * 0.45f), size = androidx.compose.ui.geometry.Size(pr * 4f, pr * 0.9f), style = ring)
+        // A shooting star in a short part of each cycle.
+        val sp = (t * 3f) % 1f
+        if (sp < 0.12f) {
+            val q = sp / 0.12f
+            val start = Offset(w * 0.15f, h * 0.08f)
+            val head = start + Offset(w * 0.5f * q, h * 0.22f * q)
+            drawLine(Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.9f * k * (1 - q))), start = head - Offset(w * 0.12f, h * 0.053f), end = head),
+                head - Offset(w * 0.12f, h * 0.053f), head, strokeWidth = 2f)
+        }
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.6f, endY = h))
+    }
+}
+
 /** The animated background behind screens: the theme's own, or the one picked in Settings. */
 /**
  * Where a screen's backdrop goes: a band across the top on a phone ([phoneHeight]); the whole
@@ -327,6 +518,8 @@ fun Aurora(modifier: Modifier = Modifier, intensity: Float = 1f) {
         Backdrop.ABYSS -> { AbyssSky(modifier, intensity); return }
         Backdrop.MONSOON -> { MonsoonSky(modifier, intensity); return }
         Backdrop.LAVA -> { LavaSky(modifier, intensity); return }
+        Backdrop.TROPICAL -> { TropicalSky(modifier, intensity); return }
+        Backdrop.GALAXY -> { GalaxySky(modifier, intensity); return }
         Backdrop.NONE -> return // OLED: keep the background truly black
         Backdrop.AURORA -> Unit
     }

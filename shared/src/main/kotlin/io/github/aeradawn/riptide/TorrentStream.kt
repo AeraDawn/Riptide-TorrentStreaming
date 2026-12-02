@@ -234,23 +234,25 @@ class TorrentStream(
                 val keepHead = firstPiece..min(lastPiece, firstPiece + headPieces - 1)
                 val keepTail = max(firstPiece, lastPiece - 1)..lastPiece
                 val keepNear = around..min(lastPiece, around + windowPieces - 1)
-                // Pausing the rest is only safe while something we keep is still missing: with
-                // nothing left to download, libtorrent counts the torrent finished, tells peers
-                // it's upload-only and the seeds hang up (self-test log: 38 peers to 0 in 3 s).
-                val stillMissing = keepNear.count { !handle.havePiece(it) } >= 4
-                val nearEnd = keepNear.last >= lastPiece - 2 || !stillMissing
+                // A few missing pieces elsewhere in the file keep downloading slowly: with
+                // nothing at all left to download, libtorrent counts the torrent finished, tells
+                // peers it's upload-only and the seeds hang up (self-test log: 38 peers to 0 in
+                // 3 s). (Before, the rest stayed at low priority whenever the focus was near the
+                // end of the file, which is where an MKV reads first: its index piece then took
+                // 31 s while the rest of the episode downloaded.)
+                val kept = { p: Int -> p in keepHead || p in keepTail || p in keepNear }
+                val spare = ((keepNear.last + 1 until lastPiece) + ((firstPiece + 1) until around))
+                    .asSequence().filter { !kept(it) && !handle.havePiece(it) && prios[it] != org.libtorrent4j.Priority.IGNORE }.take(4).toSet()
                 // Leave the first and last piece alone: they may be shared with neighbouring files.
                 for (p in (firstPiece + 1) until lastPiece) {
-                    if (p in keepHead || p in keepTail || p in keepNear) prios[p] = org.libtorrent4j.Priority.TOP_PRIORITY
+                    if (kept(p)) prios[p] = org.libtorrent4j.Priority.TOP_PRIORITY
                     // Paused outright: at low priority peers' request queues still filled with
                     // the rest of the film, and the piece the player needed waited behind them
                     // (self-test log: piece 0 not even requested for 3 s, then 16 s to arrive,
                     // while 34 MB of other pieces came in). With only needed pieces wanted,
                     // libtorrent also enters end-game and asks a second peer for a slow block.
-                    // Near the end of the file the focused pieces could be all that's left, and
-                    // a "finished" torrent drops its seeds, so there it stays at low priority.
                     else if (prios[p] != org.libtorrent4j.Priority.IGNORE && !handle.havePiece(p))
-                        prios[p] = if (nearEnd) org.libtorrent4j.Priority.LOW else org.libtorrent4j.Priority.IGNORE
+                        prios[p] = if (p in spare) org.libtorrent4j.Priority.LOW else org.libtorrent4j.Priority.IGNORE
                 }
                 handle.prioritizePieces(prios)
                 focused = true

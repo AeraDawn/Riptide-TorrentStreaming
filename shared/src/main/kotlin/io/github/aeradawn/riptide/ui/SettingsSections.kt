@@ -106,7 +106,7 @@ internal fun AppearanceSettings(d: SettingsDraft) {
             Choice(
                 listOf(
                     "AUTO" to "Match theme", "AURORA" to "Glow", "AERO" to "Aero sky", "VAPOR" to "Retro grid",
-                    "BOREALIS" to "Northern lights", "ABYSS" to "Deep sea", "MONSOON" to "Rain", "LAVA" to "Lava lamp",
+                    "BOREALIS" to "Northern lights", "ABYSS" to "Deep sea", "MONSOON" to "Rain", "LAVA" to "Lava lamp", "TROPICAL" to "Tropical island", "GALAXY" to "Galaxy",
                 ),
                 s.backgroundStyle,
             ) { preview(s.copy(backgroundStyle = it)) }

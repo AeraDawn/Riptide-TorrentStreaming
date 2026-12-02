@@ -81,6 +81,7 @@ object CastManager {
     val testControl: io.github.aeradawn.riptide.CastControl = object : io.github.aeradawn.riptide.CastControl {
         private val id = "airplay:selftest"
         override fun start(host: String, port: Int, stream: TorrentStream, title: String, durationMs: Long, startMs: Long, subtitleFile: File?, convert: Boolean): Boolean {
+            StreamServer.loopbackForTest = host == "127.0.0.1"
             Discovery.found.value = Discovery.found.value + (id to Discovery.Found(id, "Self-test TV", Type.AIRPLAY, host, port, "Riptide self-test"))
             // (Burned-in subtitles on Windows come from the player's VLC track, which the test's
             // subtitle file isn't part of; conversion is tested without them here.)
@@ -97,6 +98,7 @@ object CastManager {
         override fun seekTo(ms: Long) = this@CastManager.seekTo(ms)
         override fun setPlaying(on: Boolean) { if (playing.value != on) togglePlay() }
         override fun stop() {
+            StreamServer.loopbackForTest = false
             this@CastManager.stop()
             Discovery.found.value = Discovery.found.value - id
         }

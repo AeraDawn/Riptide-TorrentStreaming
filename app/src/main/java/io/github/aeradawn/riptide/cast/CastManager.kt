@@ -658,6 +658,7 @@ object CastManager {
     fun testControl(context: Context): io.github.aeradawn.riptide.CastControl = object : io.github.aeradawn.riptide.CastControl {
         private val id = "airplay:selftest"
         override fun start(host: String, port: Int, stream: io.github.aeradawn.riptide.TorrentStream, title: String, durationMs: Long, startMs: Long, subtitleFile: java.io.File?, convert: Boolean): Boolean {
+            StreamServer.loopbackForTest = host == "127.0.0.1"
             val url = StreamServer.urlFor(context, stream) ?: run {
                 _state.value = State.Failed("Casting needs Wi-Fi (no network address to serve the video from)")
                 return false
@@ -686,7 +687,7 @@ object CastManager {
         override val positionMs: Long get() = this@CastManager.positionMs.value
         override fun seekTo(ms: Long) { main.launch { this@CastManager.seekTo(ms) } }
         override fun setPlaying(on: Boolean) { main.launch { if (playing.value != on) togglePlay() } }
-        override fun stop() { main.launch { this@CastManager.stop(); airplayHosts.remove(id); _state.value = State.Idle } }
+        override fun stop() { main.launch { this@CastManager.stop(); airplayHosts.remove(id); _state.value = State.Idle; StreamServer.loopbackForTest = false } }
     }
 
     fun dismissError() {

@@ -79,7 +79,14 @@ object StreamServer {
         else -> "application/octet-stream"
     }
 
+    /**
+     * Self-test only: its pretend TV runs on this phone, so the video is served on the loopback
+     * address and the test works without Wi-Fi. Never set for a real TV.
+     */
+    @Volatile var loopbackForTest = false
+
     private fun lanAddress(context: Context): String? {
+        if (loopbackForTest) return "127.0.0.1"
         val cm = context.getSystemService(ConnectivityManager::class.java)
         val net = cm.activeNetwork
         val caps = cm.getNetworkCapabilities(net)

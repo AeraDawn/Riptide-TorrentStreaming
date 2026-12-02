@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
 
 class ThemeTest {
     private val themes = listOf("DEFAULT", "AERO", "MIDNIGHT", "NORD", "DRACULA", "CATPPUCCIN", "ROSEPINE", "GRUVBOX",
-        "FOREST", "CYBERPUNK", "VAPOR", "BOREALIS", "ABYSS", "MONSOON", "LAVA", "SOLARIZED", "SEPIA", "SAKURA")
+        "FOREST", "CYBERPUNK", "VAPOR", "BOREALIS", "ABYSS", "MONSOON", "LAVA", "TROPICAL", "GALAXY", "SOLARIZED", "SEPIA", "SAKURA")
 
     @Test fun everyThemeHasAllThreeLooks() {
         for (t in themes) {

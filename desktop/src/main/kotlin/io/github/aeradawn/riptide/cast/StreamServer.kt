@@ -96,7 +96,11 @@ object StreamServer {
     }
 
     /** This PC's address on the home network (the interface that carries the default route). */
+    /** Self-test only: its pretend TV runs on this PC, so serve on loopback (works offline). */
+    @Volatile var loopbackForTest = false
+
     fun lanAddress(): String? {
+        if (loopbackForTest) return "127.0.0.1"
         runCatching {
             java.net.DatagramSocket().use { s ->
                 s.connect(java.net.InetAddress.getByName("192.168.1.1"), 9) // no packet is sent

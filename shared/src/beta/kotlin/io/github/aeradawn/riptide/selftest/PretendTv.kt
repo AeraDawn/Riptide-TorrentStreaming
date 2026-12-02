@@ -42,6 +42,15 @@ class PretendTv {
             .apply { isDaemon = true }.start()
     }
 
+    /** Forget everything from an earlier cast, before the next test step. */
+    fun reset() {
+        playUrl = null
+        segmentsOk = 0
+        firstSegmentUrl = null
+        checks.clear()
+        commands.clear()
+    }
+
     fun close() {
         closed = true
         runCatching { server.close() }

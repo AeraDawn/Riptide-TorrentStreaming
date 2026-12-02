@@ -71,7 +71,8 @@ object ThemeState {
     /** The background actually drawn. */
     val backdrop: Backdrop get() = when {
         barebones -> Backdrop.NONE
-        background == "AUTO" -> if (brightness == "BLACK") Backdrop.NONE else preset.backdrop // black: pixels off
+        // Black: pixels off — except Tropical island and Galaxy, whose black looks keep their night skies.
+        background == "AUTO" -> if (brightness == "BLACK" && preset.backdrop != Backdrop.TROPICAL && preset.backdrop != Backdrop.GALAXY) Backdrop.NONE else preset.backdrop
         else -> runCatching { Backdrop.valueOf(background) }.getOrDefault(preset.backdrop)
     }
     val isBlack: Boolean get() = brightness == "BLACK"
@@ -80,7 +81,7 @@ object ThemeState {
 /** Corner radius scaled by the "Corners" setting. */
 fun r(base: Int): Dp = (base * ThemeState.corners).dp
 
-enum class Backdrop { AURORA, AERO, VAPOR, BOREALIS, ABYSS, MONSOON, LAVA, NONE }
+enum class Backdrop { AURORA, AERO, VAPOR, BOREALIS, ABYSS, MONSOON, LAVA, TROPICAL, GALAXY, NONE }
 
 /**
  * A complete colour theme. [accent1]/[accent2] null = use the chosen accent colour.
@@ -132,6 +133,15 @@ private val RawPresets: Map<String, ThemePreset> = linkedMapOf(
     "LAVA" to ThemePreset("Lava lamp", false, 0xFF160A12, 0xFF22101C, 0xFF2E1525, 0xFF4A2238, 0xFFFFF3F7, 0xFFE9C6D4, 0xFFB78FA2,
         0xFFFF6B35, 0xFFFF2E88, mint = 0xFF7CF29C, amber = 0xFFFFB13B, sky = 0xFF6FC8FF, backdrop = Backdrop.LAVA,
         brand = listOf(0xFFFFB13B, 0xFFFF6B35, 0xFFFF2E88)),
+    "TROPICAL" to ThemePreset("Tropical island", false, 0xFF04161C, 0xFF0A2129, 0xFF0F2D36, 0xFF1D4A55, 0xFFF2FFFC, 0xFFBFE3DD, 0xFF86ADA8,
+        0xFFFF8A65, 0xFF2EE6C9, mint = 0xFF5BE39A, amber = 0xFFFFC857, sky = 0xFF4FD6F2, backdrop = Backdrop.TROPICAL,
+        brand = listOf(0xFFFFC857, 0xFFFF8A65, 0xFF2EE6C9)),
+    "TROPICAL_DAY" to ThemePreset("Tropical island", true, 0xFFE9FBF8, 0xFFFFFFFF, 0xFFF0FBF7, 0xFFBFE9E2, 0xFF083A3A, 0xFF2D5E5A, 0xFF4E7A75,
+        0xFFE85D3C, 0xFF00A6A6, mint = 0xFF2BB673, amber = 0xFFFFB020, sky = 0xFF2FB8DA, backdrop = Backdrop.TROPICAL,
+        brand = listOf(0xFFFFB020, 0xFFFF7A59, 0xFF00A6A6)),
+    "GALAXY" to ThemePreset("Galaxy", false, 0xFF05040F, 0xFF0D0B1F, 0xFF15122E, 0xFF2A2550, 0xFFF4F2FF, 0xFFCAC4EE, 0xFF948DC0,
+        0xFFB46BFF, 0xFF4FC3FF, mint = 0xFF6EF2C0, amber = 0xFFFFD36B, sky = 0xFF6FA8FF, backdrop = Backdrop.GALAXY,
+        brand = listOf(0xFFFF6BD5, 0xFFB46BFF, 0xFF4FC3FF)),
     "AERO_DARK" to ThemePreset("Aero night", false, 0xFF061726, 0xD90E2A40, 0xFF12324C, 0xFF2A5577, 0xFFF0FAFF, 0xFFC0DCF0, 0xFF88A9C4,
         0xFF39B6FF, 0xFF5BD66A, mint = 0xFF7ED957, amber = 0xFFFFD45C, sky = 0xFF6FD0FF, backdrop = Backdrop.AERO,
         brand = listOf(0xFF39B6FF, 0xFF0A78C8, 0xFF1E9E3E, 0xFF7ED957)),
@@ -154,8 +164,9 @@ private class ThemeDef(val name: String, val dark: ThemePreset?, val light: Them
 private val ThemeDefs: Map<String, ThemeDef> = linkedMapOf<String, ThemeDef>().apply {
     put("DEFAULT", ThemeDef("Classic", RawPresets["DARK"], RawPresets["LIGHT"], RawPresets["BLACK"]))
     put("AERO", ThemeDef("Frutiger Aero", RawPresets["AERO_DARK"], RawPresets["AERO"]))
+    put("TROPICAL", ThemeDef("Tropical island", RawPresets["TROPICAL"], RawPresets["TROPICAL_DAY"]))
     for ((k, p) in RawPresets) {
-        if (k in setOf("DARK", "LIGHT", "BLACK", "AERO", "AERO_DARK")) continue
+        if (k in setOf("DARK", "LIGHT", "BLACK", "AERO", "AERO_DARK", "TROPICAL", "TROPICAL_DAY")) continue
         put(k, ThemeDef(p.name.removeSuffix(" light").removeSuffix(" night").removeSuffix(" blue"), if (p.light) null else p, if (p.light) p else null))
     }
 }

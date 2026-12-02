@@ -281,6 +281,7 @@ object SelfTest {
                 "${st.peers} peers, ${st.downloadRate / 1024} KB/s"
             }
 
+            var loadedDuration = 0L
             val loaded = step("  Video loads and plays", case.loadSeconds) {
                 var start = -1L
                 while (true) {
@@ -291,6 +292,7 @@ object SelfTest {
                     }
                     delay(500)
                 }
+                loadedDuration = p.durationMs
                 "playing at ${p.positionMs / 1000}s of ${p.durationMs / 1000}s"
             }
 
@@ -309,7 +311,10 @@ object SelfTest {
                 }
 
                 step("  Seeking", 60) {
-                    val dur = p.durationMs
+                    // The duration measured while it played: loading the test subtitles makes
+                    // the player reload, and for a moment it reports none (seeks then went to 0).
+                    val dur = loadedDuration.takeIf { it > 0 } ?: p.durationMs
+                    check(dur > 0) { "the video's length isn't known" }
                     for (fraction in listOf(0.5, 0.15)) {
                         val target = (dur * fraction).toLong()
                         p.seekTo(target)
@@ -377,36 +382,59 @@ object SelfTest {
                 delay(250)
             }
         }
+        /** Stops any cast and clears the TV, so a step only sees what it started itself. */
+        suspend fun fresh() {
+            runCatching { control.stop() }
+            runCatching { withTimeout(5_000) { while (control.state != "idle" && !control.state.startsWith("failed")) delay(200) } }
+            tv.reset()
+            delay(300)
+        }
+        /** Waits for the TV to be sent a stream (its /play), then for the app to say it's casting. */
+        suspend fun awaitCasting(): String {
+            waitFor("play sent") { tv.commands.any { it.startsWith("play") } || control.state.startsWith("failed") }
+            while (true) {
+                val st = control.state
+                if (st == "casting" || st == "casting converted") return st
+                if (st.startsWith("failed")) error(st.removePrefix("failed: "))
+                delay(250)
+            }
+        }
         try {
-            if (full) step("  Cast directly to a pretend AirPlay TV", 40) {
+            if (full) step("  Cast to a pretend AirPlay TV", 60) {
+                fresh()
                 check(control.start("127.0.0.1", tv.port, s, case.label, dur, (dur * 0.2).toLong(), null, convert = false)) { control.state }
-                awaitState("casting")
-                waitFor("tv fetched") { tv.checks.size >= 2 || problems().isNotEmpty() }
+                // Files a TV can't play (MKV, x265, DTS…) are converted on their own, as the app
+                // should: then the TV gets a converted stream instead of the file.
+                val converted = awaitCasting() == "casting converted"
+                waitFor("tv fetched") { (if (converted) tv.segmentsOk >= 1 else tv.checks.size >= 2) || problems().isNotEmpty() }
                 check(problems().isEmpty()) { problems().first().removePrefix("! ") }
                 val t0 = control.positionMs
                 waitFor("position") { control.positionMs > t0 + 1_500 }
+                val plays = tv.commands.count { it.startsWith("play") }
                 control.seekTo((dur * 0.6).toLong())
-                waitFor("scrub") { tv.commands.any { it.startsWith("scrub") } }
+                // A seek is a scrub for a file; a converted stream is restarted from there instead.
+                waitFor("seek") { tv.commands.any { it.startsWith("scrub") } || tv.commands.count { it.startsWith("play") } > plays }
                 control.setPlaying(false)
                 waitFor("pause") { "rate 0" in tv.commands }
                 control.setPlaying(true)
                 waitFor("play") { "rate 1" in tv.commands }
                 control.stop()
                 waitFor("stop") { "stop" in tv.commands }
-                "the TV read the file (${tv.checks.joinToString("; ")}); position came back; seek, pause, play and stop reached it"
+                (if (converted) "the app converted it for the TV (this file can't play on a TV as it is); " else "the TV read the file; ") +
+                    "${tv.checks.take(3).joinToString("; ")}; position came back; seek, pause, play and stop reached it"
             }
-            tv.checks.clear(); tv.commands.clear()
-            delay(500)
-            step("  Cast converted, subtitles burned in", 60) {
+            val convertedOk = step("  Cast converted, subtitles burned in", 60) {
+                fresh()
                 check(control.start("127.0.0.1", tv.port, s, case.label, dur, (dur * 0.25).toLong(), testSubtitles(), convert = true)) { control.state }
-                awaitState("casting converted")
+                check(awaitCasting() == "casting converted") { "the app didn't convert when asked to" }
                 waitFor("segments") { tv.segmentsOk >= 2 || problems().isNotEmpty() }
                 check(problems().isEmpty()) { problems().first().removePrefix("! ") }
                 val played = tv.firstSegmentUrl?.let { Platform.testPlayable(it, 12_000) }
                 check(played != false) { "a player couldn't play the converted video" }
                 "${tv.segmentsOk} segments checked" + when (played) { true -> ", one played back"; else -> "" } + " (${tv.checks.first()})"
             }
-            if (full) step("  Seek while casting converted", 60) {
+            // Only with a converted cast running: otherwise it would just wait out its time.
+            if (full && convertedOk) step("  Seek while casting converted", 60) {
                 val plays = tv.commands.count { it.startsWith("play") }
                 control.seekTo((dur * 0.7).toLong())
                 waitFor("new stream") { tv.commands.count { it.startsWith("play") } > plays }
