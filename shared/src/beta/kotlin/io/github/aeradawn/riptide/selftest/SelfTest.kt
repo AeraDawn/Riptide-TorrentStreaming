@@ -465,6 +465,11 @@ object SelfTest {
             }
             appendLine()
             append(TorrentEngine.diagnostics().substringBefore("--- Recent events"))
+            // The lines that tell the story first, so they're quick to find in a long log.
+            val key = Regex("""^\S+ (SELFTEST|STREAM|PLAYER|CAST|CONVERT|HEARTBEAT|BLOCK_TIMEOUT|FREEZE|APP|TRAFFIC|ERROR)\b""")
+            appendLine("---- key lines ----")
+            file.lineSequence().filter { key.containsMatchIn(it) }.forEach { appendLine(it) }
+            appendLine()
             appendLine("---- verbose.log (${file.length / 1000} KB) ----")
             append(file)
         }

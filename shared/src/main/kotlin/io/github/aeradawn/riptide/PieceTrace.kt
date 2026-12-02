@@ -19,6 +19,8 @@ internal object PieceTrace {
         var timeouts = 0
     }
 
+    private val CHATTY = setOf("DHT_LOG", "DHT_PKT", "TORRENT_LOG", "PICKER_LOG", "PEER_LOG", "PORTMAP_LOG", "LOG",
+        "DHT_OUTGOING_GET_PEERS", "DHT_GET_PEERS", "DHT_REPLY", "DHT_ANNOUNCE", "DHT_STATS")
     private val pieces = ConcurrentHashMap<String, Piece>()
     private val counts = ConcurrentHashMap<AlertType, Int>()
     private val pieceRe = Regex("""piece: (\d+)""")
@@ -34,7 +36,13 @@ internal object PieceTrace {
             AlertType.BLOCK_UPLOADED, AlertType.INCOMING_REQUEST, AlertType.UNWANTED_BLOCK -> {
                 counts.merge(type, 1, Int::plus); return true
             }
-            else -> return false
+            else -> {
+                // libtorrent's own debug logs: thousands of lines a second when verbose logging
+                // is switched on (the self-test log was 4 MB of them in 3 s, pushing out the
+                // test itself). Only counted.
+                if (type.name in CHATTY) { counts.merge(type, 1, Int::plus); return true }
+                return false
+            }
         }
         val msg = runCatching { alert.message() }.getOrNull() ?: return true
         val piece = pieceRe.find(msg)?.groupValues?.get(1) ?: return type != AlertType.BLOCK_TIMEOUT
@@ -85,7 +93,8 @@ internal object PieceTrace {
             AlertType.INCOMING_REQUEST to "requests from peers",
             AlertType.BLOCK_UPLOADED to "blocks uploaded",
             AlertType.UNWANTED_BLOCK to "unwanted blocks received",
-        ).mapNotNull { (t, label) -> counts.remove(t)?.let { "$it $label" } }
+        ).mapNotNull { (t, label) -> counts.remove(t)?.let { "$it $label" } } +
+            counts.keys.filter { it.name in CHATTY }.mapNotNull { t -> counts.remove(t)?.let { "$it ${t.name}" } }
         return parts.joinToString(", ").ifEmpty { null }?.let { "last 5s: $it" }
     }
 }
