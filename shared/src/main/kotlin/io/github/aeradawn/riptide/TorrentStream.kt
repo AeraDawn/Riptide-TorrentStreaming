@@ -37,7 +37,18 @@ class TorrentStream(
     /** Once the whole file is on disk there's nothing to prioritise; reads skip all of it. */
     @Volatile private var completeCached = false
     @Volatile private var lastResume = 0L
-    private fun complete(): Boolean = completeCached || isComplete().also { if (it) completeCached = true }
+    @Volatile private var completeCheckedAt = 0L
+    /**
+     * Whether the whole file is here. Asked on every read, so the full check (one call into
+     * libtorrent per piece) runs at most once a second; once true it stays true.
+     */
+    private fun complete(): Boolean {
+        if (completeCached) return true
+        val now = System.currentTimeMillis()
+        if (now - completeCheckedAt < 1_000) return false
+        completeCheckedAt = now
+        return isComplete().also { if (it) completeCached = true }
+    }
     @Volatile private var released = false
     @Volatile var readPosition = 0L
         private set
@@ -121,6 +132,20 @@ class TorrentStream(
      * varies), so the window starts a little before the estimate and the first pieces get the
      * tightest deadlines. The player's own read moves it to the exact place moments later.
      */
+    /**
+     * [expect] off the caller's thread. Quick successive jumps (scrubbing, pressing skip
+     * repeatedly) only act on the latest one, in order, on one background thread.
+     */
+    fun expectSoon(fraction: Double) {
+        pendingExpect = fraction
+        expectRunner.execute {
+            val f = pendingExpect ?: return@execute
+            pendingExpect = null
+            runCatching { expect(f) }
+        }
+    }
+    @Volatile private var pendingExpect: Double? = null
+
     fun expect(fraction: Double) {
         if (released || !handle.isValid || complete()) return
         val estimate = (length * fraction.coerceIn(0.0, 1.0)).toLong()
@@ -217,6 +242,8 @@ class TorrentStream(
     }
 
     companion object {
+        /** Runs [expectSoon] jumps one at a time, for every stream. */
+        private val expectRunner = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "stream-expect").apply { isDaemon = true } }
         private const val HEAD_BYTES = 6L * 1024 * 1024
         private const val TAIL_BYTES = 2L * 1024 * 1024
     }
@@ -251,7 +278,6 @@ class TorrentStream(
         st == org.libtorrent4j.TorrentStatus.State.CHECKING_FILES || st == org.libtorrent4j.TorrentStatus.State.CHECKING_RESUME_DATA
     }.getOrDefault(false)
 
-    /** True once every piece of this file is downloaded. */
     /** One line for the verbose log: where reading is, and what's downloaded around it. */
     fun debugState(): String {
         if (released || !handle.isValid) return "stream $fileName: released"
@@ -265,6 +291,7 @@ class TorrentStream(
             "head=${(firstPiece..min(lastPiece, firstPiece + headPieces - 1)).count { handle.havePiece(it) }}/$headPieces tail=${handle.havePiece(lastPiece)} complete=$completeCached"
     }
 
+    /** True once every piece of this file is downloaded. */
     fun isComplete(): Boolean = completeCached || (!released && handle.isValid && (firstPiece..lastPiece).all { handle.havePiece(it) })
 
     /**

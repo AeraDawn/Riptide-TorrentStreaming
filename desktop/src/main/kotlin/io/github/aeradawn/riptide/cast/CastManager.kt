@@ -131,7 +131,7 @@ object CastManager {
         val id = java.util.UUID.randomUUID().toString().take(8)
         val dir = File(Platform.cacheDir, "hls/$id")
         val height = if (Settings.current.castQuality == "720") 720 else 1080
-        val c = VlcConverter(StreamServer.localUrlFor(media.stream), fromMs, dir, height, media.subtitleTrackId, media.audioTrackId)
+        val c = VlcConverter(StreamServer.localUrlFor(media.stream, lane = "convert"), fromMs, dir, height, media.subtitleTrackId, media.audioTrackId)
         c.onStatus = { status.value = it }
         converter = c
         step("Converting for ${device.name} (${height}p) from ${fromMs / 1000}s")
@@ -232,12 +232,17 @@ object CastManager {
             } else if (media != null) {
                 castJob?.cancel()
                 castJob = scope.launch {
+                    // Several quick skips in a row restart the conversion once, at the last one.
+                    kotlinx.coroutines.delay(600)
                     try { startConverted(s.device, media, ms) } catch (e: Exception) { _state.value = State.Failed(e.message ?: "Couldn't skip there.") }
                 }
             }
             return
         }
         positionMs.value = ms
+        // The TV reads the file directly: get the pieces at the new place coming now.
+        val dur = durationMs.value
+        if (dur > 0) media?.stream?.expectSoon(ms.toDouble() / dur)
         seekRemote(ms)
     }
 

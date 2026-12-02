@@ -1,0 +1,29 @@
+name: Stream check
+
+# Plays a real torrent through the streaming engine and the local stream server (see
+# StreamPlayTest): start, end, seeks, player + converter together, superseding, hot paths.
+on:
+  workflow_dispatch:
+    inputs:
+      torrent:
+        description: ".torrent URL to play (default: Sintel from WebTorrent)"
+        required: false
+
+jobs:
+  stream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Play a torrent
+        env:
+          STREAM_CHECK: "1"
+          STREAM_CHECK_TORRENT: ${{ inputs.torrent }}
+        run: |
+          chmod +x gradlew
+          ./gradlew -p desktop test --tests '*StreamPlayTest*' --console=plain

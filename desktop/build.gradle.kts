@@ -68,6 +68,9 @@ tasks.test {
     environment("SITE_CHECK_ONLY", System.getenv("SITE_CHECK_ONLY") ?: "")
     environment("SITE_CHECK_EXTRA", System.getenv("SITE_CHECK_EXTRA") ?: "")
     environment("SITE_CHECK_DUMP", System.getenv("SITE_CHECK_DUMP") ?: "")
+    environment("STREAM_CHECK", System.getenv("STREAM_CHECK") ?: "")
+    environment("STREAM_CHECK_TORRENT", System.getenv("STREAM_CHECK_TORRENT") ?: "")
+    if (System.getenv("STREAM_CHECK") == "1") testLogging.showStandardStreams = true
 }
 
 val libtorrent4j = "2.1.0-39"
@@ -100,6 +103,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
 
     testImplementation(kotlin("test"))
+    // For the live streaming test on Linux CI (stream-check.yml).
+    testImplementation("org.libtorrent4j:libtorrent4j-linux:$libtorrent4j")
 }
 
 // Pull libtorrent's Windows DLL out of its jar so the app can load it from its install folder.

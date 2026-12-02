@@ -612,13 +612,24 @@ object CastManager {
                 positionMs.value = ms
             } else if (media != null) {
                 step("Skipping to ${ms / 1000}s: converting from there…")
-                startConverted(s.device, media, ms)
+                // Several quick skips in a row restart the conversion once, at the last one.
+                positionMs.value = ms
+                seekRestart?.cancel()
+                seekRestart = main.launch {
+                    delay(600)
+                    if (_state.value is State.Casting) startConverted(s.device, media, ms)
+                }
             }
             return
         }
         positionMs.value = ms
+        // The TV reads the file directly: get the pieces at the new place coming now.
+        val dur = durationMs.value
+        if (dur > 0) lastMedia?.stream?.expectSoon(ms.toDouble() / dur)
         seekRemote(s.device.type, ms)
     }
+
+    private var seekRestart: kotlinx.coroutines.Job? = null
 
     private fun seekRemote(type: Type, ms: Long) {
         if (type == Type.CHROMECAST) {

@@ -36,8 +36,11 @@ object StreamServer {
         hlsId = null
     }
     private val pool = Executors.newCachedThreadPool()
-    /** Counts requests from this PC's player; see [handle]. */
-    private val localGeneration = java.util.concurrent.atomic.AtomicLong()
+    /**
+     * Counts requests from readers on this PC, one counter per reader ("lane"): the built-in
+     * player, and the TV converter (?lane=convert). See [handle].
+     */
+    private val localGenerations = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong>()
 
     fun start(): Int {
         server?.takeIf { !it.isClosed }?.let { return it.localPort }
@@ -70,10 +73,13 @@ object StreamServer {
         return "http://$ip:$port/v/${s.infoHash}/${s.fileIndex}/${enc(s.fileName)}"
     }
 
-    /** URL for the built-in player on this PC. */
-    fun localUrlFor(s: TorrentStream): String {
+    /**
+     * URL for a reader on this PC. The built-in player and the TV converter use different
+     * [lane]s, so a new request from one never cuts off the other.
+     */
+    fun localUrlFor(s: TorrentStream, lane: String = "player"): String {
         stream = s
-        return "http://127.0.0.1:${start()}/v/${s.infoHash}/${s.fileIndex}/${enc(s.fileName)}"
+        return "http://127.0.0.1:${start()}/v/${s.infoHash}/${s.fileIndex}/${enc(s.fileName)}" + if (lane != "player") "?lane=$lane" else ""
     }
 
     fun mimeFor(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
@@ -230,13 +236,15 @@ object StreamServer {
         TorrentEngine.debug("HTTP") { "$who ← ${header.lineSequence().first()} bytes $start-$end/$total" }
         if (method.equals("HEAD", ignoreCase = true)) return
 
-        // The app's own player (VLC, on this PC) reads through one connection at a time and opens
+        // A reader on this PC (the player, or the TV converter) reads through one connection at a time and opens
         // a new one to seek, without our side noticing the old one closed. Supersede the older
         // request so its thread stops waiting for pieces at the old position (and stops pulling
         // the download window back there).
         val local = socket.inetAddress.isLoopbackAddress
-        val generation = if (local) localGeneration.incrementAndGet() else 0L
-        fun superseded() = local && localGeneration.get() != generation
+        val lane = path.substringAfter("lane=", "player").substringBefore('&')
+        val counter = localGenerations.getOrPut(lane) { java.util.concurrent.atomic.AtomicLong() }
+        val generation = if (local) counter.incrementAndGet() else 0L
+        fun superseded() = local && counter.get() != generation
 
         s.seekTo(start)
         val began = System.currentTimeMillis()

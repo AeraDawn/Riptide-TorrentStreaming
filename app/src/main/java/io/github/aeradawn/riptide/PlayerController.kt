@@ -590,7 +590,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     fun seekTo(ms: Long) {
         // Ask for the pieces at the new place now, rather than when the player gets round to reading there.
         val dur = player.duration
-        if (dur > 0) stream?.let { st -> Thread { runCatching { st.expect(ms.toDouble() / dur) } }.start() }
+        if (dur > 0) stream?.expectSoon(ms.toDouble() / dur)
         player.seekTo(ms)
     }
 

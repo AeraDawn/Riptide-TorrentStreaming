@@ -306,8 +306,10 @@ class PlayerController {
         subtitle = null
         playbackState = PState.BUFFERING
         scope.launch {
-            val v = Library.dao.video(hash, index)
-            val m = v?.let { Library.dao.mediaNow(it.mediaId) }
+            // Database reads off the UI thread.
+            val v = withContext(Dispatchers.IO) { runCatching { Library.dao.video(hash, index) }.getOrNull() }
+            val m = v?.let { withContext(Dispatchers.IO) { runCatching { Library.dao.mediaNow(it.mediaId) }.getOrNull() } }
+            if (stream !== s) return@launch // another video was opened meanwhile
             video = v
             media = m
             title = m?.title ?: s.fileName
@@ -401,7 +403,7 @@ class PlayerController {
         polledTime = ms
         // Ask for the pieces at the new place now, rather than when VLC gets round to reading there.
         val dur = polledLength
-        if (dur > 0) stream?.let { st -> ioScope.launch { runCatching { st.expect(ms.toDouble() / dur) } } }
+        if (dur > 0) stream?.expectSoon(ms.toDouble() / dur)
         val token = ++seekToken
         vlc("seek $ms") {
             val seekable = mp.status().isSeekable
@@ -466,13 +468,16 @@ class PlayerController {
     }.getOrDefault(emptyList())
 
     fun select(option: TrackOption) {
-        if (option.type == TrackType.AUDIO) mp.audio().setTrack(option.id) else mp.subpictures().setTrack(option.id)
-        tracksVersion++
+        // On VLC's own thread: VLC can hold its lock for a while (e.g. while opening), which
+        // would freeze the window if called from it.
+        vlc("select track ${option.id}") {
+            if (option.type == TrackType.AUDIO) mp.audio().setTrack(option.id) else mp.subpictures().setTrack(option.id)
+            ui { tracksVersion++ }
+        }
     }
 
     fun subtitlesOff() {
-        mp.subpictures().setTrack(-1)
-        tracksVersion++
+        vlc("subtitles off") { mp.subpictures().setTrack(-1); ui { tracksVersion++ } }
     }
 
     val subtitlesDisabled: Boolean get() = selectedSubtitleId() == null
