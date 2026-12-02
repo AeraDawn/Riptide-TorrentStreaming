@@ -358,7 +358,9 @@ object TorrentEngine {
         th.resume()
         // Ask the trackers for peers straight away when it's new or has none. Re-announcing on
         // every episode change would hammer private trackers (they rate-limit announces).
-        if (isNew || runCatching { th.status().numPeers() }.getOrDefault(0) == 0) runCatching { th.forceReannounce() }
+        // Private trackers only on first add: they enforce a minimum announce interval, and
+        // forcing one each time a stream reopens can count against the account.
+        if (isNew || (!restricted && runCatching { th.status().numPeers() }.getOrDefault(0) == 0)) runCatching { th.forceReannounce() }
         if (!restricted && (isNew || runCatching { th.status().numPeers() }.getOrDefault(0) < 10)) runCatching { th.javaClass.methods.firstOrNull { it.name == "forceDHTAnnounce" && it.parameterCount == 0 }?.invoke(th) }
         managed[hash] = th
         return th
