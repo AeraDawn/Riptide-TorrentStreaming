@@ -3,6 +3,9 @@ name: Stream check
 # Plays a real torrent through the streaming engine and the local stream server (see
 # StreamPlayTest): start, end, seeks, player + converter together, superseding, hot paths.
 on:
+  # (workflow_dispatch only works once this file is on main; until then push to stream-check.)
+  push:
+    branches: [stream-check]
   workflow_dispatch:
     inputs:
       torrent:
