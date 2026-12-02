@@ -13,6 +13,11 @@
 
 Downloads: [latest release](https://github.com/AeraDawn/Riptide-TorrentStreaming/releases/latest) (`.apk` for Android, `.msi` or portable `.zip` for Windows).
 
+Beta: the newest changes, before they reach the stable app, are on the
+[releases page](https://github.com/AeraDawn/Riptide-TorrentStreaming/releases) as **Pre-release** "Riptide Beta N"
+(`Riptide-Beta.apk`, `Riptide-Beta-Setup.msi`). The beta installs alongside the stable app, shows a **B** on its
+icon, and updates only to newer betas.
+
 ## Features
 
 - **Library:** torrents are organised into shows and films with posters, episode lists, watched state and resume points.

@@ -16,7 +16,7 @@ import java.io.File
  * cache (only on Wi-Fi unless you ask), keeps just that one APK, and hands it to the installer.
  */
 object Updater {
-    private const val ASSET = "Riptide.apk"
+    private val ASSET = if (BuildChannel.BETA) "Riptide-Beta.apk" else "Riptide.apk"
     private const val CHECK_EVERY_MS = 6 * 60 * 60 * 1000L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var running = false

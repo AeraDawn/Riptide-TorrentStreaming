@@ -26,7 +26,7 @@ import java.util.zip.ZipFile
  */
 object Updater {
     private const val MANIFEST = "Riptide-update.json"
-    private const val MSI = "Riptide-Setup.msi"
+    private val MSI = if (BuildChannel.BETA) "Riptide-Beta-Setup.msi" else "Riptide-Setup.msi"
     private const val CHECK_EVERY_MS = 6 * 60 * 60 * 1000L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs = Preferences.userRoot().node("riptide/updates")

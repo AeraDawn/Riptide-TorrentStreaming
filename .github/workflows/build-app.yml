@@ -13,6 +13,8 @@ env:
   # Read by both Gradle builds: beta builds get their own app id, name, icon and update feed.
   RIPTIDE_CHANNEL: ${{ inputs.channel }}
   TAG: ${{ inputs.channel == 'beta' && 'beta-' || 'build-' }}${{ github.run_number }}
+  # Download names: the beta's files say so (Riptide-Beta.apk, Riptide-Beta-Setup.msi, …).
+  FILES: ${{ inputs.channel == 'beta' && 'Riptide-Beta' || 'Riptide' }}
 
 jobs:
   build:
@@ -65,7 +67,7 @@ jobs:
 
       - name: Rename APK
         run: |
-          cp "${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/app-release.apk" Riptide.apk
+          cp "${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/app-release.apk" "$FILES.apk"
           echo "APP_VERSION=$(cat "${{ env.PROJECT_DIR }}/.riptide-version")" >> $GITHUB_ENV
 
       # Publishes the APK as a release so you can download it straight to your phone
@@ -76,7 +78,7 @@ jobs:
           name: ${{ inputs.channel == 'beta' && format('Riptide Beta {0}', github.run_number) || format('Riptide {0}', env.APP_VERSION) }}
           prerelease: ${{ inputs.channel == 'beta' }}
           target_commitish: ${{ github.sha }}
-          files: Riptide.apk
+          files: ${{ env.FILES }}.apk
 
   # The check-over (scripts/check.sh): repo hygiene, code checks, unit tests, both apps compile.
   test:
@@ -156,7 +158,7 @@ jobs:
           $msi = Get-ChildItem desktop/build/compose/binaries/main/msi/*.msi | Select-Object -First 1
           # "Riptide" or "Riptide Beta"
           $appDir = (Get-ChildItem desktop/build/compose/binaries/main/app -Directory | Select-Object -First 1).FullName
-          Copy-Item $msi.FullName Riptide-Setup.msi
+          Copy-Item $msi.FullName "$env:FILES-Setup.msi"
           # In-place updates: a manifest of every file (size + SHA-256) and the app split into
           # parts that change at different rates, so an update downloads only the parts that changed.
           $root = (Resolve-Path $appDir).Path
@@ -180,8 +182,8 @@ jobs:
           }
           @{ build = ${{ github.run_number }}; files = @($files) } | ConvertTo-Json -Depth 4 -Compress | Out-File -Encoding utf8NoBOM Riptide-update.json
           Get-ChildItem Riptide-update-*.zip, Riptide-update.json | Format-Table Name, Length
-          Compress-Archive -Path $appDir -DestinationPath Riptide-Windows-portable.zip
-          Get-ChildItem Riptide-Setup.msi, Riptide-Windows-portable.zip | Format-Table Name, Length
+          Compress-Archive -Path $appDir -DestinationPath "$env:FILES-Windows-portable.zip"
+          Get-ChildItem "$env:FILES-Setup.msi", "$env:FILES-Windows-portable.zip" | Format-Table Name, Length
           $v = (Get-Content .riptide-version -ErrorAction SilentlyContinue)
           if (-not $v) { $v = "build ${{ github.run_number }}" }
           "APP_VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
@@ -194,8 +196,8 @@ jobs:
           prerelease: ${{ inputs.channel == 'beta' }}
           target_commitish: ${{ github.sha }}
           files: |
-            Riptide-Setup.msi
-            Riptide-Windows-portable.zip
+            ${{ env.FILES }}-Setup.msi
+            ${{ env.FILES }}-Windows-portable.zip
             Riptide-update.json
             Riptide-update-app.zip
             Riptide-update-vlc.zip
