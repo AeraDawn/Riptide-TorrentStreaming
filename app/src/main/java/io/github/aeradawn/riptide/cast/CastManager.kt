@@ -654,6 +654,41 @@ object CastManager {
         return pos
     }
 
+    /** For the beta self-test: cast to its pretend AirPlay TV through the code above. */
+    fun testControl(context: Context): io.github.aeradawn.riptide.CastControl = object : io.github.aeradawn.riptide.CastControl {
+        private val id = "airplay:selftest"
+        override fun start(host: String, port: Int, stream: io.github.aeradawn.riptide.TorrentStream, title: String, durationMs: Long, startMs: Long, subtitleFile: java.io.File?, convert: Boolean): Boolean {
+            val url = StreamServer.urlFor(context, stream) ?: run {
+                _state.value = State.Failed("Casting needs Wi-Fi (no network address to serve the video from)")
+                return false
+            }
+            val device = Device(id, "Self-test TV", Type.AIRPLAY, "Riptide self-test")
+            val media = Media(
+                url, StreamServer.mimeFor(stream.fileName), title, null, null, startMs, durationMs, stream, stream.fileName,
+                subtitles = subtitleFile?.let { SubtitlePick(null, "en", "Self-test", 0, file = it.absolutePath) },
+            )
+            main.launch {
+                airplayHosts[id] = host to port
+                val before = Settings.current.castConvert
+                if (convert && subtitleFile == null && before != "ALWAYS") Settings.update(Settings.current.copy(castConvert = "ALWAYS"))
+                try { cast(context, device, media) } finally {
+                    if (Settings.current.castConvert != before) Settings.update(Settings.current.copy(castConvert = before))
+                }
+            }
+            return true
+        }
+        override val state: String get() = when (val s = _state.value) {
+            State.Idle -> "idle"
+            is State.Connecting -> "connecting"
+            is State.Casting -> if (s.converting) "casting converted" else "casting"
+            is State.Failed -> "failed: ${s.message}"
+        }
+        override val positionMs: Long get() = this@CastManager.positionMs.value
+        override fun seekTo(ms: Long) { main.launch { this@CastManager.seekTo(ms) } }
+        override fun setPlaying(on: Boolean) { main.launch { if (playing.value != on) togglePlay() } }
+        override fun stop() { main.launch { this@CastManager.stop(); airplayHosts.remove(id); _state.value = State.Idle } }
+    }
+
     fun dismissError() {
         if (_state.value is State.Failed) _state.value = State.Idle
     }

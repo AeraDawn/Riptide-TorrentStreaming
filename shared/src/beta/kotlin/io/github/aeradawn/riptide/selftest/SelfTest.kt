@@ -303,6 +303,8 @@ object SelfTest {
                 check(Platform.testConvert(s, 30_000, 40_000)) { "no converted video came out" }
                 "converted segments ready"
             }
+
+            testCasting(case, p, full = case === cases.first())
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -318,6 +320,72 @@ object SelfTest {
             }
             add(Line("  Closed and cleaned up", true))
         } }
+    }
+
+    /**
+     * Casting to the pretend AirPlay TV through the app's real casting code: directly (the TV
+     * fetches the file), and converted with subtitles burned in (the TV fetches the playlist and
+     * segments; a hidden player plays one). [full] adds pause/play, seeking and a seek past the
+     * converted part, which restarts the conversion.
+     */
+    private suspend fun testCasting(case: Case, p: io.github.aeradawn.riptide.PlayerProbe, full: Boolean) {
+        val control = TestHooks.cast ?: run { add(Line("  Casting", false, "casting isn't available in this build")); return }
+        val s = p.stream ?: return
+        val dur = p.durationMs.takeIf { it > 0 } ?: return
+        val tv = PretendTv().apply { durationSec = dur / 1000.0 }
+        fun problems() = tv.checks.filter { it.startsWith("!") }
+        suspend fun awaitState(want: String) {
+            while (true) {
+                val st = control.state
+                if (st == want) return
+                if (st.startsWith("failed")) error(st.removePrefix("failed: "))
+                delay(250)
+            }
+        }
+        try {
+            if (full) step("  Cast directly to a pretend AirPlay TV", 40) {
+                check(control.start("127.0.0.1", tv.port, s, case.label, dur, (dur * 0.2).toLong(), null, convert = false)) { control.state }
+                awaitState("casting")
+                waitFor("tv fetched") { tv.checks.size >= 2 || problems().isNotEmpty() }
+                check(problems().isEmpty()) { problems().first().removePrefix("! ") }
+                val t0 = control.positionMs
+                waitFor("position") { control.positionMs > t0 + 1_500 }
+                control.seekTo((dur * 0.6).toLong())
+                waitFor("scrub") { tv.commands.any { it.startsWith("scrub") } }
+                control.setPlaying(false)
+                waitFor("pause") { "rate 0" in tv.commands }
+                control.setPlaying(true)
+                waitFor("play") { "rate 1" in tv.commands }
+                control.stop()
+                waitFor("stop") { "stop" in tv.commands }
+                "the TV read the file (${tv.checks.joinToString("; ")}); position came back; seek, pause, play and stop reached it"
+            }
+            tv.checks.clear(); tv.commands.clear()
+            delay(500)
+            step("  Cast converted, subtitles burned in", 60) {
+                check(control.start("127.0.0.1", tv.port, s, case.label, dur, (dur * 0.25).toLong(), testSubtitles(), convert = true)) { control.state }
+                awaitState("casting converted")
+                waitFor("segments") { tv.segmentsOk >= 2 || problems().isNotEmpty() }
+                check(problems().isEmpty()) { problems().first().removePrefix("! ") }
+                val played = tv.firstSegmentUrl?.let { Platform.testPlayable(it, 12_000) }
+                check(played != false) { "a player couldn't play the converted video" }
+                "${tv.segmentsOk} segments checked" + when (played) { true -> ", one played back"; else -> "" } + " (${tv.checks.first()})"
+            }
+            if (full) step("  Seek while casting converted", 60) {
+                val plays = tv.commands.count { it.startsWith("play") }
+                control.seekTo((dur * 0.7).toLong())
+                waitFor("new stream") { tv.commands.count { it.startsWith("play") } > plays }
+                waitFor("segments") { tv.segmentsOk >= 1 || problems().isNotEmpty() }
+                check(problems().isEmpty()) { problems().first().removePrefix("! ") }
+                "conversion restarted at 70% and the TV was sent the new stream"
+            }
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching { control.stop() }
+                delay(500)
+                tv.close()
+            }
+        }
     }
 
     /** An .srt with a line every 4 seconds for 3 hours. */
@@ -393,7 +461,7 @@ internal fun SelfTestSettings() {
     var confirm by remember { mutableStateOf(false) }
     val show by SelfTest.showResults.collectAsState()
     Group("Self-test (beta)") {
-        Hint("Plays two public-domain films with large swarms (Night of the Living Dead, Charade) through search, peers, playback, subtitles, seeking, the watched rule and TV conversion, then opens every screen. Mutes the sound while it runs and leaves nothing in your library. Takes up to 5 minutes and uses a few hundred MB of data. Closing the player stops it.")
+        Hint("Plays two public-domain films with large swarms (Night of the Living Dead, Charade) through search, peers, playback, subtitles, seeking, the watched rule, TV conversion and casting to a pretend AirPlay TV, then opens every screen. Mutes the sound while it runs and leaves nothing in your library. Takes up to 5 minutes and uses a few hundred MB of data. Closing the player stops it.")
         GhostButton(if (running) "Self-test running…" else "Run the self-test", modifier = Modifier.fillMaxWidth()) {
             if (running || finished) SelfTest.showResults.value = true else confirm = true
         }

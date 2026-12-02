@@ -10,6 +10,9 @@ object TestHooks {
     /** The player on screen, while one is open. */
     @Volatile var player: PlayerProbe? = null
 
+    /** Casting, for the self-test's pretend TV (set by each platform's cast code). */
+    @Volatile var cast: CastControl? = null
+
     /** Keeps the player silent while the self-test runs. */
     @Volatile var muted = false
 
@@ -43,4 +46,20 @@ interface PlayerProbe {
     fun loadSubtitleFile(file: java.io.File)
     /** Close the player and forget anything it saved for this video. */
     fun close()
+}
+
+/** Lets the self-test cast to its pretend AirPlay TV through the real casting code. */
+interface CastControl {
+    /**
+     * Cast [stream] to the AirPlay receiver at [host]:[port]. [subtitleFile] is burned into the
+     * picture (Android); [convert] forces conversion even when the TV could play the file.
+     * False (with a reason in [state]) when it can't start, e.g. no Wi-Fi.
+     */
+    fun start(host: String, port: Int, stream: TorrentStream, title: String, durationMs: Long, startMs: Long, subtitleFile: java.io.File?, convert: Boolean): Boolean
+    /** "idle", "connecting", "casting", "casting converted", or "failed: why". */
+    val state: String
+    val positionMs: Long
+    fun seekTo(ms: Long)
+    fun setPlaying(on: Boolean)
+    fun stop()
 }

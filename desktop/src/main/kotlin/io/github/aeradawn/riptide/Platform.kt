@@ -73,6 +73,10 @@ object Platform {
         get() = if (TestHooks.muted) 0f else 1f
         set(v) { TestHooks.muted = v <= 0f }
 
+    /** Beta self-test: Windows has no hidden player for this; the segment checks stand in. */
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun testPlayable(url: String, timeoutMs: Long): Boolean? = null
+
     /**
      * Beta self-test: convert [stream] for a TV (no TV needed) from [fromMs] until the first
      * segments are ready; true if they were. Cleans up after itself.

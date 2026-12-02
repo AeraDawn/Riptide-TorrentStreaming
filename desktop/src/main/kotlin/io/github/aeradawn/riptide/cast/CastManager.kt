@@ -50,6 +50,8 @@ object CastManager {
         /** VLC ids of the subtitle / audio tracks chosen in the player (null = off / default). */
         val subtitleTrackId: Int? = null,
         val audioTrackId: Int? = null,
+        /** Convert even if the TV could play the file (the self-test). */
+        val forceConvert: Boolean = false,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -74,6 +76,31 @@ object CastManager {
     private var lastMedia: Media? = null
     private var pollJob: Job? = null
     private var castJob: Job? = null
+
+    /** For the beta self-test: cast to its pretend AirPlay TV through the code here. */
+    val testControl: io.github.aeradawn.riptide.CastControl = object : io.github.aeradawn.riptide.CastControl {
+        private val id = "airplay:selftest"
+        override fun start(host: String, port: Int, stream: TorrentStream, title: String, durationMs: Long, startMs: Long, subtitleFile: File?, convert: Boolean): Boolean {
+            Discovery.found.value = Discovery.found.value + (id to Discovery.Found(id, "Self-test TV", Type.AIRPLAY, host, port, "Riptide self-test"))
+            // (Burned-in subtitles on Windows come from the player's VLC track, which the test's
+            // subtitle file isn't part of; conversion is tested without them here.)
+            cast(Device(id, "Self-test TV", Type.AIRPLAY, "Riptide self-test"), Media(title, null, null, startMs, durationMs, stream, stream.fileName, forceConvert = convert || subtitleFile != null))
+            return true
+        }
+        override val state: String get() = when (val s = _state.value) {
+            State.Idle -> "idle"
+            is State.Connecting -> "connecting"
+            is State.Casting -> if (s.converting) "casting converted" else "casting"
+            is State.Failed -> "failed: ${s.message}"
+        }
+        override val positionMs: Long get() = this@CastManager.positionMs.value
+        override fun seekTo(ms: Long) = this@CastManager.seekTo(ms)
+        override fun setPlaying(on: Boolean) { if (playing.value != on) togglePlay() }
+        override fun stop() {
+            this@CastManager.stop()
+            Discovery.found.value = Discovery.found.value - id
+        }
+    }
 
     fun startDiscovery() = Discovery.start()
     fun stopDiscovery() { if (_state.value is State.Idle || _state.value is State.Failed) Discovery.stop() }
@@ -100,7 +127,7 @@ object CastManager {
         _state.value = State.Connecting(device)
         castJob = scope.launch {
             try {
-                if (needsConversion(device.type, media.fileName, media.subtitleTrackId != null)) startConverted(device, media, media.startMs)
+                if (media.forceConvert || needsConversion(device.type, media.fileName, media.subtitleTrackId != null)) startConverted(device, media, media.startMs)
                 else castDirect(device, media)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

@@ -97,6 +97,28 @@ object Platform {
         }
     }
 
+    /**
+     * Beta self-test: play [url] (a converted TV segment) silently for a moment in a hidden
+     * player; true once it has played past 1.5 s, false on an error, null if it couldn't tell.
+     */
+    suspend fun testPlayable(url: String, timeoutMs: Long): Boolean? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+        val p = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
+        try {
+            p.volume = 0f
+            p.setMediaItem(androidx.media3.common.MediaItem.fromUri(url))
+            p.prepare()
+            p.play()
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+                while (true) {
+                    if (p.playerError != null) return@withTimeoutOrNull false
+                    if (p.currentPosition > 1_500) return@withTimeoutOrNull true
+                    kotlinx.coroutines.delay(200)
+                }
+                @Suppress("UNREACHABLE_CODE") null
+            }
+        } finally { p.release() }
+    }
+
     /** Puts text on the clipboard and says so. */
     fun copy(text: String) {
         val cm = context.getSystemService(android.content.ClipboardManager::class.java)

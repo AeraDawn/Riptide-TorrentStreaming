@@ -125,6 +125,7 @@ fun main(args: Array<String>) {
     io.github.aeradawn.riptide.sync.SyncManager.init()
     if (Settings.current.autoMatch) Library.matchAllPending(onlyNew = true)
     TorrentEngine.init()
+    if (BuildChannel.BETA) TestHooks.cast = io.github.aeradawn.riptide.cast.CastManager.testControl
     Updater.onLaunch()
     TorrentEngine.note("APP", "Riptide ${io.github.aeradawn.riptide.ui.AppVersion.name.ifBlank { "dev" }} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}, ${Runtime.getRuntime().availableProcessors()} CPUs${if (Settings.current.verboseLog) ", verbose log on" else ""}")
     VerboseLog.watchUiThread({ javax.swing.SwingUtilities.invokeLater(it) }) {
