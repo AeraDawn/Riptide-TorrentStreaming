@@ -118,6 +118,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        // Android may end the app while it's out of sight: keep resume data and the DHT table.
+        Thread { TorrentEngine.saveState() }.start()
         // Recolour the launcher icon to the current theme while the app is out of sight.
         AppIcon.apply(applicationContext)
     }

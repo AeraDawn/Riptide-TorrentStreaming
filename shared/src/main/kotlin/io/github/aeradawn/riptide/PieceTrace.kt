@@ -28,9 +28,6 @@ internal object PieceTrace {
         "DHT_OUTGOING_GET_PEERS", "DHT_GET_PEERS", "DHT_REPLY", "DHT_ANNOUNCE", "DHT_STATS")
     private val pieces = ConcurrentHashMap<String, Piece>()
     private val counts = ConcurrentHashMap<AlertType, Int>()
-    private val pieceRe = Regex("""piece: (\d+)""")
-    private val peerRe = Regex("""peer (\S+)""")
-    private val blockRe = Regex("""block: (\d+)""")
 
     /** Blocks are read early only this long after arriving (libtorrent writes them a moment later). */
     // block_finished_alert is posted once the block has been written (libtorrent 2.1's source),
@@ -55,9 +52,16 @@ internal object PieceTrace {
                 return false
             }
         }
-        val msg = runCatching { alert.message() }.getOrNull() ?: return true
-        val piece = pieceRe.find(msg)?.groupValues?.get(1) ?: return type != AlertType.BLOCK_TIMEOUT
-        val peer = peerRe.find(msg)?.groupValues?.get(1) ?: "?"
+        // Read the alert's fields directly: formatting each block's message and searching it
+        // was the costliest part of ~600 alerts a second at 5 MB/s.
+        val (piece, block) = when (alert) {
+            is org.libtorrent4j.alerts.BlockFinishedAlert -> alert.pieceIndex() to alert.blockIndex()
+            is org.libtorrent4j.alerts.BlockDownloadingAlert -> alert.pieceIndex() to alert.blockIndex()
+            is org.libtorrent4j.alerts.BlockTimeoutAlert -> alert.pieceIndex() to alert.blockIndex()
+            is org.libtorrent4j.alerts.RequestDroppedAlert -> alert.getPieceIndex() to alert.getBlockIndex()
+            else -> return type != AlertType.BLOCK_TIMEOUT
+        }
+        val peer = runCatching { (alert as org.libtorrent4j.alerts.PeerAlert<*>).endpoint().toString().removePrefix("tcp://") }.getOrDefault("?")
         val hash = hashOf(alert) ?: return true
         val p = pieces.getOrPut("$hash:$piece") { Piece(System.currentTimeMillis()) }
         synchronized(p) {
@@ -68,7 +72,7 @@ internal object PieceTrace {
                 AlertType.BLOCK_DOWNLOADING -> { p.asked.merge(peer, 1, Int::plus); p.firstAsked.putIfAbsent(peer, System.currentTimeMillis()) }
                 AlertType.BLOCK_FINISHED -> {
                     p.got.merge(peer, 1, Int::plus)
-                    blockRe.find(msg)?.groupValues?.get(1)?.toIntOrNull()?.let { p.blocks[it] = System.currentTimeMillis() }
+                    p.blocks[block] = System.currentTimeMillis()
                 }
                 else -> p.timeouts++
             }
@@ -80,9 +84,11 @@ internal object PieceTrace {
     /** The PIECE_FINISHED line with the piece's tally, or null for any other alert. */
     fun finishedLine(alert: Alert<*>, type: AlertType): String? {
         if (type != AlertType.PIECE_FINISHED) return null
-        val msg = runCatching { alert.message() }.getOrDefault("")
-        val piece = pieceRe.find(msg)?.groupValues?.get(1) ?: return null
+        val piece = runCatching { (alert as org.libtorrent4j.alerts.PieceFinishedAlert).pieceIndex() }.getOrNull() ?: return null
         val hash = hashOf(alert) ?: return null
+        // Without verbose logging only the tally is dropped; the text is never needed.
+        if (!TorrentEngine.verbose) { pieces.remove("$hash:$piece"); return null }
+        val msg = runCatching { alert.message() }.getOrDefault("")
         val p = pieces.remove("$hash:$piece") ?: return msg
         return "$msg in ${System.currentTimeMillis() - p.started}ms; ${tally(p)}"
     }

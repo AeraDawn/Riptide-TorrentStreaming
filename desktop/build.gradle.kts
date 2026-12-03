@@ -79,7 +79,8 @@ tasks.test {
     if (System.getenv("STREAM_CHECK") == "1") testLogging.showStandardStreams = true
 }
 
-val libtorrent4j = "2.1.0-39"
+// Riptide's build of libtorrent4j 2.1.0-39 (see settings.gradle.kts).
+val libtorrent4j = "2.1.0-39-riptide.1"
 
 dependencies {
     // Community torrent-site definitions (YAML) and the HTML they're read with.
@@ -110,7 +111,7 @@ dependencies {
 
     testImplementation(kotlin("test"))
     // For the live streaming test on Linux CI (stream-check.yml).
-    testImplementation("org.libtorrent4j:libtorrent4j-linux:$libtorrent4j")
+    testImplementation("org.libtorrent4j:libtorrent4j-linux:2.1.0-39") // stock: no block requests on Linux
 }
 
 // Pull libtorrent's Windows DLL out of its jar so the app can load it from its install folder.

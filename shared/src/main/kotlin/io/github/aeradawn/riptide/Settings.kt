@@ -74,6 +74,8 @@ data class AppSettings(
     val showRatings: Boolean = true,
     /** Show pages with several seasons: LIST (season cards) or TABS (chips above the episodes). */
     val seasonStyle: String = "LIST",
+    /** Opening a title's page gets its next episode's torrent moving (peers, first pieces). */
+    val warmUp: Boolean = true,
     /** Show pages list the episodes and seasons no torrent has, and ones still to air, greyed out. */
     val showMissingEpisodes: Boolean = true,
     /** The player's look (ui/Looks.kt PlayerLook as JSON; empty = Modern). */
@@ -82,6 +84,14 @@ data class AppSettings(
     val homeLook: String = "",
     /** Read a piece's finished blocks before the whole piece is in (faster starts and seeks). */
     val partialPieces: Boolean = true,
+    /** Ask the fastest peers directly for the blocks the player is waiting on. */
+    val blockRequests: Boolean = true,
+    /** Save libtorrent's resume data, so cached files aren't checked again at each launch. */
+    val resumeData: Boolean = true,
+    /** Keep the torrent that fetched a magnet's metadata (and its peers) for playback. */
+    val keepMagnetPeers: Boolean = true,
+    /** Add WebTorrent trackers to public torrents, to reach browser (WebRTC) peers. */
+    val webPeers: Boolean = true,
     /** Remember each torrent's fastest peers and connect to them first next time. */
     val rememberPeers: Boolean = true,
     /** Download the start and end of upcoming episodes: OFF, EPISODES (next [prepareCount]), SEASON or SHOW. */
@@ -293,9 +303,9 @@ data class AppSettings(
         put("searchDisabled", searchDisabled); put("searchVideoOnly", searchVideoOnly); put("searchMinSeeders", searchMinSeeders)
         put("searchSites", searchSites)
         put("gridSize", gridSize); put("showContinueWatching", showContinueWatching)
-        put("showRatings", showRatings); put("seasonStyle", seasonStyle); put("showMissingEpisodes", showMissingEpisodes)
+        put("showRatings", showRatings); put("seasonStyle", seasonStyle); put("showMissingEpisodes", showMissingEpisodes); put("warmUp", warmUp)
         put("playerLook", playerLook); put("homeLook", homeLook)
-        put("partialPieces", partialPieces); put("rememberPeers", rememberPeers); put("prepareAhead", prepareAhead); put("prepareCount", prepareCount)
+        put("partialPieces", partialPieces); put("blockRequests", blockRequests); put("resumeData", resumeData); put("keepMagnetPeers", keepMagnetPeers); put("webPeers", webPeers); put("rememberPeers", rememberPeers); put("prepareAhead", prepareAhead); put("prepareCount", prepareCount)
         put("combinedLibrary", combinedLibrary)
         put("animeCategory", animeCategory); put("animeJapaneseTitle", animeJapaneseTitle)
         put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("upNextAtCredits", upNextAtCredits); put("resumeMode", resumeMode)
@@ -367,8 +377,13 @@ data class AppSettings(
                 showRatings = j.optBoolean("showRatings", d.showRatings),
                 seasonStyle = j.optString("seasonStyle", d.seasonStyle),
                 showMissingEpisodes = j.optBoolean("showMissingEpisodes", d.showMissingEpisodes),
+                warmUp = j.optBoolean("warmUp", d.warmUp),
                 playerLook = j.optString("playerLook", d.playerLook),
                 partialPieces = j.optBoolean("partialPieces", d.partialPieces),
+                blockRequests = j.optBoolean("blockRequests", d.blockRequests),
+                resumeData = j.optBoolean("resumeData", d.resumeData),
+                keepMagnetPeers = j.optBoolean("keepMagnetPeers", d.keepMagnetPeers),
+                webPeers = j.optBoolean("webPeers", d.webPeers),
                 rememberPeers = j.optBoolean("rememberPeers", d.rememberPeers),
                 prepareAhead = j.optString("prepareAhead", d.prepareAhead),
                 prepareCount = j.optInt("prepareCount", d.prepareCount),

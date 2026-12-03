@@ -176,6 +176,8 @@ fun DetailsScreen(
     var seasonToClear by remember { mutableStateOf<Int?>(null) }
     BackHandler(enabled = seasonList && openSeason != null) { openSeason = null }
     val upNext = remember(videos) { pickUpNext(m, videos) }
+    // Get the swarm for what you'll most likely play moving before you press play.
+    LaunchedEffect(upNext?.infoHash, upNext?.fileIndex) { upNext?.let { io.github.aeradawn.riptide.TorrentEngine.warmUp(it.infoHash, it.fileIndex) } }
     LaunchedEffect(seasons, upNext) { if (season == null || season !in seasons) season = upNext?.season ?: seasons.firstOrNull() }
 
     /** One row of a season: an episode you have, or a missing / upcoming one (greyed). */

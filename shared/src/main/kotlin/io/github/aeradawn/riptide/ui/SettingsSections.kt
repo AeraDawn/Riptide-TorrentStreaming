@@ -263,10 +263,35 @@ internal fun StreamingSettings(d: SettingsDraft) {
     }
     Group("Faster starts and seeks") {
         Toggle(
+            "Warm up when a title opens",
+            "Opening a show's or film's page connects to the peers of what you'd play next and fetches its first pieces, so pressing play doesn't wait for the swarm to wake up. Downloads up to a few pieces per title opened (a few MB, more for torrents with big pieces).",
+            s.warmUp,
+        ) { s = s.copy(warmUp = it) }
+        Toggle(
             "Play pieces as they arrive",
             "Plays the parts of a piece already downloaded instead of waiting for all of it. Much faster with torrents that use big pieces; a rare bad block from a peer can show as a brief glitch.",
             s.partialPieces,
         ) { s = s.copy(partialPieces = it) }
+        Toggle(
+            "Ask peers for what's playing",
+            "When the player is waiting, asks the fastest peers for exactly the parts it needs next instead of letting them send a piece from its start. Mostly helps starting and seeking in torrents with big pieces.",
+            s.blockRequests,
+        ) { s = s.copy(blockRequests = it) }
+        Toggle(
+            "Skip re-checking downloaded files",
+            "Remembers what's already downloaded, so torrents you've watched from start straight away after the app restarts instead of checking every piece on disk first.",
+            s.resumeData,
+        ) { s = s.copy(resumeData = it) }
+        Toggle(
+            "Keep magnet peers",
+            "The peers found while reading a magnet link's file list stay connected for playback, instead of being dropped and searched for again.",
+            s.keepMagnetPeers,
+        ) { s = s.copy(keepMagnetPeers = it) }
+        Toggle(
+            "Browser peers (WebTorrent)",
+            "Adds WebTorrent trackers to public torrents, so Riptide can also download from people sharing in a web browser. Never used for private trackers.",
+            s.webPeers,
+        ) { s = s.copy(webPeers = it) }
         Toggle(
             "Remember fast peers",
             "Notes which peers send each torrent's data fastest and connects to them first next time, before trackers answer. Kept encrypted on this ${io.github.aeradawn.riptide.Platform.deviceName}.",

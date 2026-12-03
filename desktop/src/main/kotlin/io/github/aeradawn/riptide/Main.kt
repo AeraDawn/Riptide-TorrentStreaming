@@ -143,6 +143,8 @@ fun main(args: Array<String>) {
             onCloseRequest = {
                 Updater.applyOnExit() // a downloaded update goes in once the app has closed
                 CrashLog.cleanExit()
+                // Resume data arrives by alert: give libtorrent a moment to answer before halting.
+                runCatching { TorrentEngine.saveState(); Thread.sleep(800) }
                 exitApplication()
                 Runtime.getRuntime().halt(0) // libtorrent/VLC threads shouldn't hold the process open
             },

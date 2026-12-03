@@ -310,6 +310,8 @@ class TorrentStream(
                 handle.prioritizePieces(prios)
                 focusApplied = prios.copyOf()
                 focused = true
+                // While the player waits (starting, after a seek): more peers for this torrent.
+                TorrentEngine.boostConnections(handle, true)
                 focusAround = around
                 watchFocus()
                 TorrentEngine.debug("STREAM") { "focus on pieces $around..${keepNear.last} (rest of $fileName paused)" }
@@ -327,6 +329,7 @@ class TorrentStream(
                 unfocused = null
                 focusApplied = null
                 focused = false
+                TorrentEngine.boostConnections(handle, false)
                 TorrentEngine.debug("STREAM") { "focus lifted; $fileName downloads in the background again" }
             }
         }.onFailure { TorrentEngine.debug("STREAM") { "focus change failed: $it" } }
@@ -395,7 +398,7 @@ class TorrentStream(
                 // all of one to read its first few KB (21 s to start, 20 s to seek).
                 val inPiece = fileOffset + position - piece.toLong() * pieceLength
                 val early = if (Settings.current.partialPieces) ({ readyInPiece(piece, inPiece) > 0 }) else null
-                TorrentEngine.awaitPiece(handle, piece, early) { isClosed() || released }
+                TorrentEngine.awaitPiece(handle, piece, early, fromBlock = (inPiece / (16 * 1024)).toInt()) { isClosed() || released }
                 if (!handle.havePiece(piece)) {
                     val ready = readyInPiece(piece, inPiece)
                     if (ready > 0) {
