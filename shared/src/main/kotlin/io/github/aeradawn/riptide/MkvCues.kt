@@ -3,7 +3,6 @@ package io.github.aeradawn.riptide
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Some MKV files have no seek index (no "Cues"), so players can only play them from the start:
@@ -24,7 +23,9 @@ object MkvCues {
         val extra get() = cues.size.toLong()
     }
 
-    private val cache = ConcurrentHashMap<String, Patch?>()
+    // A plain map behind a lock: "no patch needed" is stored as null, which ConcurrentHashMap
+    // refuses (it threw a NullPointerException the second time a complete MKV was opened).
+    private val cache = java.util.Collections.synchronizedMap(HashMap<String, Patch?>())
 
     private const val ID_SEGMENT = 0x18538067L
     private const val ID_SEEKHEAD = 0x114D9B74L
