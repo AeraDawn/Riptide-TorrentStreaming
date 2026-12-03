@@ -15,11 +15,14 @@ object Favorites {
 
     fun keyOf(m: MediaEntity): String = m.imdbId?.let { "imdb:$it" } ?: "id:${m.id}"
 
-    fun isFavorite(m: MediaEntity, keys: Set<String> = _keys.value) = keyOf(m) in keys
+    // A favourite made before the title was matched is kept by library id; it still counts
+    // (and is moved to the IMDb id the next time it's changed).
+    fun isFavorite(m: MediaEntity, keys: Set<String> = _keys.value) = keyOf(m) in keys || "id:${m.id}" in keys
 
     fun set(media: Collection<MediaEntity>, on: Boolean) {
         val k = media.map { keyOf(it) }
-        val next = if (on) _keys.value + k else _keys.value - k.toSet()
+        val old = media.map { "id:${it.id}" }.toSet()
+        val next = if (on) _keys.value - old + k else _keys.value - k.toSet() - old
         _keys.value = next
         prefs.edit().putStringSet("keys", next).apply()
     }

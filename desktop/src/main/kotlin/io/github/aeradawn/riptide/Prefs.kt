@@ -9,11 +9,18 @@ import java.io.File
  * Android's SharedPreferences so the shared code reads the same on both platforms.
  */
 class Prefs(name: String) {
-    private val file = File(Platform.dataDir, "$name.json")
-    private val map: MutableMap<String, Any?> = load()
+    // One store per file, shared by every Prefs made with that name: separate copies each
+    // rewriting the whole file lost each other's changes (the Library's three pages).
+    private class Store(val file: File) { val map: MutableMap<String, Any?> = load(file) }
+    private val store = synchronized(stores) { stores.getOrPut(name) { Store(File(Platform.dataDir, "$name.json")) } }
+    private val file get() = store.file
+    private val map get() = store.map
 
-    private fun load(): MutableMap<String, Any?> = runCatching {
-        val o = JSONObject(file.readText())
+    private companion object {
+        private val stores = HashMap<String, Store>()
+
+        fun load(file: File): MutableMap<String, Any?> = runCatching {
+        val o = JSONObject((SafeFiles.readable(file) ?: file).readText())
         o.keySet().associateWith { k ->
             when (val v = o.get(k)) {
                 is JSONArray -> (0 until v.length()).map { v.getString(it) }.toSet()
@@ -21,25 +28,23 @@ class Prefs(name: String) {
                 else -> v
             }
         }.toMutableMap()
-    }.getOrDefault(mutableMapOf())
-
-    @Synchronized private fun save() {
-        val o = JSONObject()
-        map.forEach { (k, v) -> o.put(k, if (v is Set<*>) JSONArray(v.toList()) else v) }
-        file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(o.toString())
-        if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        }.getOrDefault(mutableMapOf())
     }
 
-    @Synchronized fun getString(key: String, def: String?): String? = (map[key] as? String) ?: def
-    @Synchronized fun getBoolean(key: String, def: Boolean): Boolean = map[key] as? Boolean ?: def
-    @Synchronized fun getInt(key: String, def: Int): Int = (map[key] as? Number)?.toInt() ?: def
-    @Synchronized fun getLong(key: String, def: Long): Long = (map[key] as? Number)?.toLong() ?: def
-    @Synchronized fun getFloat(key: String, def: Float): Float = (map[key] as? Number)?.toFloat() ?: def
+    private fun save() = synchronized(store) {
+        val o = JSONObject()
+        map.forEach { (k, v) -> o.put(k, if (v is Set<*>) JSONArray(v.toList()) else v) }
+        SafeFiles.write(file, o.toString())
+    }
+
+    fun getString(key: String, def: String?): String? = synchronized(store) { (map[key] as? String) ?: def }
+    fun getBoolean(key: String, def: Boolean): Boolean = synchronized(store) { map[key] as? Boolean ?: def }
+    fun getInt(key: String, def: Int): Int = synchronized(store) { (map[key] as? Number)?.toInt() ?: def }
+    fun getLong(key: String, def: Long): Long = synchronized(store) { (map[key] as? Number)?.toLong() ?: def }
+    fun getFloat(key: String, def: Float): Float = synchronized(store) { (map[key] as? Number)?.toFloat() ?: def }
     @Suppress("UNCHECKED_CAST")
-    @Synchronized fun getStringSet(key: String, def: Set<String>?): Set<String>? = (map[key] as? Set<String>) ?: def
-    @Synchronized fun contains(key: String) = map.containsKey(key)
+    fun getStringSet(key: String, def: Set<String>?): Set<String>? = synchronized(store) { (map[key] as? Set<String>) ?: def }
+    fun contains(key: String) = synchronized(store) { map.containsKey(key) }
 
     fun edit() = Editor()
 
@@ -57,7 +62,7 @@ class Prefs(name: String) {
         fun clear(): Editor { clearAll = true; return this }
         fun apply() { commit() }
         fun commit(): Boolean {
-            synchronized(this@Prefs) {
+            synchronized(store) {
                 if (clearAll) map.clear()
                 removed.forEach { map.remove(it) }
                 map.putAll(changes)

@@ -20,6 +20,7 @@ object VerboseLog {
     private val parts = HashMap<String, Writer>()
     private var lastPart = "app"
     private var written = 0L
+    private var started = false
 
     val file: File? get() = dir?.let { File(it, "verbose.log") }
     val PARTS = listOf("app", "peers", "torrent")
@@ -44,8 +45,15 @@ object VerboseLog {
             runCatching {
                 if (out == null) {
                     // A fresh log each time the app starts (and each time it reaches the size
-                    // limit): the file is overwritten, not added to.
+                    // limit). On start, the last session's log is kept as previous.log, so a
+                    // crash followed by a relaunch doesn't erase the log of the crash.
                     d.mkdirs()
+                    if (!started) {
+                        started = true
+                        File(d, "verbose.log").takeIf { it.length() > 0 }?.let { prev ->
+                            File(d, "previous.log").delete(); prev.renameTo(File(d, "previous.log"))
+                        }
+                    }
                     File(d, "verbose.1.log").delete()
                     written = 0
                     out = java.io.FileOutputStream(File(d, "verbose.log"), false).bufferedWriter()

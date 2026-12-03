@@ -135,7 +135,7 @@ object Updater {
                     val name = entry.name.replace('\\', '/').trimStart('/')
                     val e = wanted[name] ?: continue
                     val out = File(files0, name)
-                    require(out.canonicalPath.startsWith(files0.canonicalPath)) { "Bad path in update: $name" }
+                    require(out.canonicalPath.startsWith(files0.canonicalPath + File.separator)) { "Bad path in update: $name" }
                     out.parentFile.mkdirs()
                     z.getInputStream(entry).use { inp -> out.outputStream().use { inp.copyTo(it) } }
                     if (sha256(out) != e.sha256) throw java.io.IOException("Update file didn't match: $name")

@@ -324,8 +324,7 @@ object SiteSearch {
         val d = SiteDetector.detect(origin, query, site.cookie)
         val fixed = d.site?.takeIf { d.results > 0 } ?: throw IllegalStateException("its search address moved and a new one couldn't be found (${e.message})")
         val updated = site.copy(type = fixed.type, url = fixed.url, detailPattern = fixed.detailPattern)
-        val now = Settings.current
-        Settings.update(now.copy(searchSites = encode(sites(now.searchSites).map { if (it.id == site.id) updated else it })))
+        Settings.update { now -> now.copy(searchSites = encode(sites(now.searchSites).map { if (it.id == site.id) updated else it })) }
         io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "${site.name}: now searching ${updated.url} (${updated.type})")
         search(updated, query)
     }
@@ -493,19 +492,19 @@ object SiteSearch {
                 var row = r
                 if (magnet == null && torrent == null && r.detailUrl != null && i < 30) {
                     gate.withPermit {
-                        withTimeoutOrNull(20_000) {
+                        waitAtMost(20_000) {
                             runCatching {
                                 val d = page(r.detailUrl, site.cookie)
                                 val inner = ResultParser.parse(d, r.detailUrl)
                                 val best = inner.firstOrNull { it.magnet != null || it.torrentUrl != null }
-                                magnet = best?.magnet ?: Regex("""magnet:\?xt=urn:btih:[^"'<>\s]+""", RegexOption.IGNORE_CASE).find(d)?.value?.let(ResultParser::decode)
+                                magnet = best?.magnet ?: magnetRe.find(d)?.value?.let(ResultParser::decode)
                                 torrent = best?.torrentUrl
                                 // The result page may also say what the list didn't.
                                 if (row.seeders == null || row.size == 0L) {
                                     val text = ResultParser.parseHtml(d).text()
                                     row = row.copy(
-                                        seeders = row.seeders ?: Regex("""(?i)\bseed(?:er)?s?\b\s*:?\s*([\d,]+)""").find(text)?.groupValues?.get(1)?.let(ResultParser::parseCount),
-                                        leechers = row.leechers ?: Regex("""(?i)\bleech(?:er)?s?\b\s*:?\s*([\d,]+)""").find(text)?.groupValues?.get(1)?.let(ResultParser::parseCount),
+                                        seeders = row.seeders ?: seedersRe.find(text)?.groupValues?.get(1)?.let(ResultParser::parseCount),
+                                        leechers = row.leechers ?: leechersRe.find(text)?.groupValues?.get(1)?.let(ResultParser::parseCount),
                                         size = row.size.takeIf { it > 0 } ?: magnet?.let(ResultParser::magnetSize)?.takeIf { it > 0 } ?: ResultParser.parseSize(text),
                                     )
                                 }
@@ -524,6 +523,10 @@ object SiteSearch {
             }
         }.awaitAll().filterNotNull()
     }
+
+    private val magnetRe = Regex("""magnet:\?xt=urn:btih:[^"'<>\s]+""", RegexOption.IGNORE_CASE)
+    private val seedersRe = Regex("""(?i)\bseed(?:er)?s?\b\s*:?\s*([\d,]+)""")
+    private val leechersRe = Regex("""(?i)\bleech(?:er)?s?\b\s*:?\s*([\d,]+)""")
 
     // ---------------- Automatic setup (see SiteDetector) ----------------
 

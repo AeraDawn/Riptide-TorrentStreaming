@@ -151,6 +151,19 @@ fun DetailsScreen(
         )
         onFind(io.github.aeradawn.riptide.search.EpisodeFinder.prepare(t))
     }
+    /** Torrents for everything missing (a show), or for the film. */
+    fun findAll() {
+        if (m.kind == Kind.SHOW && missing.any { it.aired }) findMissing(missing)
+        else onFind(listOfNotNull(m.title, m.year?.toString()).joinToString(" "))
+    }
+    // Just added by name: start looking for torrents straight away (once its episode list is in).
+    LaunchedEffect(m.id, guide.size) {
+        if (AddByName.findFor != m.id) return@LaunchedEffect
+        if (m.kind == Kind.SHOW && guide.isEmpty()) { kotlinx.coroutines.delay(8_000) }
+        if (AddByName.findFor != m.id) return@LaunchedEffect
+        AddByName.findFor = null
+        findAll()
+    }
     fun seasonKeys(sn: Int) = episodes.filter { it.season == sn }.map { it.key } + missingIn(sn).map { it.key }
     val seasons = (episodes.mapNotNull { it.season } + missing.map { it.season }).distinct().sorted()
     /** One season's episodes, the ones you have and the missing ones, in order. */
@@ -192,6 +205,7 @@ fun DetailsScreen(
     val listState = rememberLazyListState()
     val heroScroll by remember { derivedStateOf { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 2000 } }
     var confirmRemove by remember { mutableStateOf(false) }
+    var showTorrents by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 60.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -202,6 +216,10 @@ fun DetailsScreen(
                     if (io.github.aeradawn.riptide.Settings.current.showRatings) RatingBadges(m)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val v = upNext
+                        // Nothing to play yet (added by name, or its torrents removed): find some.
+                        if (v == null) {
+                            GradientButton("Find torrents", modifier = Modifier.weight(1f), icon = Icons.Rounded.TravelExplore) { findAll() }
+                        } else {
                         val label = when {
                             v == null -> "No video"
                             v.positionMs > 0 -> "Resume ${if (m.kind == Kind.SHOW) v.label + " · " else ""}${formatDuration(v.positionMs)}"
@@ -215,6 +233,7 @@ fun DetailsScreen(
                             enabled = v != null,
                             loading = v != null && preparing == "${v.infoHash}:${v.fileIndex}",
                         ) { v?.let { Playback.play(it) } }
+                        }
                         m.trailerKey?.let { key ->
                             GhostButton("Trailer", Icons.Rounded.Theaters) {
                                 Platform.openUrl("https://www.youtube.com/watch?v=$key")
@@ -427,6 +446,11 @@ fun DetailsScreen(
                             },
                         )
                     }
+                    if (videos.isNotEmpty()) DropdownMenuItem(
+                        text = { Text("Remove a torrent…", color = Palette.Coral) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = Palette.Coral) },
+                        onClick = { menu = false; showTorrents = true },
+                    )
                     DropdownMenuItem(
                         text = { Text("Remove from library", color = Palette.Coral) },
                         leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = Palette.Coral) },
@@ -455,6 +479,8 @@ fun DetailsScreen(
             onSelectAll = { selection.toggleAll(videos.map { it.key } + missing.map { it.key }) },
         )
     }
+
+    if (showTorrents) SourceTorrentsDialog(m.id, m.title) { showTorrents = false }
 
     if (confirmRemove) {
         AlertDialog(

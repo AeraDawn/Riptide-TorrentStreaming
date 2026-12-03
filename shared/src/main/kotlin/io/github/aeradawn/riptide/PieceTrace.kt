@@ -16,6 +16,10 @@ internal object PieceTrace {
     private class Piece(val started: Long) {
         val asked = HashMap<String, Int>()
         val got = HashMap<String, Int>()
+        /** When each peer was first asked for a block of this piece. */
+        val firstAsked = HashMap<String, Long>()
+        /** Blocks received: index → when. */
+        val blocks = HashMap<Int, Long>()
         var timeouts = 0
     }
 
@@ -25,6 +29,10 @@ internal object PieceTrace {
     private val counts = ConcurrentHashMap<AlertType, Int>()
     private val pieceRe = Regex("""piece: (\d+)""")
     private val peerRe = Regex("""peer (\S+)""")
+    private val blockRe = Regex("""block: (\d+)""")
+
+    /** Blocks are read early only this long after arriving (libtorrent writes them a moment later). */
+    private const val WRITE_MARGIN_MS = 400L
 
     private fun hashOf(alert: Alert<*>): String? =
         runCatching { (alert as? TorrentAlert<*>)?.handle()?.infoHash()?.toHex() }.getOrNull()
@@ -51,8 +59,11 @@ internal object PieceTrace {
         val p = pieces.getOrPut("$hash:$piece") { Piece(System.currentTimeMillis()) }
         synchronized(p) {
             when (type) {
-                AlertType.BLOCK_DOWNLOADING -> p.asked.merge(peer, 1, Int::plus)
-                AlertType.BLOCK_FINISHED -> p.got.merge(peer, 1, Int::plus)
+                AlertType.BLOCK_DOWNLOADING -> { p.asked.merge(peer, 1, Int::plus); p.firstAsked.putIfAbsent(peer, System.currentTimeMillis()) }
+                AlertType.BLOCK_FINISHED -> {
+                    p.got.merge(peer, 1, Int::plus)
+                    blockRe.find(msg)?.groupValues?.get(1)?.toIntOrNull()?.let { p.blocks[it] = System.currentTimeMillis() }
+                }
                 else -> p.timeouts++
             }
         }
@@ -70,6 +81,35 @@ internal object PieceTrace {
         return "$msg in ${System.currentTimeMillis() - p.started}ms; ${tally(p)}"
     }
 
+    /**
+     * How many blocks of [piece] in a row, from [from], have arrived and had time to be written:
+     * what the reader can use before the whole piece is in and checked.
+     */
+    fun readyBlocks(hash: String, piece: Int, from: Int): Int {
+        val p = pieces["$hash:$piece"] ?: return 0
+        val before = System.currentTimeMillis() - WRITE_MARGIN_MS
+        synchronized(p) {
+            var i = from
+            while ((p.blocks[i] ?: Long.MAX_VALUE) <= before) i++
+            return i - from
+        }
+    }
+
+    /**
+     * Peers that were asked for blocks of [piece] over [quietMs] ago and haven't sent any of
+     * them: they hold the piece up (the rest of it can't be asked of anyone else meanwhile).
+     */
+    fun stalledPeers(hash: String, piece: Int, quietMs: Long, minAsked: Int): List<Pair<String, Int>> {
+        val p = pieces["$hash:$piece"] ?: return emptyList()
+        val before = System.currentTimeMillis() - quietMs
+        synchronized(p) {
+            return p.asked.filter { (peer, n) -> n >= minAsked && peer !in p.got && (p.firstAsked[peer] ?: Long.MAX_VALUE) <= before }.map { it.key to it.value }
+        }
+    }
+
+    /** A piece that failed its check: the blocks read early from it were wrong; forget them. */
+    fun failed(hash: String, piece: Int) { pieces["$hash:$piece"]?.let { synchronized(it) { it.blocks.clear() } } }
+
     /** What's known about a piece still downloading, for "still waiting" lines. */
     fun describe(hash: String, piece: Int): String? {
         val p = pieces["$hash:$piece"] ?: return "no blocks requested yet"
@@ -85,9 +125,13 @@ internal object PieceTrace {
     }
 
     /** Counts since the last call, and drops pieces that were abandoned long ago. */
-    fun sweep(): String? {
+    fun prune() {
         val old = System.currentTimeMillis() - 120_000
         pieces.entries.removeIf { it.value.started < old }
+    }
+
+    fun sweep(): String? {
+        prune()
         if (counts.isEmpty()) return null
         val parts = listOf(
             AlertType.INCOMING_REQUEST to "requests from peers",

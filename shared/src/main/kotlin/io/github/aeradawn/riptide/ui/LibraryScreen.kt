@@ -159,6 +159,7 @@ private fun LibraryScreenContent(
 
     val all = media.orEmpty()
     val byMedia = remember(videos) { videos.groupBy { it.mediaId } }
+    var torrentsFor by remember { mutableStateOf<MediaEntity?>(null) }
     val mediaById = remember(all) { all.associateBy { it.id } }
     val genres = remember(all) { all.flatMap { it.genreList }.distinct().sorted() }
 
@@ -208,7 +209,7 @@ private fun LibraryScreenContent(
     val posterWidth = if (Platform.isDesktop) when (home.posterSize) { "SMALL" -> 140.dp; "LARGE" -> 230.dp; else -> 180.dp }
         else when (home.posterSize) { "SMALL" -> 92.dp; "LARGE" -> 148.dp; else -> 112.dp }
     // Shelves: a sideways row per kind on the home tab, per genre on the others (each title once).
-    val shelves = remember(rest, home.layout, mode, query, genre) {
+    val shelves = remember(rest, home.layout, mode, query, genre, settings.animeCategory) {
         if (home.layout != "SHELVES" || query.isNotBlank() || genre != null) emptyList()
         else if (mode == LibraryMode.HOME) listOf(
             "Movies" to rest.filter { it.kind == Kind.MOVIE && !(settings.animeCategory && it.anime) },
@@ -466,6 +467,9 @@ private fun LibraryScreenContent(
                 SelectionAction("Mark watched") { selectionScope.launch { Library.setMediaWatched(selection.items, true) } },
                 SelectionAction("Mark unwatched") { selectionScope.launch { Library.setMediaWatched(selection.items, false) } },
                 SelectionAction("Download") { val ids = selection.items; selectionScope.launch { io.github.aeradawn.riptide.DownloadPins.download(Library.videosOf(ids)) } },
+                *(if (selection.size == 1) arrayOf(SelectionAction("Remove a torrent…") {
+                    torrentsFor = all.firstOrNull { it.id == selection.items.first() }
+                }) else emptyArray<SelectionAction>()),
                 SelectionAction(
                     "Remove from library",
                     confirm = "Removes the selected shows and movies, their torrents and anything downloaded from this ${Platform.deviceName}.",
@@ -474,6 +478,8 @@ private fun LibraryScreenContent(
             Modifier.align(Alignment.TopCenter),
             onSelectAll = { selection.toggleAll(filtered.map { it.id }) },
         )
+
+        torrentsFor?.let { m -> SourceTorrentsDialog(m.id, m.title) { torrentsFor = null } }
 
         if (!selection.active) AddButton(
             Modifier

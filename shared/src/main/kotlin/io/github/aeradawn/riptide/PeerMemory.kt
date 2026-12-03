@@ -45,9 +45,7 @@ object PeerMemory {
             o.put(h, JSONArray().apply { list.forEach { put(JSONObject().put("e", it.endpoint).put("r", it.bestRate).put("s", it.seen)) } })
         }
         runCatching {
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(o.toString())
-            tmp.renameTo(file)
+            SafeFiles.write(file, o.toString())
         }
         dirty = false
         lastSave = System.currentTimeMillis()

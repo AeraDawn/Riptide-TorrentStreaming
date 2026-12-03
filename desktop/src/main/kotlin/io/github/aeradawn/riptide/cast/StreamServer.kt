@@ -220,7 +220,7 @@ object StreamServer {
                 start = a.toLongOrNull() ?: 0
                 b.toLongOrNull()?.let { end = min(it, total - 1) }
             }
-            if (start >= total) {
+            if (start >= total || end < start) {
                 out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\nConnection: close\r\n\r\n".toByteArray())
                 return
             }

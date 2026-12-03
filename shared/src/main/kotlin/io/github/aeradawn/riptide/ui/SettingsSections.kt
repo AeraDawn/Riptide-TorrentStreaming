@@ -405,10 +405,12 @@ internal fun StorageSettings(d: SettingsDraft) {
         Hint("When full, the least recently watched downloads are deleted. They stay in your library and download again when played.")
     }
     Group("Downloads") {
-        val used = remember { TorrentEngine.diskUsage().values.sum() }
+        // Walking the downloads folder can take a while: off the UI thread.
+        val used by androidx.compose.runtime.produceState(0L) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TorrentEngine.diskUsage().values.sum() } }
         Hint("Currently using ${formatBytes(used)}.")
         // Settings → Streaming → Prepare episodes ahead.
-        val (prepared, preparedBytes) = remember { io.github.aeradawn.riptide.PrepareAhead.usage() }
+        val preparedUsage by androidx.compose.runtime.produceState(0 to 0L) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { io.github.aeradawn.riptide.PrepareAhead.usage() } }
+        val (prepared, preparedBytes) = preparedUsage
         if (prepared > 0 || s.prepareAhead != "OFF") Hint(
             "Prepared episodes: $prepared, using ${formatBytes(preparedBytes)} (included above)" +
                 if (s.prepareAhead == "OFF") ". Preparing is off; these go as the cache is cleaned up." else "."

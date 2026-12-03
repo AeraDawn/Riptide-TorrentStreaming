@@ -337,6 +337,43 @@ object Library {
         io.github.aeradawn.riptide.sync.SyncManager.requestSync()
     }
 
+    /**
+     * Add a show or film from its listing alone, with no torrent yet: its page lists every
+     * season and episode greyed out, ready to find torrents for. Returns its library id (the
+     * existing one if it's already in the library).
+     */
+    suspend fun addTitle(r: Metadata.SearchResult): Long = withContext(Dispatchers.IO) {
+        dao.findByImdb(r.id, r.kind, -1L)?.let { return@withContext it.id }
+        val id = dao.insertMedia(
+            MediaEntity(kind = r.kind, title = r.title, detectedTitle = r.title, year = r.year, posterUrl = r.posterUrl, addedAt = System.currentTimeMillis())
+        )
+        runCatching { applyMatch(id, r.id, r.kind, manual = true) }.getOrDefault(id)
+    }
+
+    /** The torrents a show or film's videos come from: hash, name, how many of its videos, bytes. */
+    data class SourceTorrent(val hash: String, val name: String, val videos: Int, val bytes: Long)
+
+    suspend fun torrentsOf(mediaId: Long): List<SourceTorrent> = withContext(Dispatchers.IO) {
+        dao.videosForNow(mediaId).groupBy { it.infoHash }.map { (hash, vs) ->
+            SourceTorrent(hash, dao.torrent(hash)?.name ?: hash.take(8), vs.size, vs.sumOf { it.size })
+        }.sortedBy { it.name.lowercase() }
+    }
+
+    /**
+     * Take one torrent's videos out of a show or film (the show stays, its other torrents too;
+     * episodes only that torrent had show as missing again). The torrent and its downloads are
+     * deleted when nothing else in the library uses it.
+     */
+    suspend fun removeTorrentFrom(mediaId: Long, hash: String) = withContext(Dispatchers.IO) {
+        dao.videosForNow(mediaId).filter { it.infoHash == hash }.forEach { dao.deleteVideo(hash, it.fileIndex) }
+        if (dao.videoCount(hash) == 0) {
+            TorrentEngine.deleteData(hash)
+            TorrentStore.deleteTorrentFile(hash)
+            dao.deleteTorrent(hash)
+        }
+        io.github.aeradawn.riptide.sync.SyncManager.requestSync()
+    }
+
     /** All the videos of these shows/movies. */
     suspend fun videosOf(mediaIds: Collection<Long>): List<VideoEntity> = withContext(Dispatchers.IO) { mediaIds.flatMap { dao.videosForNow(it) } }
 

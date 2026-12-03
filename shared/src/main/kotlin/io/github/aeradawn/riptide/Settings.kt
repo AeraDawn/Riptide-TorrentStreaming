@@ -20,8 +20,9 @@ enum class Encryption { PREFER, REQUIRE, OFF }
  * everything else. (The range 0..22 used before took those in and missed block progress.)
  */
 private val VERBOSE_ALERT_MASK = listOf(0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 18, 22, 24).fold(0) { m, b -> m or (1 shl b) }
+// Block progress (24) is always on: early reads and spotting peers that stall a piece need it.
 private const val ALERT_MASK = (1 shl 0) or (1 shl 1) or (1 shl 2) or (1 shl 3) or (1 shl 4) or
-    (1 shl 6) or (1 shl 9) or (1 shl 22)
+    (1 shl 6) or (1 shl 9) or (1 shl 22) or (1 shl 24)
 
 data class AppSettings(
     // ---- Appearance ----
@@ -482,7 +483,14 @@ object Settings {
         )
     }
 
-    fun update(s: AppSettings) {
+    /**
+     * Change some settings based on the latest ones: use this rather than
+     * update(current.copy(…)) from background work, so two changes made close together
+     * (a site repair, a Drive sync, the settings screen) don't overwrite each other.
+     */
+    fun update(change: (AppSettings) -> AppSettings): Unit = synchronized(this) { update(change(current)) }
+
+    fun update(s: AppSettings): Unit = synchronized(this) {
         val clean = s.copy(omdbKey = s.omdbKey.trim())
         prefs.edit().putString("all", clean.toJson()).apply()
         _flow.value = clean

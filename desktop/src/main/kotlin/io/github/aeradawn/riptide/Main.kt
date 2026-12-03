@@ -310,7 +310,7 @@ private fun StreamApp() {
 
         ToastHost(Modifier.align(Alignment.BottomCenter).padding(24.dp))
 
-        if (showAdd) AddSheet(onDismiss = { showAdd = false }, onFind = { showAdd = false; Nav.go(Screen.Find("")) })
+        if (showAdd) AddSheet(onDismiss = { showAdd = false }, onFind = { showAdd = false; Nav.go(Screen.Find("")) }, onOpenTitle = { id -> showAdd = false; Nav.go(Screen.Media(id)) })
 
         if (crash == null) io.github.aeradawn.riptide.ui.UpdatePrompt()
         crash?.let { report ->

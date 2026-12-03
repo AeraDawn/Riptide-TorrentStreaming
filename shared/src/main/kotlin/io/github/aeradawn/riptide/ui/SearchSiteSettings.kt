@@ -106,7 +106,7 @@ internal fun SiteList(s: AppSettings, onChange: (AppSettings) -> Unit) {
     fun save(list: List<io.github.aeradawn.riptide.search.SiteSearch.Site>) {
         val encoded = io.github.aeradawn.riptide.search.SiteSearch.encode(list)
         onChange(s.copy(searchSites = encoded))
-        io.github.aeradawn.riptide.Settings.update(io.github.aeradawn.riptide.Settings.current.copy(searchSites = encoded))
+        io.github.aeradawn.riptide.Settings.update { it.copy(searchSites = encoded) }
     }
     fun move(index: Int, by: Int) {
         val to = index + by

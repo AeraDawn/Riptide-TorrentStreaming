@@ -89,8 +89,15 @@ class TorrentStream(
     }.getOrDefault(false)
 
     /** Show the player the real header again (it then reloads to read the index). */
-    fun revealIndex() = synchronized(this) {
+    /**
+     * True when the phone's player was handed the header without the index and something else
+     * (the TV converter) revealed it: the player still can't seek until it reloads.
+     */
+    @Volatile var playerMissingIndex = false
+
+    fun revealIndex(forOther: Boolean = false) = synchronized(this) {
         if (!indexHidden) return@synchronized
+        if (forOther) playerMissingIndex = true
         indexHidden = false
         cuesDecided = false
         cuesPatch = null
@@ -249,7 +256,10 @@ class TorrentStream(
         if (sliding) for (piece in start..min(end, start + 2)) if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, 150 + (piece - start) * 120)
         for (piece in from..end) {
             if (!handle.havePiece(piece)) {
-                if (focused) runCatching { handle.piecePriority(piece, org.libtorrent4j.Priority.TOP_PRIORITY) }
+                if (focused) runCatching {
+                    handle.piecePriority(piece, org.libtorrent4j.Priority.TOP_PRIORITY)
+                    focusApplied?.let { if (piece < it.size) it[piece] = org.libtorrent4j.Priority.TOP_PRIORITY }
+                }
                 handle.setPieceDeadline(piece, 150 + (piece - start) * 120)
             }
         }
@@ -264,6 +274,8 @@ class TorrentStream(
      */
     @Volatile private var focused = false
     private var unfocused: Array<org.libtorrent4j.Priority>? = null
+    /** What focus set each piece to: a piece changed since (a Download, a cancel) keeps that change. */
+    private var focusApplied: Array<org.libtorrent4j.Priority>? = null
     private val focusLock = Any()
 
     private fun setFocus(on: Boolean, around: Int): Unit = synchronized(focusLock) {
@@ -296,16 +308,24 @@ class TorrentStream(
                         prios[p] = if (p in spare) org.libtorrent4j.Priority.LOW else org.libtorrent4j.Priority.IGNORE
                 }
                 handle.prioritizePieces(prios)
+                focusApplied = prios.copyOf()
                 focused = true
                 focusAround = around
                 watchFocus()
                 TorrentEngine.debug("STREAM") { "focus on pieces $around..${keepNear.last} (rest of $fileName paused)" }
             } else {
                 unfocused?.let { saved ->
-                    for (p in (firstPiece + 1) until lastPiece) if (p < saved.size) prios[p] = saved[p]
+                    val applied = focusApplied
+                    for (p in (firstPiece + 1) until lastPiece) {
+                        if (p >= saved.size) continue
+                        // Changed by something else while focused: leave that change in place.
+                        if (applied != null && p < applied.size && prios[p] != applied[p]) continue
+                        prios[p] = saved[p]
+                    }
                     handle.prioritizePieces(prios)
                 }
                 unfocused = null
+                focusApplied = null
                 focused = false
                 TorrentEngine.debug("STREAM") { "focus lifted; $fileName downloads in the background again" }
             }
@@ -394,8 +414,6 @@ class TorrentStream(
 
     @Volatile private var lastEarlyPiece = -1
     @Volatile private var lastHadPiece = -1
-    private var queueMisses = 0
-    private var missNoted = false
 
     /**
      * How many bytes from [offset] (within [piece]) are already written to disk, block after
@@ -404,98 +422,12 @@ class TorrentStream(
      * name, so a libtorrent4j difference can only turn early reads off, never break streaming.
      */
     private fun readyInPiece(piece: Int, offset: Long): Long = runCatching {
-        val queue = DownloadQueue.of(handle) ?: return 0L
-        val blocks = queue[piece] ?: run {
-            // Once per session, after ~6 s of asking: the piece being waited on isn't in the queue.
-            if (++queueMisses == 50 && !missNoted) { missNoted = true; TorrentEngine.note("STREAM", "download queue has no entry for piece $piece (it has ${queue.size}: ${queue.keys.take(8)})") }
-            return 0L
-        }
+        // From libtorrent's block-finished alerts (its download queue can't be read through
+        // libtorrent4j): the run of blocks from [offset] that arrived and have been written.
         val block = 16 * 1024
-        var i = (offset / block).toInt()
-        if (i >= blocks.size || !blocks[i]) return 0L
-        while (i < blocks.size && blocks[i]) i++
-        i.toLong() * block - offset
+        val n = PieceTrace.readyBlocks(infoHash, piece, (offset / block).toInt())
+        if (n <= 0) 0L else ((offset / block) + n) * block - offset
     }.getOrDefault(0L)
-
-    /** libtorrent's download queue: for each piece being downloaded, which blocks are on disk. */
-    private object DownloadQueue {
-        @Volatile private var broken = false
-        private val methods = java.util.concurrent.ConcurrentHashMap<String, java.lang.reflect.Method>()
-        private fun call(o: Any, vararg names: String): Any? {
-            for (n in names) {
-                val key = o.javaClass.name + "." + n
-                val m = methods[key] ?: o.javaClass.methods.firstOrNull { it.name == n && it.parameterCount == 0 }?.also { methods[key] = it } ?: continue
-                return m.invoke(o)
-            }
-            return null
-        }
-
-        fun of(handle: org.libtorrent4j.TorrentHandle): Map<Int, BooleanArray>? {
-            if (broken) return null
-            return try {
-                val q = call(handle, "getDownloadQueue", "downloadQueue") as? Iterable<*> ?: return null.also { fail("no download queue") }
-                q.mapNotNull { pp ->
-                    pp ?: return@mapNotNull null
-                    val idx = (call(pp, "pieceIndex", "piece_index", "index") as? Number)?.toInt() ?: return@mapNotNull null
-                    val list = blocksOf(pp) ?: return@mapNotNull null
-                    idx to BooleanArray(list.size) { b -> finished(list[b]?.let { call(it, "state", "getState", "get_state", "blockState") }) }
-                }.toMap().also { describe(it, q) }
-            } catch (e: Throwable) { fail(e.toString()); null }
-        }
-
-        /**
-         * A piece's blocks. libtorrent4j's PartialPieceInfo only has counts, so they're read from
-         * the swig object under it (get_blocks, a vector that may or may not be a Java list).
-         */
-        private fun blocksOf(pp: Any): List<Any?>? {
-            val raw = call(pp, "blocks", "getBlocks") ?: call(pp, "swig")?.let { call(it, "get_blocks", "getBlocks", "blocks") } ?: return null
-            return when (raw) {
-                is Array<*> -> raw.toList()
-                is Iterable<*> -> raw.toList()
-                else -> {
-                    val n = (call(raw, "size") as? Number)?.toInt() ?: return null
-                    val get = raw.javaClass.methods.firstOrNull { it.name == "get" && it.parameterCount == 1 } ?: return null
-                    List(n) { i -> get.invoke(raw, i) }
-                }
-            }
-        }
-
-        /** A block's state: an enum or name ("FINISHED") or libtorrent's number (3 = finished). */
-        private fun finished(state: Any?): Boolean = when (state) {
-            null -> false
-            is Number -> state.toInt() == 3
-            else -> state.toString().contains("FINISHED", true) || state.toString() == "3" ||
-                ((runCatching { state.javaClass.getMethod("swig").invoke(state) }.getOrNull() as? Number)?.toInt() == 3)
-        }
-
-        @Volatile private var described = 0
-
-        /**
-         * The first few times the queue isn't empty: what it holds and how its entries read, so a
-         * log shows whether early reads can work on this libtorrent4j (and if not, why).
-         */
-        private fun describe(map: Map<Int, BooleanArray>, raw: Iterable<*>) {
-            val items = raw.toList()
-            if (described >= 3 || items.isEmpty()) return
-            described++
-            val pp = items.first()
-            val sw = pp?.let { call(it, "swig") }
-            val blocks = pp?.let { runCatching { blocksOf(it) }.getOrNull() }
-            val firstBlock = blocks?.firstOrNull()
-            val state = firstBlock?.let { call(it, "state", "getState", "get_state", "blockState") }
-            fun methods(o: Any?) = o?.javaClass?.methods?.filter { it.parameterCount == 0 && it.declaringClass != Any::class.java }?.joinToString(",") { it.name } ?: "-"
-            TorrentEngine.note("STREAM",
-                "download queue: ${items.size} entries, ${map.size} read; " +
-                    map.entries.take(4).joinToString { (p, b) -> "#$p ${b.count { it }}/${b.size} on disk" } +
-                    " | entry ${pp?.javaClass?.simpleName} [${methods(pp)}] index=${pp?.let { call(it, "pieceIndex", "piece_index", "index") }}" +
-                    " swig ${sw?.javaClass?.simpleName} [${methods(sw)}] blocks=${blocks?.size} block ${firstBlock?.javaClass?.simpleName} [${methods(firstBlock)}] state=${state?.javaClass?.simpleName}:$state")
-        }
-
-        private fun fail(why: String) {
-            broken = true
-            TorrentEngine.note("STREAM", "Reading pieces early is off: libtorrent's download queue couldn't be read ($why)")
-        }
-    }
 
     @Volatile private var lastProgress = 0f
 
@@ -632,7 +564,11 @@ class TorrentStream(
     fun release() {
         if (focused) { released = false; setFocus(false, 0) }
         released = true
-        if (handle.isValid) handle.clearPieceDeadlines()
+        // Only this file's deadlines: the next episode's prefetch (same torrent) keeps its own.
+        if (handle.isValid) {
+            val reset = resetDeadline
+            if (reset == null) handle.clearPieceDeadlines() else for (p in firstPiece..lastPiece) runCatching { reset.invoke(handle, p) }
+        }
     }
 
 }

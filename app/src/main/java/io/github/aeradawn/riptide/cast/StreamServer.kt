@@ -106,6 +106,29 @@ object StreamServer {
         "Access-Control-Allow-Headers: *\r\n" +
         "Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges"
 
+    /**
+     * Whether the TV hung up. socket.isClosed only notices our own close, so a request waiting
+     * for a piece after the TV seeked elsewhere would keep waiting (and keep that piece urgent).
+     * Checked at most once a second, by a 1 ms read: -1 means the other end closed.
+     */
+    private val goneChecks = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Socket, Long>())
+    private fun remoteGone(socket: Socket, input: java.io.InputStream): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - (goneChecks[socket] ?: 0L) < 1000) return false
+        goneChecks[socket] = now
+        val old = socket.soTimeout
+        return try {
+            socket.soTimeout = 1
+            input.read() == -1
+        } catch (_: java.net.SocketTimeoutException) {
+            false
+        } catch (_: Exception) {
+            true
+        } finally {
+            runCatching { socket.soTimeout = old }
+        }
+    }
+
     private fun serveHlsFile(out: java.io.OutputStream, method: String, parts: List<String>, range: String?) {
         val dir = hlsDir
         val name = parts.getOrNull(2).orEmpty()
@@ -189,7 +212,7 @@ object StreamServer {
                 start = a.toLongOrNull() ?: 0
                 b.toLongOrNull()?.let { end = min(it, total - 1) }
             }
-            if (start >= total) {
+            if (start >= total || end < start) {
                 out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\nConnection: close\r\n\r\n".toByteArray())
                 return
             }
@@ -215,7 +238,7 @@ object StreamServer {
         try {
             while (pos <= end) {
                 val want = min(buf.size.toLong(), end - pos + 1).toInt()
-                val available = s.awaitData(pos, want) { socket.isClosed || stream !== s }
+                val available = s.awaitData(pos, want) { socket.isClosed || stream !== s || remoteGone(socket, input) }
                 val f = raf ?: RandomAccessFile(s.file, "r").also { raf = it }
                 f.seek(pos)
                 val n = f.read(buf, 0, available)

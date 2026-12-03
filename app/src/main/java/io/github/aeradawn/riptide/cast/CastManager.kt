@@ -347,8 +347,9 @@ object CastManager {
         lastDevice = device
         lastMedia = media
         step(media.subtitles?.let { "Subtitles on the phone: ${it.label ?: it.language ?: "track ${it.ordinal + 1}"}" } ?: "Subtitles are off on the phone")
-        // A TV (and the converter) read the real file, index included, from the start.
-        media.stream?.fetchIndex()
+        // The TV and the converter need the MKV's seek index to start part-way in: show it to
+        // them (the phone's player, loaded without it, reloads on its next seek).
+        media.stream?.revealIndex(forOther = true)
         if (media.stream != null && needsConversion(device.type, media.fileName, media.subtitles != null)) {
             air?.let { a -> main.launch(Dispatchers.IO) { a.stop() } }
             air = null
@@ -673,9 +674,9 @@ object CastManager {
             main.launch {
                 airplayHosts[id] = host to port
                 val before = io.github.aeradawn.riptide.Settings.current.castConvert
-                if (convert && subtitleFile == null && before != "ALWAYS") io.github.aeradawn.riptide.Settings.update(io.github.aeradawn.riptide.Settings.current.copy(castConvert = "ALWAYS"))
+                if (convert && subtitleFile == null && before != "ALWAYS") io.github.aeradawn.riptide.Settings.update { it.copy(castConvert = "ALWAYS") }
                 try { cast(context, device, media) } finally {
-                    if (io.github.aeradawn.riptide.Settings.current.castConvert != before) io.github.aeradawn.riptide.Settings.update(io.github.aeradawn.riptide.Settings.current.copy(castConvert = before))
+                    if (io.github.aeradawn.riptide.Settings.current.castConvert != before) io.github.aeradawn.riptide.Settings.update { it.copy(castConvert = before) }
                 }
             }
             return true

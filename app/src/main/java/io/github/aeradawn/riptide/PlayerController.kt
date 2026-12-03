@@ -277,7 +277,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         val pos = player.currentPosition
         // Reloading part-way into an MKV still playing without its index would restart it from
         // the beginning: take the index first (the reload then carries the new subtitles).
-        if (s.indexHidden && pos > 2_000) { seekWithIndex(s, pos); TorrentEngine.note("PLAYER", "Loaded subtitles: ${subs.joinToString { it.label }}"); return }
+        if ((s.indexHidden || s.playerMissingIndex) && pos > 2_000) { seekWithIndex(s, pos); TorrentEngine.note("PLAYER", "Loaded subtitles: ${subs.joinToString { it.label }}"); return }
         val play = player.playWhenReady
         player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), merged), pos)
         player.prepare()
@@ -694,7 +694,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
 
     fun seekTo(ms: Long) {
         // An MKV started without its seek index can't seek yet: fetch the index, then reload at ms.
-        stream?.takeIf { it.indexHidden }?.let { seekWithIndex(it, ms); return }
+        stream?.takeIf { it.indexHidden || it.playerMissingIndex }?.let { seekWithIndex(it, ms); return }
         // Ask for the pieces at the new place now, rather than when the player gets round to reading there.
         val dur = player.duration
         if (dur > 0) stream?.expectSoon(ms.toDouble() / dur)
@@ -717,9 +717,12 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         indexSeekJob = scope.launch {
             val t0 = System.currentTimeMillis()
             withContext(Dispatchers.IO) { s.fetchIndex() }
-            while (stream === s && !withContext(Dispatchers.IO) { s.indexReady() }) delay(150)
+            // Past 30 s, reload anyway: the player then waits for the index itself (with its
+            // own buffering spinner) instead of sitting paused here.
+            while (stream === s && System.currentTimeMillis() - t0 < 30_000 && !withContext(Dispatchers.IO) { s.indexReady() }) delay(150)
             if (stream !== s) return@launch
             withContext(Dispatchers.IO) { s.revealIndex() }
+            s.playerMissingIndex = false
             val dur = player.duration
             if (dur > 0) s.expectSoon(indexSeekTarget.toDouble() / dur)
             TorrentEngine.note("PLAYER", "Seek index ready after ${System.currentTimeMillis() - t0}ms; reloading at ${indexSeekTarget / 1000}s")

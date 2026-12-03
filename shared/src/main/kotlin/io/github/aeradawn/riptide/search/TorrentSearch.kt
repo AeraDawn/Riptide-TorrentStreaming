@@ -97,7 +97,7 @@ object TorrentSearch {
         kotlinx.coroutines.coroutineScope {
             sites.forEach { site ->
                 launch {
-                    val rs = kotlinx.coroutines.withTimeoutOrNull(45_000) {
+                    val rs = waitAtMost(45_000) {
                         runCatching { SiteSearch.searchOrRepair(site, query) }.onFailure { problems += "${site.name}: ${it.message}" }.getOrDefault(emptyList())
                     } ?: emptyList<Result>().also { problems += "${site.name}: took too long" }
                     arrived(rs)
@@ -111,12 +111,14 @@ object TorrentSearch {
         synchronized(lock) { tidy(gathered.toList()) }
     }
 
+    private val btih = Regex("btih:([^&]+)", RegexOption.IGNORE_CASE)
+
     /** Filters (seeders, video only, adult), drops duplicates and sorts by seeders. */
     private fun tidy(all: List<Result>): List<Result> =
         all.filter { it.seeders < 0 || it.seeders >= s.searchMinSeeders || it.seeders == 0 && s.searchMinSeeders <= 1 }
             .filter { !s.searchVideoOnly || it.isVideo != false }
             .filter { !s.hideAdult || !AdultFilter.isAdult(it) }
-            .distinctBy { (it.magnet?.let { m -> Regex("btih:([^&]+)", RegexOption.IGNORE_CASE).find(m)?.groupValues?.get(1)?.lowercase() }) ?: (it.indexer + it.title) }
+            .distinctBy { (it.magnet?.let { m -> btih.find(m)?.groupValues?.get(1)?.lowercase() }) ?: (it.indexer + it.title) }
             .sortedByDescending { it.seeders }
 
     private suspend fun searchBridge(query: String): List<Result> = withContext(Dispatchers.IO) {

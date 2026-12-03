@@ -179,11 +179,11 @@ object SelfTest {
             TestHooks.muted = true
             runCatching { Platform.mediaVolume = 0f }
             add(Line("Volume muted", true))
-            if (!before.verboseLog) withContext(Dispatchers.Main) { Settings.update(Settings.current.copy(verboseLog = true)) }
+            if (!before.verboseLog) withContext(Dispatchers.Main) { Settings.update { it.copy(verboseLog = true) } }
             add(Line("Verbose log on", true, if (before.verboseLog) "was already on" else "turned on for the test"))
             // The player's file details, so the test's screens show what's playing.
             if (!before.player.fileInfo) withContext(Dispatchers.Main) {
-                Settings.update(Settings.current.let { it.copy(playerLook = it.player.copy(fileInfo = true).toJson()) })
+                Settings.update { it.copy(playerLook = it.player.copy(fileInfo = true).toJson()) }
             }
             add(Line("Player file details on", true, if (before.player.fileInfo) "were already on" else "turned on for the test"))
 
@@ -221,10 +221,10 @@ object SelfTest {
             TestHooks.noSave = false
             if (volume >= 0f) runCatching { Platform.mediaVolume = volume }
             add(Line("Volume restored", true, if (volume >= 0f) "${(volume * 100).toInt()}%" else ""))
-            if (!before.verboseLog) runCatching { withContext(Dispatchers.Main) { Settings.update(Settings.current.copy(verboseLog = false)) } }
+            if (!before.verboseLog) runCatching { withContext(Dispatchers.Main) { Settings.update { it.copy(verboseLog = false) } } }
             add(Line("Verbose log back ${if (before.verboseLog) "on" else "off"}", true))
             if (!before.player.fileInfo) {
-                runCatching { withContext(Dispatchers.Main) { Settings.update(Settings.current.let { it.copy(playerLook = it.player.copy(fileInfo = false).toJson()) }) } }
+                runCatching { withContext(Dispatchers.Main) { Settings.update { it.copy(playerLook = it.player.copy(fileInfo = false).toJson()) } } }
                 add(Line("Player file details back off", true))
             }
             // Nothing left in the cache: the test's subtitles, conversions and any download folders.

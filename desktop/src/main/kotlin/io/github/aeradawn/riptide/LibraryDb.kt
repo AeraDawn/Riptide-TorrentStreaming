@@ -170,16 +170,13 @@ class LibraryDao(private val file: File) {
             .put("media", JSONArray(media.value.map { it.toJson() }))
             .put("videos", JSONArray(videos.value.map { it.toJson() }))
             .put("torrents", JSONArray(torrents.value.map { it.toJson() }))
-        file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(o.toString())
-        if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        SafeFiles.write(file, o.toString())
     }
 
     private fun load() {
-        if (!file.exists()) return
+        val src = SafeFiles.readable(file) ?: return
         runCatching {
-            val o = JSONObject(file.readText())
+            val o = JSONObject(src.readText())
             nextId = o.optLong("nextId", 1)
             fun <T> arr(name: String, f: (JSONObject) -> T): List<T> {
                 val a = o.optJSONArray(name) ?: return emptyList()

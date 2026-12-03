@@ -84,8 +84,14 @@ object TorrentEngine {
                 val type = alert.type()
                 if (type == AlertType.PIECE_FINISHED) {
                     pieceLock.withLock { pieceFinished.signalAll() }
-                    if (!verbose) return
+                    if (!verbose) { PieceTrace.finishedLine(alert, type); return }
                 }
+                if (type == AlertType.HASH_FAILED) runCatching {
+                    val th = (alert as org.libtorrent4j.alerts.TorrentAlert<*>).handle()
+                    Regex("""piece:? (\d+)""").find(alert.message())?.groupValues?.get(1)?.toIntOrNull()?.let { PieceTrace.failed(th.infoHash().toHex(), it) }
+                }
+                // Block alerts feed early reads and stalled-peer checks, verbose or not.
+                if (!verbose && type.name.startsWith("BLOCK_")) { PieceTrace.take(alert, type); return }
                 if (verbose) {
                     // Per-block lines were ~90% of a verbose log; they're gathered per piece
                     // and written as one line when the piece finishes (PieceTrace).
@@ -155,7 +161,9 @@ object TorrentEngine {
 
     private fun log(tag: String, message: String) {
         val v = verbose
-        val line = "${(if (v) verboseTime else timeFormat).format(Date())} $tag: ${maskIps(redactPasskeys(message)).take(if (v || tag == "FREEZE") 4000 else 400)}"
+        // SimpleDateFormat isn't thread-safe; log() runs on the alert, heartbeat and server threads.
+        val stamp = (if (v) verboseTime else timeFormat).let { f -> synchronized(f) { f.format(Date()) } }
+        val line = "$stamp $tag: ${maskIps(redactPasskeys(message)).take(if (v || tag == "FREEZE") 4000 else 400)}"
         synchronized(events) {
             events.addLast(line)
             val cap = if (v) 5000 else 300
@@ -257,6 +265,8 @@ object TorrentEngine {
         Thread({
             while (true) {
                 runCatching { Thread.sleep(5000) }
+                PieceTrace.prune()
+                runCatching { releaseStalledBans() }
                 if (!verbose || !started.get()) continue
                 runCatching {
                     val ss = session.stats()
@@ -314,8 +324,12 @@ object TorrentEngine {
     fun trackerMessage(hash: String): String? = trackerMessages[hash]
 
     private val hexKey = Regex("[0-9a-fA-F]{24,}")
-    private val queryKey = Regex("(?i)(passkey|pid|authkey|torrent_pass)=[^&\\s\"]+")
-    private fun redactPasskeys(s: String) = s.replace(queryKey, "$1=…").replace(hexKey, "…")
+    // Site keys in feed and search URLs (private trackers, Torznab, RSS) as well as passkeys:
+    // the log can be uploaded to a public paste by the self-test.
+    private val queryKey = Regex("(?i)\\b(passkey|pid|authkey|torrent_pass|apikey|api_key|api|rsskey|rss_key|key|uid|user_id|token|access_token|auth|secret|sig|signature|cookie)=[^&\\s\"]+")
+    /** A long mixed letters-and-digits URL path part: a passkey in the path ("/rss/9fK2…/"). */
+    private val pathKey = Regex("""(?<=/)(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{20,}(?=/|\?|\s|$)""")
+    private fun redactPasskeys(s: String) = s.replace(queryKey, "$1=…").replace(hexKey, "…").replace(pathKey, "…")
 
     // Other people's IP addresses (peers) are masked in the log, so it can be shared safely.
     private val ipv4 = Regex("""(?<![\w.])(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}(?![\w.])""")
@@ -382,7 +396,20 @@ object TorrentEngine {
                 val c = java.net.URL(src).openConnection() as java.net.HttpURLConnection
                 c.connectTimeout = 15_000; c.readTimeout = 30_000
                 c.setRequestProperty("User-Agent", "Riptide")
-                c.inputStream.use { it.readBytes() }.takeIf { it.size in 1..20_000_000 }?.let { LoadedTorrent.from(it, LoadedTorrent.magnetTrackers(magnet)) }
+                // The address comes from the magnet (untrusted): stop reading past 20 MB rather
+                // than load whatever it sends into memory.
+                val limit = 20_000_000
+                if (c.contentLengthLong > limit) error("too big")
+                val bytes = c.inputStream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf); if (n < 0) break
+                        out.write(buf, 0, n); if (out.size() > limit) error("too big")
+                    }
+                    out.toByteArray()
+                }
+                bytes.takeIf { it.isNotEmpty() }?.let { LoadedTorrent.from(it, LoadedTorrent.magnetTrackers(magnet)) }
             }.getOrNull() ?: continue
             if (TorrentStore.hashOf(t.info) == want) { log("APP", "Got the torrent for ${want.take(8)} from its exact source"); return t }
             log("APP", "The exact source for ${want.take(8)} is a different torrent; asking peers instead")
@@ -472,8 +499,9 @@ object TorrentEngine {
 
             TorrentStore.remember(t, fileIndex)
             val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }
-                // Other files kept from earlier (for seeding) only get leftover bandwidth.
-                .associateWith { Priority.LOW } + (fileIndex to Priority.TOP_PRIORITY)
+                // Other files kept from earlier (for seeding) only get leftover bandwidth; ones
+                // you asked to download (a season's Download button) keep downloading normally.
+                .associateWith { i -> if (DownloadPins.isPinned(hash, i)) Priority.DEFAULT else Priority.LOW } + (fileIndex to Priority.TOP_PRIORITY)
 
             val th = addOrFind(t, wanted)
             // Take the torrent being watched out of libtorrent's queue: with several other
@@ -504,6 +532,9 @@ object TorrentEngine {
         for ((h, other) in managed) {
             if (h == s.infoHash || !other.isValid || h in heldForStart) continue
             if (Transfers.isUserPaused(h)) continue
+            // Already stopped (finished and not sharing, say): leave it stopped, don't hold it,
+            // or releasing would start it again.
+            if (runCatching { flag(other.status(), "PAUSED") == true }.getOrDefault(false)) continue
             runCatching { other.unsetFlags(TorrentFlags.AUTO_MANAGED); other.pause() }
             heldForStart += h
         }
@@ -721,9 +752,11 @@ object TorrentEngine {
     }
 
     private inline fun awaitPieceLoop(handle: TorrentHandle, piece: Int, isClosed: () -> Boolean, since: Long, noinline ready: (() -> Boolean)?, report: (Long) -> Boolean) {
+        var stallCheck = since
         while (!handle.havePiece(piece)) {
             if (ready != null && ready()) return
             val now = System.currentTimeMillis()
+            if (now - stallCheck >= 1000) { stallCheck = now; runCatching { dropStalledPeers(handle, piece) } }
             if (report(now)) {
                 val st = runCatching { handle.status() }.getOrNull()
                 val dl = (call(handle, "pieceAvailability") as? IntArray)?.getOrNull(piece)
@@ -745,6 +778,48 @@ object TorrentEngine {
         }
     }
 
+    /** Peers blocked for stalling a piece the player waits on: host → when to let them back. */
+    private val stalledBans = ConcurrentHashMap<String, Long>()
+
+    /**
+     * A peer that took requests for blocks of the piece the player is waiting on and sent none of
+     * them holds the whole piece up (one held 342 of a 16 MB piece's blocks for 25 s). Such peers
+     * are disconnected and kept away for 2 minutes, so the blocks go to peers that deliver.
+     */
+    private fun dropStalledPeers(handle: TorrentHandle, piece: Int) {
+        val stalled = PieceTrace.stalledPeers(handle.infoHash().toHex(), piece, quietMs = 4000, minAsked = 8)
+        if (stalled.isEmpty()) return
+        // Only with others to take over, and never more than a few at a time.
+        if (handle.status().numPeers() < 6) return
+        for ((ep, n) in stalled) {
+            val host = ep.substringBeforeLast(':').removePrefix("[").removeSuffix("]")
+            if (host.isEmpty() || host in stalledBans || stalledBans.size >= 4) continue
+            if (setIpBlocked(host, true)) {
+                stalledBans[host] = System.currentTimeMillis() + 120_000
+                log("STREAM", "Dropped a peer holding $n requested blocks of piece $piece without sending any (${maskIps(host)}); kept away for 2 minutes")
+            }
+        }
+    }
+
+    private fun releaseStalledBans() {
+        val now = System.currentTimeMillis()
+        stalledBans.entries.filter { it.value <= now }.forEach { (host, _) -> setIpBlocked(host, false); stalledBans.remove(host) }
+    }
+
+    /** Blocks (disconnecting it) or unblocks one address through libtorrent's IP filter. */
+    private fun setIpBlocked(host: String, blocked: Boolean): Boolean = runCatching {
+        val sw = session.javaClass.getMethod("swig").invoke(session) ?: error("no session")
+        val filter = sw.javaClass.methods.first { it.name == "get_ip_filter" && it.parameterCount == 0 }.invoke(sw)
+        val addrCls = Class.forName("org.libtorrent4j.swig.address")
+        val ec = Class.forName("org.libtorrent4j.swig.error_code").getConstructor().newInstance()
+        val addr = addrCls.methods.first { it.name == "from_string" && it.parameterCount == 2 }.invoke(null, host, ec)
+        val add = filter.javaClass.methods.first { it.name == "add_rule" && it.parameterCount == 3 }
+        val flag: Any = if (add.parameterTypes[2] == Long::class.javaPrimitiveType) (if (blocked) 1L else 0L) else (if (blocked) 1 else 0)
+        add.invoke(filter, addr, addr, flag)
+        sw.javaClass.methods.first { it.name == "set_ip_filter" && it.parameterCount == 1 }.invoke(sw, filter)
+        true
+    }.onFailure { log("STREAM", "Couldn't ${if (blocked) "block" else "unblock"} a stalled peer: $it") }.getOrDefault(false)
+
     fun clearCurrentStream() {
         PeerMemory.flush()
         currentStream?.release()
@@ -757,7 +832,7 @@ object TorrentEngine {
         val all = managed.values.toList().also { managed.clear(); trackersByHash.clear() }
         all.filter { it.isValid }.forEach { session.remove(it, SessionHandle.DELETE_FILES) }
         TorrentStore.clearSeedingState()
-        saveDir.listFiles()?.forEach { it.deleteRecursively() }
+        saveDir.listFiles()?.forEach { deleteWhenReleased(it) }
     }
 
     // --- Storage ---
@@ -775,7 +850,8 @@ object TorrentEngine {
     fun fileComplete(hash: String, index: Int): Boolean {
         val th = managed[hash]?.takeIf { it.isValid } ?: return false
         val ti = th.torrentFile() ?: return false
-        return th.fileProgress()[index] >= ti.files().fileSize(index)
+        if (index < 0 || index >= ti.files().numFiles()) return false
+        return (th.fileProgress().getOrNull(index) ?: return false) >= ti.files().fileSize(index)
     }
 
     fun torrentDir(hash: String) = File(saveDir, hash)
@@ -812,13 +888,28 @@ object TorrentEngine {
         if (gone) "removed this file; your downloads from the same torrent carry on" else "couldn't remove ${f?.name ?: "the file"}"
     }
 
+    /**
+     * Deletes [f], retrying for a few seconds: libtorrent removes torrents in the background
+     * and on Windows a file it still has open can't be deleted yet.
+     */
+    private fun deleteWhenReleased(f: File) {
+        if (f.deleteRecursively() || !f.exists()) return
+        holdScope.launch {
+            repeat(10) {
+                kotlinx.coroutines.delay(500)
+                if (f.deleteRecursively() || !f.exists()) return@launch
+            }
+            log("APP", "Couldn't delete ${f.name}; it's still in use")
+        }
+    }
+
     fun deleteData(hash: String) {
         if (currentStream?.infoHash == hash) clearCurrentStream()
         managed.remove(hash)?.takeIf { it.isValid }?.let { session.remove(it, SessionHandle.DELETE_FILES) }
         trackersByHash.remove(hash)
         TorrentStore.forgetSeeding(hash)
         DownloadPins.forgetTorrent(hash)
-        File(saveDir, hash).deleteRecursively()
+        deleteWhenReleased(File(saveDir, hash))
         log("APP", "Deleted downloaded data for ${hash.take(8)}")
     }
 
@@ -826,9 +917,16 @@ object TorrentEngine {
      * Keep downloads under the storage limit by deleting the least recently watched ones.
      * [keepHash] (and whatever is playing) is never deleted.
      */
+    @Volatile private var lastLimitCheck = 0L
+
     suspend fun enforceStorageLimit(keepHash: String? = null, reserveBytes: Long = 0) {
         val limit = Settings.current.storageLimitBytes
         if (limit <= 0) return
+        // The background check (every 5 s from the seeding loop) walks every downloaded file:
+        // once a minute is plenty. Making room for a new video always checks.
+        val now = System.currentTimeMillis()
+        if (reserveBytes == 0L && now - lastLimitCheck < 60_000) return
+        lastLimitCheck = now
         val usage = diskUsage().toMutableMap()
         var total = usage.values.sum() + reserveBytes - (keepHash?.let { usage[it] } ?: 0)
         if (Settings.current.keepDownloads) total -= DownloadPins.hashes().sumOf { usage[it] ?: 0L }

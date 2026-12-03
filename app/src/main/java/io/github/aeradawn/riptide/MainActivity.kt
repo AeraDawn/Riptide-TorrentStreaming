@@ -305,7 +305,7 @@ private fun StreamApp() {
         }
     }
 
-    if (showAdd) AddSheet(onDismiss = { showAdd = false }, onFind = { showAdd = false; nav.navigate("find?q=") })
+    if (showAdd) AddSheet(onDismiss = { showAdd = false }, onFind = { showAdd = false; nav.navigate("find?q=") }, onOpenTitle = { id -> showAdd = false; nav.navigate("media/$id") { launchSingleTop = true } })
 }
 
 @Composable

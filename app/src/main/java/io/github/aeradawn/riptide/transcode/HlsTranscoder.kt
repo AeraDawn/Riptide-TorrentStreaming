@@ -149,6 +149,9 @@ class HlsTranscoder(
     /** Converted video ready so far, in ms from where the conversion started. */
     val producedMs: Long get() = muxer.producedUs / 1000
 
+    @Volatile private var videoDrain: Thread? = null
+    @Volatile private var audioDrain: Thread? = null
+
     fun stop() {
         if (stopped) return
         stopped = true
@@ -160,7 +163,11 @@ class HlsTranscoder(
         glThread?.quitSafely()
         runCatching { videoEncoder?.signalEndOfInputStream() }
         thread {
+            // Release the encoders only once the threads draining them have finished (a fixed
+            // wait could free them under a drain thread still using them).
             Thread.sleep(300)
+            runCatching { videoDrain?.join(2000) }
+            runCatching { audioDrain?.join(2000) }
             runCatching { videoEncoder?.stop(); videoEncoder?.release() }
             runCatching { audioEncoder?.stop(); audioEncoder?.release() }
             muxer.close()
@@ -378,7 +385,7 @@ class HlsTranscoder(
         enc.start()
         status("Video encoder started: ${w}x$h, ${enc.name}")
         videoEncoder = enc
-        thread(name = "video-drain") { drainVideo(enc) }
+        videoDrain = thread(name = "video-drain") { drainVideo(enc) }
 
         val t = HandlerThread("convert-gl").also { it.start() }
         glThread = t
@@ -531,7 +538,7 @@ class HlsTranscoder(
             enc.start()
             audioEncoder = enc
             status("Audio encoder started: $sampleRate Hz, $channels ch in")
-            thread(name = "audio-drain") { drainAudio(enc) }
+            audioDrain = thread(name = "audio-drain") { drainAudio(enc) }
         } catch (e: Exception) {
             status("Audio encoder failed: ${e.message}")
             audioEncoder = null
@@ -548,16 +555,26 @@ class HlsTranscoder(
         val frames = pcm.remaining() / (2 * inCh)
         if (frames <= 0) return
         val stereo = ByteBuffer.allocate(frames * 4).order(ByteOrder.LITTLE_ENDIAN)
+        // 5.1 / 7.1 to stereo the usual way (centre and surrounds at -3 dB), scaled so the sum
+        // can't clip; read straight from the buffer (this runs ~48,000 times a second).
+        val base0 = pcm.position()
+        val surround = inCh >= 6
+        val wide = inCh >= 8 // 7.1: FL FR FC LFE BL BR SL SR
+        val gain = if (!surround) 1.0 else 1.0 / (1.0 + 0.707 + 0.707 * (if (wide) 2 else 1))
         for (f in 0 until frames) {
-            val base = pcm.position() + f * 2 * inCh
-            val s = ShortArray(inCh) { pcm.getShort(base + it * 2) }
-            val (l, r) = when {
-                inCh == 1 -> s[0].toInt() to s[0].toInt()
-                inCh >= 6 -> { // L R C LFE Ls Rs
-                    val c = s[2] * 0.707
-                    (s[0] + c + s[4] * 0.707).toInt() to (s[1] + c + s[5] * 0.707).toInt()
-                }
-                else -> s[0].toInt() to s[1].toInt()
+            val b = base0 + f * 2 * inCh
+            val l: Int
+            val r: Int
+            if (inCh == 1) {
+                l = pcm.getShort(b).toInt(); r = l
+            } else if (surround) {
+                val c = pcm.getShort(b + 4) * 0.707
+                var ld = pcm.getShort(b) + c + pcm.getShort(b + 8) * 0.707
+                var rd = pcm.getShort(b + 2) + c + pcm.getShort(b + 10) * 0.707
+                if (wide) { ld += pcm.getShort(b + 12) * 0.707; rd += pcm.getShort(b + 14) * 0.707 }
+                l = (ld * gain).toInt(); r = (rd * gain).toInt()
+            } else {
+                l = pcm.getShort(b).toInt(); r = pcm.getShort(b + 2).toInt()
             }
             stereo.putShort(l.coerceIn(-32768, 32767).toShort())
             stereo.putShort(r.coerceIn(-32768, 32767).toShort())
