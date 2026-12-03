@@ -45,6 +45,63 @@ object MkvCues {
         return p
     }
 
+    /**
+     * For an MKV whose index (Cues) sits after the video (usually at the very end): a patch that
+     * hides the SeekHead's pointer to it, so a player starts from the first frames instead of
+     * first fetching the end of the file. Only the header must be on disk. Returns the patch and
+     * where the Cues start, or null when there's nothing to hide (the index comes first, or no
+     * SeekHead points to it).
+     */
+    fun hideIndex(file: File): Pair<Patch, Long>? = runCatching {
+        RandomAccessFile(file, "r").use { f ->
+            val ebml = readHeader(f, 0) ?: return null
+            val segAt = ebml.headerLen + ebml.size
+            val seg = readHeader(f, segAt) ?: return null
+            if (seg.id != ID_SEGMENT) return null
+            val dataStart = segAt + seg.headerLen
+            var at = dataStart
+            var cuesAt = -1L
+            var seekIdDataAt = -1L
+            var seekIdLen = 0L
+            val limit = dataStart + 2 * 1024 * 1024
+            while (at < limit) {
+                val h = readHeader(f, at) ?: break
+                when (h.id) {
+                    ID_CUES -> return null // the index comes before the video: nothing to wait for
+                    ID_CLUSTER -> break
+                    ID_SEEKHEAD -> {
+                        var c = at + h.headerLen
+                        val ce = c + h.size
+                        while (c < ce) {
+                            val sk = readHeader(f, c) ?: break
+                            if (sk.id == ID_SEEK) {
+                                var d = c + sk.headerLen
+                                val de = d + sk.size
+                                var idAt = -1L; var idLen = 0L; var isCues = false; var pos = -1L
+                                while (d < de) {
+                                    val e = readHeader(f, d) ?: break
+                                    if (e.id == ID_SEEK_ID) { idAt = d + e.headerLen; idLen = e.size; isCues = readUInt(f, idAt, e.size) == ID_CUES }
+                                    if (e.id == ID_SEEK_POSITION) pos = readUInt(f, d + e.headerLen, e.size)
+                                    d += e.headerLen + e.size
+                                }
+                                if (isCues && pos >= 0) { cuesAt = dataStart + pos; seekIdDataAt = idAt; seekIdLen = idLen }
+                            }
+                            c += sk.headerLen + sk.size
+                        }
+                    }
+                }
+                if (h.unknown) break
+                at += h.headerLen + h.size
+            }
+            if (cuesAt < 0 || seekIdDataAt < 0 || seekIdLen != 4L) return null
+            // The Seek entry now names the segment Info instead: players look only for Cues.
+            val patch = Patch(Long.MAX_VALUE / 2, ByteArray(0), seekIdDataAt, byteArrayOf(0x15, 0x49, 0xA9.toByte(), 0x66), 0)
+            patch to cuesAt
+        }
+    }.getOrNull()
+
+    private const val ID_SEEK_POSITION = 0x53ACL
+
     private class Header(val id: Long, val size: Long, val headerLen: Int, val sizeLen: Int, val unknown: Boolean)
 
     private fun readHeader(f: RandomAccessFile, at: Long): Header? {

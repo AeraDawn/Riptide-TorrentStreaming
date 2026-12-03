@@ -57,6 +57,46 @@ class TorrentStream(
     /** Pieces covering the first few MB: the header plus the first seconds of video. */
     private val headPieces = (HEAD_BYTES / pieceLength).toInt().coerceIn(2, 24)
 
+    // ---- MKV index held back (Android): play from the first frames, fetch the index after ----
+    /**
+     * An MKV whose seek index isn't here yet: the player starts without it (the header it sees
+     * hides the pointer), and the index is fetched once playing is steady, at exactly where the
+     * header says it is. Until then the end of the file isn't fetched, so it doesn't compete
+     * with the start. [revealIndex] lets the player see it again (it reloads to use it).
+     */
+    @Volatile var indexHidden: Boolean = hideMkvIndex && !complete() &&
+        (fileName.endsWith(".mkv", true) || fileName.endsWith(".webm", true))
+        private set
+    @Volatile private var indexFetching = false
+    /** Where the index starts in the file (from the header), once known. */
+    @Volatile private var indexAt = -1L
+
+    /** Fetch the index now (once playing is steady, or straight away when it's needed). */
+    fun fetchIndex() {
+        if (indexFetching || released) return
+        indexFetching = true
+        val from = if (indexAt >= 0) pieceAt(indexAt) else lastPiece - ((TAIL_BYTES / pieceLength).toInt().coerceIn(1, 4) - 1)
+        runCatching {
+            for ((k, p) in (from.coerceAtLeast(firstPiece)..lastPiece).withIndex()) if (!handle.havePiece(p)) handle.setPieceDeadline(p, 200 + k * 100)
+        }
+        TorrentEngine.debug("STREAM") { "fetching the seek index: pieces $from..$lastPiece" + if (indexAt >= 0) " (index at byte $indexAt)" else "" }
+    }
+
+    /** The index's pieces are all here. */
+    fun indexReady(): Boolean = runCatching {
+        val from = if (indexAt >= 0) pieceAt(indexAt) else lastPiece
+        (from.coerceAtLeast(firstPiece)..lastPiece).all { handle.havePiece(it) }
+    }.getOrDefault(false)
+
+    /** Show the player the real header again (it then reloads to read the index). */
+    fun revealIndex() = synchronized(this) {
+        if (!indexHidden) return@synchronized
+        indexHidden = false
+        cuesDecided = false
+        cuesPatch = null
+        fetchIndex()
+    }
+
     init {
         // Fast start: fetch the very start of the file before anything else, in order, with
         // tight deadlines so libtorrent asks several peers for them at once.
@@ -78,6 +118,7 @@ class TorrentStream(
     /** MKV seek indexes and many MP4 headers sit at the end of the file: fetch it early too. */
     private fun prioritizeTail() {
         if (!Settings.current.prioritizeEdges) return
+        if (indexHidden && !indexFetching) return // held back until playing is steady
         val tailPieces = (TAIL_BYTES / pieceLength).toInt().coerceIn(1, 4)
         for (k in 0 until tailPieces) {
             val piece = lastPiece - k
@@ -232,7 +273,7 @@ class TorrentStream(
             if (on) {
                 unfocused = prios.copyOf()
                 val keepHead = firstPiece..min(lastPiece, firstPiece + headPieces - 1)
-                val keepTail = max(firstPiece, lastPiece - 1)..lastPiece
+                val keepTail = if (indexHidden && !indexFetching) IntRange.EMPTY else max(firstPiece, lastPiece - 1)..lastPiece
                 val keepNear = around..min(lastPiece, around + windowPieces - 1)
                 // A few missing pieces elsewhere in the file keep downloading slowly: with
                 // nothing at all left to download, libtorrent counts the torrent finished, tells
@@ -345,6 +386,8 @@ class TorrentStream(
     }
 
     @Volatile private var lastEarlyPiece = -1
+    private var queueMisses = 0
+    private var missNoted = false
 
     /**
      * How many bytes from [offset] (within [piece]) are already written to disk, block after
@@ -354,7 +397,11 @@ class TorrentStream(
      */
     private fun readyInPiece(piece: Int, offset: Long): Long = runCatching {
         val queue = DownloadQueue.of(handle) ?: return 0L
-        val blocks = queue[piece] ?: return 0L
+        val blocks = queue[piece] ?: run {
+            // Once per session, after ~6 s of asking: the piece being waited on isn't in the queue.
+            if (++queueMisses == 50 && !missNoted) { missNoted = true; TorrentEngine.note("STREAM", "download queue has no entry for piece $piece (it has ${queue.size}: ${queue.keys.take(8)})") }
+            return 0L
+        }
         val block = 16 * 1024
         var i = (offset / block).toInt()
         if (i >= blocks.size || !blocks[i]) return 0L
@@ -399,16 +446,24 @@ class TorrentStream(
 
         @Volatile private var described = 0
 
-        /** The first few times: what the queue holds, so a log shows whether early reads can work. */
+        /**
+         * The first few times the queue isn't empty: what it holds and how its entries read, so a
+         * log shows whether early reads can work on this libtorrent4j (and if not, why).
+         */
         private fun describe(map: Map<Int, BooleanArray>, raw: Iterable<*>) {
-            if (described >= 3 || map.isEmpty()) return
+            val items = raw.toList()
+            if (described >= 3 || items.isEmpty()) return
             described++
-            val sample = raw.firstOrNull()?.let { pp -> (call(pp, "blocks") as? Array<*>)?.firstOrNull() ?: (call(pp, "blocks") as? Iterable<*>)?.firstOrNull() }
-            val state = sample?.let { call(it, "state", "getState", "blockState") }
-            TorrentEngine.debug("STREAM") {
-                "download queue: ${map.size} pieces, " + map.entries.take(4).joinToString { (p, b) -> "#$p ${b.count { it }}/${b.size} on disk" } +
-                    " (a block's state reads as ${state?.javaClass?.simpleName}=$state)"
-            }
+            val pp = items.first()
+            val blocksRaw = pp?.let { call(it, "blocks") }
+            val firstBlock = when (blocksRaw) { is Array<*> -> blocksRaw.firstOrNull(); is Iterable<*> -> blocksRaw.firstOrNull(); else -> null }
+            val state = firstBlock?.let { call(it, "state", "getState", "blockState") }
+            fun methods(o: Any?) = o?.javaClass?.methods?.filter { it.parameterCount == 0 && it.declaringClass != Any::class.java }?.joinToString(",") { it.name } ?: "-"
+            TorrentEngine.note("STREAM",
+                "download queue: ${items.size} entries, ${map.size} read; " +
+                    map.entries.take(4).joinToString { (p, b) -> "#$p ${b.count { it }}/${b.size} on disk" } +
+                    " | entry ${pp?.javaClass?.simpleName} [${methods(pp)}] index=${pp?.let { call(it, "pieceIndex", "piece_index", "index") }}" +
+                    " blocks=${blocksRaw?.javaClass?.simpleName} block ${firstBlock?.javaClass?.simpleName} [${methods(firstBlock)}] state=${state?.javaClass?.simpleName}:$state")
         }
 
         private fun fail(why: String) {
@@ -461,6 +516,9 @@ class TorrentStream(
     }
 
     companion object {
+        /** Hold back MKV seek indexes (set by the Android app, whose player can reload to use them). */
+        @Volatile var hideMkvIndex = false
+
         /** Runs [expectSoon] jumps one at a time, for every stream. */
         private val expectRunner = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "stream-expect").apply { isDaemon = true } }
         private const val HEAD_BYTES = 6L * 1024 * 1024
@@ -484,12 +542,29 @@ class TorrentStream(
             val deadline = t0 + 15_000
             while (!released && handle.isValid && System.currentTimeMillis() < deadline && isChecking()) Thread.sleep(100)
             val t1 = System.currentTimeMillis()
-            cuesPatch = MkvCues.patchFor(file, isComplete())
+            cuesPatch = if (indexHidden) hiddenIndexPatch() else MkvCues.patchFor(file, isComplete())
             cuesDecided = true
             val t2 = System.currentTimeMillis()
             if (t2 - t0 > 2_000) TorrentEngine.note("STREAM", "Opening $fileName took ${(t2 - t0) / 1000}s (waiting for the torrent check ${(t1 - t0) / 1000}s, seek index ${(t2 - t1) / 1000}s${if (cuesPatch != null) ", index built" else ""})")
         }
         cuesPatch
+    }
+
+    /** The header patch hiding the index; reads the header first (waiting for it if needed). */
+    private fun hiddenIndexPatch(): MkvCues.Patch? {
+        var got = 0L
+        val want = min(length, 256L * 1024)
+        while (got < want && !released) got += awaitData(got, (want - got).toInt()) { released }.coerceAtLeast(0)
+        val found = MkvCues.hideIndex(file)
+        if (found == null) {
+            // Nothing to hide (the index comes first, or isn't pointed to): fetch the end as before.
+            indexHidden = false
+            prioritizeTail()
+            return null
+        }
+        indexAt = found.second
+        TorrentEngine.debug("STREAM") { "$fileName: playing without the seek index for now (it's at byte $indexAt, piece ${pieceAt(indexAt)}); fetched once playing is steady" }
+        return found.first
     }
 
     private fun isChecking(): Boolean = runCatching {

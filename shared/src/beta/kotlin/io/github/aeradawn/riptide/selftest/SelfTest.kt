@@ -246,7 +246,9 @@ object SelfTest {
         var hash: String? = null
         try {
             val t = if (case.hash != null) {
-                // A library video: its own .torrent; nothing of it is deleted afterwards.
+                // A library video: start it cold (nothing of it on disk), and clear it again after,
+                // so the next test of it is clean too. Your downloads are never removed.
+                case.fileIndex?.let { i -> add(Line("  Starting cold", true, TorrentEngine.discardTestFile(case.hash, i))) }
                 withContext(Dispatchers.IO) { TorrentStore.load(case.hash) } ?: error("the .torrent for this video is missing")
             } else {
                 add(Line("  Finding the torrent…", null))
@@ -357,6 +359,11 @@ object SelfTest {
             hash?.let { h ->
                 runCatching { TorrentEngine.deleteData(h) }
                 runCatching { TorrentStore.forget(h) }
+            }
+            // A library video: remove what the test downloaded (never your downloads).
+            if (case.hash != null && case.fileIndex != null) {
+                runCatching { TorrentEngine.discardTestFile(case.hash, case.fileIndex) }
+                    .onSuccess { add(Line("  Downloaded data removed", true, it)) }
             }
             add(Line("  Closed and cleaned up", true))
         } }

@@ -6,6 +6,8 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Platform.init(this)
+        // MKVs start without waiting for their seek index; the player reloads to use it later.
+        TorrentStream.hideMkvIndex = true
         CrashLog.init(this)
         Settings.init()
         TorrentStore.init()

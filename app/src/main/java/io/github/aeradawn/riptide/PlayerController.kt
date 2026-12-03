@@ -144,6 +144,8 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             val m = v?.let { withContext(Dispatchers.IO) { Library.dao.mediaNow(it.mediaId) } }
             val resume = v?.takeIf { it.positionMs > 10_000 && !it.watched && Settings.current.resumeMode != "NEVER" }?.positionMs
             if (stream !== s) return@launch // another video was opened meanwhile
+            // Starting part-way in (or for the TV) needs the MKV's seek index straight away.
+            if (forCast || (resume ?: 0L) > 0L) withContext(Dispatchers.IO) { s.revealIndex() }
             player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs), if (forCast) 0L else resume ?: 0L)
             player.prepare()
             // For the TV: load (to learn the tracks and length) but don't play here.
@@ -272,6 +274,9 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         ExternalSubtitles.save(activity, openedHash, openedIndex, merged)
         selectAfterReload = ExternalSubtitles.TAG + subs.first().label
         val pos = player.currentPosition
+        // Reloading part-way into an MKV still playing without its index would restart it from
+        // the beginning: take the index first (the reload then carries the new subtitles).
+        if (s.indexHidden && pos > 2_000) { seekWithIndex(s, pos); TorrentEngine.note("PLAYER", "Loaded subtitles: ${subs.joinToString { it.label }}"); return }
         val play = player.playWhenReady
         player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), merged), pos)
         player.prepare()
@@ -669,7 +674,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             castSuspended = false
             player.prepare()
         }
-        player.seekTo(positionMs)
+        seekTo(positionMs)
         player.play()
     }
 
@@ -687,10 +692,40 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     }
 
     fun seekTo(ms: Long) {
+        // An MKV started without its seek index can't seek yet: fetch the index, then reload at ms.
+        stream?.takeIf { it.indexHidden }?.let { seekWithIndex(it, ms); return }
         // Ask for the pieces at the new place now, rather than when the player gets round to reading there.
         val dur = player.duration
         if (dur > 0) stream?.expectSoon(ms.toDouble() / dur)
         player.seekTo(ms)
+    }
+
+    private var indexSeekTarget = -1L
+    private var indexSeekJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * The first seek in an MKV that started without its index: wait for the index (fetched now,
+     * at exactly where the header says it is), then reload the video at [ms] so the player reads
+     * it. Later seeks during the wait just move the target.
+     */
+    private fun seekWithIndex(s: TorrentStream, ms: Long) {
+        indexSeekTarget = ms
+        if (indexSeekJob?.isActive == true) return
+        val play = player.playWhenReady
+        player.pause()
+        indexSeekJob = scope.launch {
+            val t0 = System.currentTimeMillis()
+            withContext(Dispatchers.IO) { s.fetchIndex() }
+            while (stream === s && !withContext(Dispatchers.IO) { s.indexReady() }) delay(150)
+            if (stream !== s) return@launch
+            withContext(Dispatchers.IO) { s.revealIndex() }
+            val dur = player.duration
+            if (dur > 0) s.expectSoon(indexSeekTarget.toDouble() / dur)
+            TorrentEngine.note("PLAYER", "Seek index ready after ${System.currentTimeMillis() - t0}ms; reloading at ${indexSeekTarget / 1000}s")
+            player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs), indexSeekTarget)
+            player.prepare()
+            player.playWhenReady = play
+        }
     }
 
     fun changeSpeed(value: Float) {
@@ -849,6 +884,8 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                 probeSubs = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
                 if (TestHooks.muted && player.volume != 0f) player.volume = 0f
                 stream?.let { s ->
+                    // An MKV started without its seek index: fetch it once playing is steady.
+                    if (s.indexHidden && player.isPlaying && player.totalBufferedDuration >= 8_000) withContext(Dispatchers.IO) { s.fetchIndex() }
                     stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
                     pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
                 }

@@ -347,6 +347,8 @@ object CastManager {
         lastDevice = device
         lastMedia = media
         step(media.subtitles?.let { "Subtitles on the phone: ${it.label ?: it.language ?: "track ${it.ordinal + 1}"}" } ?: "Subtitles are off on the phone")
+        // A TV (and the converter) read the real file, index included, from the start.
+        media.stream?.fetchIndex()
         if (media.stream != null && needsConversion(device.type, media.fileName, media.subtitles != null)) {
             air?.let { a -> main.launch(Dispatchers.IO) { a.stop() } }
             air = null

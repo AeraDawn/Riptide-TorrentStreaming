@@ -787,6 +787,31 @@ object TorrentEngine {
         }.orEmpty()
 
     /** Stop a torrent and delete its downloaded data. Its .torrent stays in the library. */
+    /**
+     * Self-test "Test this video": removes what playing file [fileIndex] of [hash] downloaded, so
+     * a test starts (and leaves) it cold. Your downloads (Download buttons) are never touched: if
+     * other files of the torrent are downloads, only this file goes — the torrent leaves the
+     * session and is added back for them, and libtorrent re-checks what's on disk. If the file
+     * itself is a download, nothing is removed. Returns what was done, for the test's report.
+     */
+    suspend fun discardTestFile(hash: String, fileIndex: Int): String = withContext(Dispatchers.IO) {
+        if (DownloadPins.isPinned(hash, fileIndex)) return@withContext "kept: it's one of your downloads"
+        if (!DownloadPins.isPinnedTorrent(hash)) {
+            deleteData(hash)
+            return@withContext "removed everything the torrent had downloaded"
+        }
+        if (currentStream?.infoHash == hash) clearCurrentStream()
+        val th = managed.remove(hash)?.takeIf { it.isValid }
+        val path = runCatching { (th?.torrentFile() ?: TorrentStore.load(hash)?.info)?.files()?.filePath(fileIndex) }.getOrNull()
+        th?.let { runCatching { session.remove(it) } }
+        val f = path?.let { File(torrentDir(hash), it) }
+        val gone = f?.let { !it.exists() || it.delete() } ?: false
+        // Your downloads from the same torrent carry on.
+        val pinned = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }
+        if (pinned.isNotEmpty()) runCatching { downloadFiles(hash, pinned) }
+        if (gone) "removed this file; your downloads from the same torrent carry on" else "couldn't remove ${f?.name ?: "the file"}"
+    }
+
     fun deleteData(hash: String) {
         if (currentStream?.infoHash == hash) clearCurrentStream()
         managed.remove(hash)?.takeIf { it.isValid }?.let { session.remove(it, SessionHandle.DELETE_FILES) }
