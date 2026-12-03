@@ -118,7 +118,7 @@ android {
 }
 
 // Riptide's build of libtorrent4j 2.1.0-39 (see settings.gradle.kts).
-val libtorrent4j = "2.1.0-39-riptide.1"
+val libtorrent4j = "2.1.0-39-riptide.2"
 val media3 = "1.9.0"
 
 dependencies {

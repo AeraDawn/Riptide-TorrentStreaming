@@ -68,6 +68,40 @@ object Vlc {
 
     fun newFactory(forConverter: Boolean = false): MediaPlayerFactory {
         check(isAvailable()) { "VLC is missing from this installation." }
-        return MediaPlayerFactory(NativeDiscovery(BundledStrategy(), WindowsNativeDiscoveryStrategy()), *options(forConverter))
+        val opts = options(forConverter)
+        if (!forConverter) synchronized(spareLock) {
+            val ready = spare
+            if (ready != null && ready.first == opts.toList()) {
+                spare = null
+                prepare(delayMs = 30_000) // the next player's, once this one is going
+                return ready.second
+            }
+        }
+        return MediaPlayerFactory(NativeDiscovery(BundledStrategy(), WindowsNativeDiscoveryStrategy()), *opts)
+    }
+
+    /**
+     * Starting libVLC (loading it and scanning its plugins) took ~6 s on the UI thread the first
+     * time a video opened, frozen. A player's libVLC is started in the background ahead of time
+     * instead (at launch, and after each player takes one); [newFactory] hands it out if the
+     * subtitle settings it was made with haven't changed since.
+     */
+    @Volatile private var spare: Pair<List<String>, MediaPlayerFactory>? = null
+    private val spareLock = Any()
+
+    fun prepare(delayMs: Long = 0) {
+        Thread({
+            runCatching {
+                if (delayMs > 0) Thread.sleep(delayMs)
+                if (!isAvailable()) return@runCatching
+                val opts = options()
+                synchronized(spareLock) { if (spare?.first == opts.toList()) return@runCatching }
+                val started = System.currentTimeMillis()
+                val f = MediaPlayerFactory(NativeDiscovery(BundledStrategy(), WindowsNativeDiscoveryStrategy()), *opts)
+                val old = synchronized(spareLock) { spare.also { spare = opts.toList() to f } }
+                runCatching { old?.second?.release() }
+                TorrentEngine.debug("PLAYER") { "libVLC started ahead of time in ${System.currentTimeMillis() - started}ms" }
+            }.onFailure { TorrentEngine.note("PLAYER", "Couldn't start libVLC ahead of time: ${it.message}") }
+        }, "vlc-prepare").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
     }
 }

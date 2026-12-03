@@ -274,7 +274,8 @@ object TorrentEngine {
                 if (started.get()) {
                     beats++
                     if (beats % 6 == 0) runCatching { saveResumeData() }       // every 30 s
-                    if (beats % 60 == 0) runCatching { saveDhtState() }        // every 5 min
+                    // At 1 minute (a first launch has no saved table yet), then every 5 minutes.
+                    if (beats == 12 || beats % 60 == 0) runCatching { saveDhtState() }
                     if (beats % 12 == 0) runCatching { dropUnusedPrefetches() }
                 }
                 if (!verbose || !started.get()) continue
@@ -477,7 +478,8 @@ object TorrentEngine {
             // connect to as it's built with WebTorrent support. Public torrents only.
             var web = 0
             for (url in WEBTORRENT_TRACKERS) if (url !in existing && runCatching { th.addTracker(AnnounceEntry(url)) }.isSuccess) web++
-            if (web > 0 && isNew) log("APP", "Added $web WebTorrent trackers to ${hash.take(8)}")
+            // (A magnet's torrent is already in the session by now, so not only when it's new.)
+            if (web > 0) log("APP", "Added $web WebTorrent trackers to ${hash.take(8)}")
         }
         th.prioritizeFiles(Array(ti.numFiles()) { wanted[it] ?: Priority.IGNORE })
         applyConnectionLimit(th)
@@ -786,6 +788,14 @@ object TorrentEngine {
                 val p = org.libtorrent4j.AddTorrentParams.parseMagnetUri(magnet)
                 p.setSavePath(torrentDir(hash).apply { mkdirs() }.absolutePath)
                 p.setFlags(p.getFlags().and_(TorrentFlags.PAUSED.inv()).and_(TorrentFlags.AUTO_MANAGED.inv()).or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD))
+                // Finding the file list needs peers too: on a fresh DHT (Windows' first launch
+                // had 8-21 nodes) a magnet with dead trackers found none in 45 s. Ask the open
+                // trackers as well, unless the magnet's own trackers are private ones.
+                val s = Settings.current
+                val own = runCatching { p.getTrackers().toList() }.getOrDefault(emptyList())
+                if (!s.privateOnlyMode && s.addPublicTrackers && own.none { s.matchesPrivateHost(it) }) {
+                    runCatching { p.setTrackers(own + PUBLIC_TRACKERS.filter { it !in own }) }
+                }
                 prefetched[hash] = System.currentTimeMillis()
                 session.swig().async_add_torrent(p.swig())
                 log("APP", "Fetching metadata for ${hash.take(8)}; its peers stay connected for playback")
