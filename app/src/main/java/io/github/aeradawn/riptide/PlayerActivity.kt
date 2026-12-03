@@ -26,6 +26,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private var player: ExoPlayer? = null
+    private var assSupport: AssSupport? = null
     private var controller: PlayerController? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,7 +64,10 @@ class PlayerActivity : ComponentActivity() {
                 else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             )
             .setEnableDecoderFallback(true)
-        val exo = ExoPlayer.Builder(this, renderers)
+        // Styled ASS subtitles: libass times them in its own renderer and draws them over the video.
+        val ass = if (AssSupport.enabled) runCatching { AssSupport.forPlayer() }.getOrNull() else null
+        assSupport = ass
+        val exo = ExoPlayer.Builder(this, ass?.renderers(renderers) ?: renderers)
             .setLoadControl(loadControl)
             // Audio focus: pauses music/podcast apps when a video starts, and pauses the video
             // for calls. Also pause if headphones are unplugged or Bluetooth disconnects.
@@ -77,7 +81,8 @@ class PlayerActivity : ComponentActivity() {
             .setHandleAudioBecomingNoisy(true)
             .build()
             .also { player = it }
-        val c = PlayerController(this, exo).also { controller = it }
+        ass?.attach(exo)
+        val c = PlayerController(this, exo, ass).also { controller = it }
         c.open(stream, hash, index)
 
         setContent {
@@ -98,6 +103,8 @@ class PlayerActivity : ComponentActivity() {
         controller?.detachTestProbe()
         player?.release()
         player = null
+        assSupport?.release()
+        assSupport = null
         if (isFinishing) {
             // Casting is served from this screen's stream, so it ends with it.
             if (io.github.aeradawn.riptide.cast.CastManager.state.value !is io.github.aeradawn.riptide.cast.CastManager.State.Idle) {

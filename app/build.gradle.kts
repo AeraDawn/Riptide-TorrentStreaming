@@ -118,7 +118,7 @@ android {
 }
 
 // Riptide's build of libtorrent4j 2.1.0-39 (see settings.gradle.kts).
-val libtorrent4j = "2.1.0-39-riptide.3"
+val libtorrent4j = "2.1.0-39-riptide.4"
 val media3 = "1.9.0"
 
 dependencies {
@@ -137,6 +137,11 @@ dependencies {
     implementation("androidx.media3:media3-ui:$media3")
     // FFmpeg audio decoders (E-AC3, AC3, DTS, TrueHD…) built by the Jellyfin project; version must match media3
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:$media3+1")
+    // ASS/SSA subtitles drawn by libass, with their own fonts and styling (MIT). 0.5.1 is the
+    // newest built for Media3 1.8-1.9; 0.6 needs Media3 1.11, which the FFmpeg decoder above
+    // isn't built for yet. Its Media3 parts are held to this app's version.
+    implementation("io.github.peerless2012:ass-media:0.5.1")
+    implementation("androidx.media3:media3-effect:$media3")
 
     // UI
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))

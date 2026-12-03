@@ -54,8 +54,12 @@ class TorrentStream(
     @Volatile var readPosition = 0L
         private set
 
-    /** Pieces covering the first few MB: the header plus the first seconds of video. */
-    private val headPieces = (HEAD_BYTES / pieceLength).toInt().coerceIn(2, 24)
+    /**
+     * Pieces covering the first few MB: the header plus the first seconds of video. Counted
+     * from where the file really starts and ends in them: at least 2 whole pieces put 32 MB
+     * at top priority with 16 MB pieces, to get 6 MB.
+     */
+    private val headPieces = (pieceAt(min(length, HEAD_BYTES) - 1) - firstPiece + 1).coerceIn(1, 24)
 
     // ---- MKV index held back (Android): play from the first frames, fetch the index after ----
     /**
@@ -71,10 +75,43 @@ class TorrentStream(
     /** Where the index starts in the file (from the header), once known. */
     @Volatile private var indexAt = -1L
 
+    // Declared before init (which reads them): Kotlin runs initialisers in file order.
+    /**
+     * Fetching an index by its exact bytes needs block requests (Riptide's libtorrent4j) and
+     * reading blocks before their piece is complete ("Play pieces as they arrive").
+     */
+    private val exactRanges get() = TorrentEngine.canRequestBlocks && Settings.current.partialPieces
+
+    private enum class Mp4Tail { LOOKING, NONE, EXACT, PIECES }
+
+    /**
+     * What an MP4 needs from the end of the file. Its index (moov) is usually a few MB, but at
+     * the end it meant whole pieces there (16-32 MB) at top priority before the first frame.
+     * LOOKING: reading the box headers to find it; NONE: it's at the start; EXACT: fetching
+     * just its bytes; PIECES: as before (not an MP4, no block requests, or not found).
+     */
+    @Volatile private var mp4Tail: Mp4Tail =
+        if (!completeCached && exactRanges && listOf(".mp4", ".m4v", ".mov").any { fileName.endsWith(it, true) }) Mp4Tail.LOOKING
+        else Mp4Tail.PIECES
+
+    /** The index's exact bytes in the file (MP4 moov or MKV Cues), once known. */
+    @Volatile private var indexRange: LongRange? = null
+
+
     /** Fetch the index now (once playing is steady, or straight away when it's needed). */
     fun fetchIndex() {
         if (indexFetching || released) return
         indexFetching = true
+        // Just the index's own bytes (its size is in its header), not the 16-32 MB of pieces
+        // around it; the whole pieces only if that doesn't work out.
+        if (indexAt >= 0 && exactRanges) {
+            Thread({ fetchMkvIndexExactly() }, "mkv-index").apply { isDaemon = true }.start()
+            return
+        }
+        fetchIndexPieces()
+    }
+
+    private fun fetchIndexPieces() {
         val from = if (indexAt >= 0) pieceAt(indexAt) else lastPiece - ((TAIL_BYTES / pieceLength).toInt().coerceIn(1, 4) - 1)
         runCatching {
             for ((k, p) in (from.coerceAtLeast(firstPiece)..lastPiece).withIndex()) if (!handle.havePiece(p)) handle.setPieceDeadline(p, 200 + k * 100)
@@ -82,8 +119,8 @@ class TorrentStream(
         TorrentEngine.debug("STREAM") { "fetching the seek index: pieces $from..$lastPiece" + if (indexAt >= 0) " (index at byte $indexAt)" else "" }
     }
 
-    /** The index's pieces are all here. */
-    fun indexReady(): Boolean = runCatching {
+    /** The index's pieces are all here (or, when its exact bytes are known, those bytes). */
+    fun indexReady(): Boolean = indexRange?.let { r -> runCatching { bytesReady(r.first, r.last - r.first + 1) }.getOrDefault(false) } ?: runCatching {
         val from = if (indexAt >= 0) pieceAt(indexAt) else lastPiece
         (from.coerceAtLeast(firstPiece)..lastPiece).all { handle.havePiece(it) }
     }.getOrDefault(false)
@@ -109,7 +146,8 @@ class TorrentStream(
         // tight deadlines so libtorrent asks several peers for them at once.
         if (!complete()) {
             prioritizeHead()
-            prioritizeTail()
+            prioritizeTail() // held back for an MP4 while its index is looked for
+            if (mp4Tail == Mp4Tail.LOOKING) Thread({ locateMp4Index() }, "mp4-index").apply { isDaemon = true }.start()
         }
         TorrentEngine.debug("STREAM") { "opened $fileName: ${length}B, pieces $firstPiece..$lastPiece of ${pieceLength}B, window $windowPieces pieces, complete=$completeCached, file=${file.absolutePath} exists=${file.exists()}" }
     }
@@ -126,6 +164,9 @@ class TorrentStream(
     private fun prioritizeTail() {
         if (!Settings.current.prioritizeEdges) return
         if (indexHidden && !indexFetching) return // held back until playing is steady
+        // An MP4 whose index is being looked for, was found at the start, or is being fetched
+        // byte by byte: nothing to fetch from the end as whole pieces.
+        if (mp4Tail != Mp4Tail.PIECES) return
         val tailPieces = (TAIL_BYTES / pieceLength).toInt().coerceIn(1, 4)
         for (k in 0 until tailPieces) {
             val piece = lastPiece - k
@@ -285,7 +326,11 @@ class TorrentStream(
             if (on) {
                 unfocused = prios.copyOf()
                 val keepHead = firstPiece..min(lastPiece, firstPiece + headPieces - 1)
-                val keepTail = if (indexHidden && !indexFetching) IntRange.EMPTY else max(firstPiece, lastPiece - 1)..lastPiece
+                val keepTail = if ((indexHidden && !indexFetching) || mp4Tail != Mp4Tail.PIECES) IntRange.EMPTY else max(firstPiece, lastPiece - 1)..lastPiece
+                // Pieces holding an index being fetched by exact bytes: wanted (libtorrent
+                // won't take block requests for a piece it isn't downloading), but at low
+                // priority, so libtorrent doesn't go after the rest of them first.
+                val indexPieces = indexRange?.let { pieceAt(it.first)..pieceAt(it.last) } ?: IntRange.EMPTY
                 val keepNear = around..min(lastPiece, around + windowPieces - 1)
                 // A few missing pieces elsewhere in the file keep downloading slowly: with
                 // nothing at all left to download, libtorrent counts the torrent finished, tells
@@ -305,7 +350,7 @@ class TorrentStream(
                     // while 34 MB of other pieces came in). With only needed pieces wanted,
                     // libtorrent also enters end-game and asks a second peer for a slow block.
                     else if (prios[p] != org.libtorrent4j.Priority.IGNORE && !handle.havePiece(p))
-                        prios[p] = if (p in spare) org.libtorrent4j.Priority.LOW else org.libtorrent4j.Priority.IGNORE
+                        prios[p] = if (p in spare || p in indexPieces) org.libtorrent4j.Priority.LOW else org.libtorrent4j.Priority.IGNORE
                 }
                 handle.prioritizePieces(prios)
                 focusApplied = prios.copyOf()
@@ -382,14 +427,19 @@ class TorrentStream(
             return min(maxLen.toLong(), min(end, length) - position).toInt()
         }
         if (!complete()) {
-            moveWindow(piece)
+            // Reading inside an index being fetched by its exact bytes: no window or deadlines
+            // there (those would make libtorrent fetch the whole 16 MB pieces around it).
+            val inExactIndex = indexRange?.let { position in it } == true
+            if (!inExactIndex) moveWindow(piece)
             // The player is waiting on this exact piece right now: make it the most urgent.
             if (!handle.havePiece(piece)) {
                 // After a jump focus is set around the estimated spot; if the player reads from
                 // outside it (it often starts a little earlier), move it to where the player is.
-                if (focused && piece !in focusAround..min(lastPiece, focusAround + windowPieces - 1)) setFocus(false, piece)
-                setFocus(true, piece)
-                handle.setPieceDeadline(piece, 0)
+                if (!inExactIndex) {
+                    if (focused && piece !in focusAround..min(lastPiece, focusAround + windowPieces - 1)) setFocus(false, piece)
+                    setFocus(true, piece)
+                    handle.setPieceDeadline(piece, 0)
+                }
                 // A paused torrent (e.g. seeding was stopped) would never deliver it.
                 val now = System.currentTimeMillis()
                 if (now - lastResume > 5_000) { lastResume = now; runCatching { handle.resume() } }
@@ -403,6 +453,7 @@ class TorrentStream(
                     val ready = readyInPiece(piece, inPiece)
                     if (ready > 0) {
                         if (piece != lastEarlyPiece) { lastEarlyPiece = piece; TorrentEngine.debug("STREAM") { "reading piece $piece before it's complete (${ready / 1024} KB ready from here)" } }
+                        readEarly += piece
                         val pieceEndInFile = (piece + 1) * pieceLength - fileOffset
                         return min(min(maxLen.toLong(), ready), min(pieceEndInFile, length) - position).toInt()
                     }
@@ -413,6 +464,181 @@ class TorrentStream(
         if (complete() || handle.havePiece(piece)) lastHadPiece = piece
         val pieceEndInFile = (piece + 1) * pieceLength - fileOffset
         return min(maxLen.toLong(), min(pieceEndInFile, length) - position).toInt()
+    }
+
+    // ---- Data read before its piece was checked ----
+    /** Pieces the player has read from before they were complete and checked. */
+    private val readEarly = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private val badRead = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * [piece] failed its hash check. If the player already read some of it early, what it has
+     * (perhaps the index) may be wrong: [takeBadRead] tells it to load again from where it is.
+     */
+    fun onPieceFailed(piece: Int) {
+        if (readEarly.remove(piece)) {
+            badRead.set(true)
+            TorrentEngine.note("STREAM", "$fileName: piece $piece failed its check after the player read part of it; the player reloads")
+        }
+    }
+
+    /** True once after a piece the player read early failed its check. */
+    fun takeBadRead(): Boolean = badRead.getAndSet(false)
+
+    // ---- Exact index ranges: MP4 moov, MKV Cues (state declared near the top) ----
+    /**
+     * Block requests for file bytes [from, to). Their pieces must be wanted (libtorrent takes
+     * no requests for a piece it isn't downloading, and focus pauses most of the file): a
+     * paused one goes to low priority, so it's requestable without being fetched whole first.
+     */
+    private fun askFor(from: Long, to: Long) {
+        runCatching {
+            for (p in pieceAt(from)..pieceAt(to - 1)) {
+                if (!handle.havePiece(p) && handle.piecePriority(p) == org.libtorrent4j.Priority.IGNORE) handle.piecePriority(p, org.libtorrent4j.Priority.LOW)
+            }
+        }
+        TorrentEngine.requestRange(handle, fileOffset + from, fileOffset + to, pieceLength)
+    }
+
+    /** Whether all of [pos, pos + len) can be read now (pieces checked, or blocks written). */
+    private fun bytesReady(pos: Long, len: Long): Boolean {
+        if (complete()) return true
+        val end = min(length, pos + len)
+        var p = pos
+        while (p < end) {
+            val piece = pieceAt(p)
+            val pieceEndInFile = (piece + 1) * pieceLength - fileOffset
+            val upTo = min(end, pieceEndInFile)
+            if (!handle.havePiece(piece) && readyInPiece(piece, fileOffset + p - piece * pieceLength) < upTo - p) return false
+            p = upTo
+        }
+        return true
+    }
+
+    /** Asks for [pos, pos + len) by blocks and waits for it, at most [timeoutMs]; the bytes or null. */
+    private fun awaitBytes(pos: Long, len: Int, timeoutMs: Long): ByteArray? {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var asked = 0L
+        while (!released) {
+            if (bytesReady(pos, len.toLong())) {
+                return runCatching {
+                    java.io.RandomAccessFile(file, "r").use { f -> ByteArray(len).also { f.seek(pos); f.readFully(it) } }
+                }.getOrNull()
+            }
+            val now = System.currentTimeMillis()
+            if (now > deadline) return null
+            if (now - asked >= 1_000) { asked = now; askFor(pos, pos + len) }
+            Thread.sleep(100)
+        }
+        return null
+    }
+
+    /**
+     * Fetches [r] by blocks until it's all here. Past [fallbackMs], also as whole pieces with
+     * deadlines (peers that ignore block requests still get it there).
+     */
+    private fun fetchExactly(r: LongRange, what: String, fallbackMs: Long = 20_000) {
+        val t0 = System.currentTimeMillis()
+        var asked = 0L
+        var fellBack = false
+        TorrentEngine.debug("STREAM") { "$fileName: fetching just the $what, bytes ${r.first}..${r.last} (${(r.last - r.first + 1) / 1024} KB)" }
+        while (!released && !bytesReady(r.first, r.last - r.first + 1)) {
+            val now = System.currentTimeMillis()
+            if (now - asked >= 1_000) { asked = now; askFor(r.first, r.last + 1) }
+            if (!fellBack && now - t0 > fallbackMs) {
+                fellBack = true
+                TorrentEngine.debug("STREAM") { "$fileName: the $what is slow by blocks; asking for its pieces too" }
+                runCatching { for ((k, p) in (pieceAt(r.first)..pieceAt(r.last)).withIndex()) if (!handle.havePiece(p)) handle.setPieceDeadline(p, 200 + k * 100) }
+            }
+            Thread.sleep(150)
+        }
+        if (!released) TorrentEngine.debug("STREAM") { "$fileName: $what here after ${System.currentTimeMillis() - t0}ms" }
+    }
+
+    /**
+     * Walks an MP4's top-level boxes (each starts with its size and type) from the start of the
+     * file to find its index (moov). Before the video data (mdat): it comes with the head,
+     * nothing else to fetch. After it: just its bytes. Anything unexpected (a fragmented MP4, a
+     * damaged header, a slow header): back to fetching the end of the file as before.
+     */
+    private fun locateMp4Index() {
+        val t0 = System.currentTimeMillis()
+        val found = runCatching { findMoov() }.getOrNull()
+        if (released) return
+        when {
+            found == null -> {
+                mp4Tail = Mp4Tail.PIECES
+                prioritizeTail()
+                TorrentEngine.debug("STREAM") { "$fileName: MP4 index not found from its headers; fetching the end of the file as before" }
+            }
+            found.isEmpty() -> {
+                mp4Tail = Mp4Tail.NONE
+                TorrentEngine.debug("STREAM") { "$fileName: MP4 index is at the start (found in ${System.currentTimeMillis() - t0}ms); nothing to fetch from the end" }
+            }
+            else -> {
+                indexRange = found
+                mp4Tail = Mp4Tail.EXACT
+                TorrentEngine.debug("STREAM") { "$fileName: MP4 index at byte ${found.first}, ${(found.last - found.first + 1) / 1024} KB (found in ${System.currentTimeMillis() - t0}ms)" }
+                fetchExactly(found, "MP4 index")
+            }
+        }
+    }
+
+    /** The moov box's bytes; [LongRange.EMPTY] when it comes before the video data; null if not found. */
+    private fun findMoov(): LongRange? {
+        var at = 0L
+        var sawMdat = false
+        var steps = 0
+        while (at + 8 <= length && steps++ < 64) {
+            val n = min(16L, length - at).toInt()
+            // The first header comes with the head (fetched first anyway); later ones are one
+            // block each, asked for directly.
+            val h = awaitBytes(at, n, if (at == 0L) 20_000 else 10_000) ?: return null
+            val size32 = ((h[0].toLong() and 0xFF) shl 24) or ((h[1].toLong() and 0xFF) shl 16) or ((h[2].toLong() and 0xFF) shl 8) or (h[3].toLong() and 0xFF)
+            val type = String(h, 4, 4, Charsets.ISO_8859_1)
+            if (!type.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == ' ' || it == '\u00A9' }) return null
+            val size = when (size32) {
+                1L -> if (n < 16) return null else (8 until 16).fold(0L) { a, i -> (a shl 8) or (h[i].toLong() and 0xFF) }
+                0L -> length - at
+                else -> size32
+            }
+            if (size < 8 || at + size > length) return null
+            when (type) {
+                "moov" -> return if (sawMdat) at until at + size else LongRange.EMPTY
+                "mdat" -> sawMdat = true
+                "moof" -> return null // fragmented: its index works differently
+            }
+            at += size
+        }
+        return null
+    }
+
+    /** The MKV index (Cues): its exact size from its own header at [indexAt], then just those bytes. */
+    private fun fetchMkvIndexExactly() {
+        val at = indexAt
+        val h = awaitBytes(at, min(12L, length - at).toInt(), 10_000)
+        val r = h?.let { cuesRange(it, at) }
+        if (r == null) {
+            TorrentEngine.debug("STREAM") { "$fileName: MKV index header not read; fetching its pieces as before" }
+            fetchIndexPieces()
+            return
+        }
+        indexRange = r
+        fetchExactly(r, "MKV index")
+    }
+
+    /** From the bytes at [at]: the Cues element's range (ID 0x1C53BB6B, then its size). */
+    private fun cuesRange(h: ByteArray, at: Long): LongRange? {
+        if (h.size < 5 || (h[0].toInt() and 0xFF) != 0x1C || (h[1].toInt() and 0xFF) != 0x53 || (h[2].toInt() and 0xFF) != 0xBB || (h[3].toInt() and 0xFF) != 0x6B) return null
+        val s0 = h[4].toInt() and 0xFF
+        var len = 1
+        while (len <= 8 && s0 and (0x80 shr (len - 1)) == 0) len++
+        if (len > 8 || h.size < 4 + len) return null
+        var size = (s0 and (0xFF shr len)).toLong()
+        for (i in 1 until len) size = (size shl 8) or (h[4 + i].toLong() and 0xFF)
+        val end = at + 4 + len + size
+        if (size <= 0 || end > length) return null
+        return at until end
     }
 
     @Volatile private var lastEarlyPiece = -1

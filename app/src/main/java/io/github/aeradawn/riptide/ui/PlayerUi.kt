@@ -89,7 +89,8 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
     var panel by remember { mutableStateOf<SidePanel?>(null) }
     fun poke() { controls = true; poked = System.nanoTime() }
 
-    val prefs = Settings.current
+    // Followed live: the player's own menu changes some of these.
+    val prefs by Settings.flow.collectAsState()
     val look = prefs.player
     val skipMs = prefs.skipSeconds * 1000L
     val replayIcon = when (prefs.skipSeconds) { 5 -> Icons.Rounded.Replay5; 30 -> Icons.Rounded.Replay30; else -> Icons.Rounded.Replay10 }
@@ -155,6 +156,8 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     keepScreenOn = true
                     // Subtitle look from Settings → Subtitles & audio.
                     subtitleView?.applySubtitleSettings(prefs)
+                    // Styled ASS subtitles are drawn by libass in a layer of the subtitle view.
+                    c.ass?.let { a -> subtitleView?.let { v -> a.attach(v) } }
                 }
             },
             update = { it.resizeMode = c.resizeMode },

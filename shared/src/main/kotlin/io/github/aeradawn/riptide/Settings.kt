@@ -66,6 +66,8 @@ data class AppSettings(
     val searchDisabled: String = "",
     val searchVideoOnly: Boolean = true,
     val searchMinSeeders: Int = 0,
+    /** Resolution to prefer when Riptide picks torrents for missing episodes: 2160, 1080, 720 or 480. */
+    val preferredResolution: Int = 1080,
     /** Sites searched directly by the app (JSON list); empty = the built-in defaults. */
     val searchSites: String = "",
     /** SMALL, MEDIUM, LARGE posters in the library. */
@@ -74,6 +76,9 @@ data class AppSettings(
     val showRatings: Boolean = true,
     /** Show pages with several seasons: LIST (season cards) or TABS (chips above the episodes). */
     val seasonStyle: String = "LIST",
+    /** Anime episodes in groups of [animeGroupSize] (1–50, 51–100…) instead of seasons. */
+    val animeEpisodeGroups: Boolean = true,
+    val animeGroupSize: Int = 50,
     /** Opening a title's page gets its next episode's torrent moving (peers, first pieces). */
     val warmUp: Boolean = true,
     /** Show pages list the episodes and seasons no torrent has, and ones still to air, greyed out. */
@@ -84,6 +89,8 @@ data class AppSettings(
     val homeLook: String = "",
     /** Read a piece's finished blocks before the whole piece is in (faster starts and seeks). */
     val partialPieces: Boolean = true,
+    /** ASS/SSA subtitles drawn by libass, as the file styles them (Android; the PC's VLC always does). */
+    val styledAss: Boolean = true,
     /** Ask the fastest peers directly for the blocks the player is waiting on. */
     val blockRequests: Boolean = true,
     /** Save libtorrent's resume data, so cached files aren't checked again at each launch. */
@@ -300,12 +307,12 @@ data class AppSettings(
         put("auroraGlow", auroraGlow); put("customHue", customHue); put("glowLevel", glowLevel.toDouble())
         put("fontStyle", fontStyle); put("textScale", textScale.toDouble()); put("cornerScale", cornerScale.toDouble()); put("headingStyle", headingStyle); put("opaqueButtons", opaqueButtons); put("passiveSeeding", passiveSeeding); put("keepDownloads", keepDownloads); put("iconFollowsTheme", iconFollowsTheme); put("backgroundStyle", backgroundStyle); put("seekBarStyle", seekBarStyle); put("castDimSeconds", castDimSeconds)
         put("searchBackend", searchBackend); put("searchUrl", searchUrl); put("searchApiKey", searchApiKey)
-        put("searchDisabled", searchDisabled); put("searchVideoOnly", searchVideoOnly); put("searchMinSeeders", searchMinSeeders)
+        put("searchDisabled", searchDisabled); put("searchVideoOnly", searchVideoOnly); put("searchMinSeeders", searchMinSeeders); put("preferredResolution", preferredResolution)
         put("searchSites", searchSites)
         put("gridSize", gridSize); put("showContinueWatching", showContinueWatching)
-        put("showRatings", showRatings); put("seasonStyle", seasonStyle); put("showMissingEpisodes", showMissingEpisodes); put("warmUp", warmUp)
+        put("showRatings", showRatings); put("seasonStyle", seasonStyle); put("animeEpisodeGroups", animeEpisodeGroups); put("animeGroupSize", animeGroupSize); put("showMissingEpisodes", showMissingEpisodes); put("warmUp", warmUp)
         put("playerLook", playerLook); put("homeLook", homeLook)
-        put("partialPieces", partialPieces); put("blockRequests", blockRequests); put("resumeData", resumeData); put("keepMagnetPeers", keepMagnetPeers); put("webPeers", webPeers); put("rememberPeers", rememberPeers); put("prepareAhead", prepareAhead); put("prepareCount", prepareCount)
+        put("partialPieces", partialPieces); put("styledAss", styledAss); put("blockRequests", blockRequests); put("resumeData", resumeData); put("keepMagnetPeers", keepMagnetPeers); put("webPeers", webPeers); put("rememberPeers", rememberPeers); put("prepareAhead", prepareAhead); put("prepareCount", prepareCount)
         put("combinedLibrary", combinedLibrary)
         put("animeCategory", animeCategory); put("animeJapaneseTitle", animeJapaneseTitle)
         put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("upNextAtCredits", upNextAtCredits); put("resumeMode", resumeMode)
@@ -371,15 +378,19 @@ data class AppSettings(
                 searchDisabled = j.optString("searchDisabled", d.searchDisabled),
                 searchVideoOnly = j.optBoolean("searchVideoOnly", d.searchVideoOnly),
                 searchMinSeeders = j.optInt("searchMinSeeders", d.searchMinSeeders),
+                preferredResolution = j.optInt("preferredResolution", d.preferredResolution),
                 searchSites = j.optString("searchSites", d.searchSites),
                 gridSize = j.optString("gridSize", d.gridSize),
                 showContinueWatching = j.optBoolean("showContinueWatching", d.showContinueWatching),
                 showRatings = j.optBoolean("showRatings", d.showRatings),
                 seasonStyle = j.optString("seasonStyle", d.seasonStyle),
+                animeEpisodeGroups = j.optBoolean("animeEpisodeGroups", d.animeEpisodeGroups),
+                animeGroupSize = j.optInt("animeGroupSize", d.animeGroupSize),
                 showMissingEpisodes = j.optBoolean("showMissingEpisodes", d.showMissingEpisodes),
                 warmUp = j.optBoolean("warmUp", d.warmUp),
                 playerLook = j.optString("playerLook", d.playerLook),
                 partialPieces = j.optBoolean("partialPieces", d.partialPieces),
+                styledAss = j.optBoolean("styledAss", d.styledAss),
                 blockRequests = j.optBoolean("blockRequests", d.blockRequests),
                 resumeData = j.optBoolean("resumeData", d.resumeData),
                 keepMagnetPeers = j.optBoolean("keepMagnetPeers", d.keepMagnetPeers),

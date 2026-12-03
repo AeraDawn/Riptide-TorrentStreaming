@@ -112,6 +112,12 @@ class PlayerController {
                     if (polledLength <= 0 || tick % 5 == 0) polledLength = status.length().coerceAtLeast(0)
                     // Beta self-test: keep the player silent while it runs.
                     if (tick % 5 == 0 && mp.audio().isMute != TestHooks.muted) mp.audio().setMute(TestHooks.muted)
+                    // Data VLC read before its piece was checked turned out bad: open again here.
+                    if (stream?.takeBadRead() == true) {
+                        val at = polledTime
+                        TorrentEngine.note("PLAYER", "Reopening at ${at / 1000}s: data read early failed its check")
+                        ui { restartAt(at) }
+                    }
                     if (TorrentEngine.verbose) {
                         val st = "state=${status.state()} playing=$polledPlaying time=$polledTime/$polledLength"
                         if (st.substringBefore(" time") != lastState.substringBefore(" time") || (t0 / 1000) % 5 == 0L) {

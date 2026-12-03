@@ -3,6 +3,8 @@ package io.github.aeradawn.riptide.ui
 import io.github.aeradawn.riptide.key
 import io.github.aeradawn.riptide.Platform
 
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TravelExplore
@@ -103,19 +105,24 @@ import kotlinx.coroutines.launch
 fun DetailsScreen(
     mediaId: Long,
     onBack: () -> Unit,
-    onFixMatch: () -> Unit,
+    /** Opens the match screen for this title (its id: a title added from a preview has a new one). */
+    onFixMatch: (Long) -> Unit,
     onFind: (String) -> Unit = {},
     onOpenSettings: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    // A title from the catalogue that isn't in the library yet (a negative id) becomes a
+    // library one when it's added: the page carries on with that id.
+    var currentId by remember(mediaId) { mutableStateOf(mediaId) }
+    val preview = io.github.aeradawn.riptide.Previews.isPreview(currentId)
     var media by remember { mutableStateOf<MediaEntity?>(null) }
     var loaded by remember { mutableStateOf(false) }
-    LaunchedEffect(mediaId) {
-        Library.dao.media(mediaId).collect { media = it; loaded = true }
+    LaunchedEffect(currentId) {
+        (if (preview) io.github.aeradawn.riptide.Previews.media(currentId) else Library.dao.media(currentId)).collect { media = it; loaded = true }
     }
     LaunchedEffect(loaded, media) { if (loaded && media == null) onBack() }
 
-    val allVideos by remember(mediaId) { Library.dao.videosFor(mediaId) }.collectAsState(initial = emptyList())
+    val allVideos by remember(currentId) { Library.dao.videosFor(currentId) }.collectAsState(initial = emptyList())
     val torrents by Library.torrents.collectAsState()
     // One copy of each episode, even when several torrents have it.
     val videos = remember(allVideos, torrents) { io.github.aeradawn.riptide.Duplicates.visible(allVideos, torrents) }
@@ -131,15 +138,56 @@ fun DetailsScreen(
     fun selectedVideos() = videos.filter { it.key in selection }
     // Episodes no torrent has (and ones still to air), from the show's listing, greyed out.
     val showMissing = io.github.aeradawn.riptide.Settings.current.showMissingEpisodes
-    var guide by remember(mediaId) { mutableStateOf<List<io.github.aeradawn.riptide.EpisodeGuide.Entry>>(emptyList()) }
-    LaunchedEffect(m.imdbId, m.kind, showMissing) { guide = if (showMissing) io.github.aeradawn.riptide.EpisodeGuide.forMedia(m) else emptyList() }
-    val missing = remember(guide, episodes) {
+    var guide by remember(currentId) { mutableStateOf<List<io.github.aeradawn.riptide.EpisodeGuide.Entry>>(emptyList()) }
+    // Also for anime shown in groups of episodes: the listing numbers them straight through.
+    val needGuide = showMissing || (m.anime && io.github.aeradawn.riptide.Settings.current.animeEpisodeGroups)
+    LaunchedEffect(m.imdbId, m.kind, needGuide) { guide = if (needGuide) io.github.aeradawn.riptide.EpisodeGuide.forMedia(m) else emptyList() }
+    val missing = remember(guide, episodes, showMissing) {
+        if (!showMissing) return@remember emptyList()
         val have = episodes.map { (it.season ?: 1) to it.episode }.toSet()
         guide.filter { (it.season to it.episode) !in have }
     }
-    fun missingIn(s: Int?) = missing.filter { it.season == s }
-    /** Open the torrent search for these missing episodes (the ones already aired). */
-    fun findMissing(list: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>) {
+    // Anime in groups of episodes (1–50, 51–100…) instead of seasons, when that look is on:
+    // long anime is numbered straight through, and its "seasons" are often arbitrary.
+    val looks = io.github.aeradawn.riptide.Settings.current
+    val groupSize = looks.animeGroupSize.coerceAtLeast(10)
+    val absOf = remember(guide) { guide.associate { (it.season to it.episode) to it.absolute } }
+    val maxAbs = remember(absOf) { absOf.values.maxOrNull() ?: 0 }
+    val grouped = m.kind == Kind.SHOW && m.anime && looks.animeEpisodeGroups && absOf.isNotEmpty()
+    fun absoluteOf(s: Int?, e: Int?): Int? = e?.let { absOf[(s ?: 1) to it] }
+    /** The season, or with groups on the group (1 = episodes 1–50); episodes the listing doesn't know stay in their season (100000 + season). */
+    fun groupOf(s: Int?, e: Int?): Int? = if (!grouped) s else absoluteOf(s, e)?.let { (it - 1) / groupSize + 1 } ?: s?.let { UNNUMBERED + it }
+    fun vGroup(v: VideoEntity) = groupOf(v.season, v.episode)
+    fun eGroup(e: io.github.aeradawn.riptide.EpisodeGuide.Entry) = groupOf(e.season, e.episode)
+    fun groupLabel(g: Int?): String = when {
+        g == null -> "Episodes"
+        !grouped -> "Season $g"
+        g >= UNNUMBERED -> "Season ${g - UNNUMBERED}"
+        else -> "Episodes ${(g - 1) * groupSize + 1}–${minOf(g * groupSize, maxAbs)}"
+    }
+    fun groupShort(g: Int): String = when {
+        !grouped -> "S$g"
+        g >= UNNUMBERED -> "S${g - UNNUMBERED}"
+        else -> "${(g - 1) * groupSize + 1}–${minOf(g * groupSize, maxAbs)}"
+    }
+    fun missingIn(s: Int?) = missing.filter { eGroup(it) == s }
+    // Not in the library yet: "Add to library" first; then finding torrents opens a dialog
+    // (choose them yourself, or have Riptide pick; everything missing, some seasons, a range).
+    var addingTitle by remember { mutableStateOf(false) }
+    var findDialog by remember { mutableStateOf(false) }
+    fun addToLibrary() {
+        if (!preview || addingTitle) return
+        addingTitle = true
+        scope.launch {
+            runCatching { io.github.aeradawn.riptide.Previews.add(currentId) }
+                .onSuccess { currentId = it }
+                .onFailure { io.github.aeradawn.riptide.TorrentEngine.note("APP", "Couldn't add ${m.title}: ${it.message}") }
+            addingTitle = false
+        }
+    }
+    /** Open the torrent search for these missing episodes (the ones already aired); [auto]: Riptide adds its picks. */
+    fun findMissing(list: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>, auto: Boolean = false) {
+        if (preview) { addToLibrary(); return }
         val aired = list.filter { it.aired }
         if (aired.isEmpty()) return
         val t = io.github.aeradawn.riptide.search.EpisodeFinder.Target(
@@ -148,12 +196,16 @@ fun DetailsScreen(
             absolute = guide.associate { (it.season to it.episode) to it.absolute },
             anime = m.anime,
             seasonSizes = guide.groupingBy { it.season }.eachCount(),
+            year = m.year,
+            mediaId = m.id,
+            auto = auto,
         )
         onFind(io.github.aeradawn.riptide.search.EpisodeFinder.prepare(t))
     }
     /** Torrents for everything missing (a show), or for the film. */
     fun findAll() {
-        if (m.kind == Kind.SHOW && missing.any { it.aired }) findMissing(missing)
+        if (preview) { addToLibrary(); return }
+        if (m.kind == Kind.SHOW && missing.any { it.aired }) { findDialog = true; return }
         else onFind(listOfNotNull(m.title, m.year?.toString()).joinToString(" "))
     }
     // Just added by name: start looking for torrents straight away (once its episode list is in).
@@ -164,21 +216,30 @@ fun DetailsScreen(
         AddByName.findFor = null
         findAll()
     }
-    fun seasonKeys(sn: Int) = episodes.filter { it.season == sn }.map { it.key } + missingIn(sn).map { it.key }
-    val seasons = (episodes.mapNotNull { it.season } + missing.map { it.season }).distinct().sorted()
+    fun seasonKeys(sn: Int) = episodes.filter { vGroup(it) == sn }.map { it.key } + missingIn(sn).map { it.key }
+    val seasons = (episodes.mapNotNull { vGroup(it) } + missing.mapNotNull { eGroup(it) }).distinct().sorted()
     /** One season's episodes, the ones you have and the missing ones, in order. */
     fun seasonItems(sn: Int?): List<Any> =
-        (episodes.filter { it.season == sn } + missingIn(sn)).sortedBy { if (it is VideoEntity) it.episode ?: 0 else (it as io.github.aeradawn.riptide.EpisodeGuide.Entry).episode }
-    var season by rememberSaveable(mediaId) { mutableStateOf<Int?>(null) }
+        (episodes.filter { vGroup(it) == sn } + missingIn(sn)).sortedBy {
+            if (it is VideoEntity) (if (grouped) absoluteOf(it.season, it.episode) else null) ?: it.episode ?: 0
+            else (it as io.github.aeradawn.riptide.EpisodeGuide.Entry).let { e -> if (grouped) e.absolute else e.episode }
+        }
+    /** Marks a season (or group of episodes) watched or not. */
+    fun markGroup(g: Int, all: Boolean) {
+        scope.launch {
+            if (grouped) Library.setWatched(episodes.filter { vGroup(it) == g }, all) else Library.setSeasonWatched(m.id, g, all)
+        }
+    }
+    var season by rememberSaveable(currentId) { mutableStateOf<Int?>(null) }
     // Season list (default) vs tabs; in list mode, which season's episodes are open.
     val seasonList = io.github.aeradawn.riptide.Settings.current.seasonStyle != "TABS"
-    var openSeason by rememberSaveable(mediaId) { mutableStateOf<Int?>(null) }
+    var openSeason by rememberSaveable(currentId) { mutableStateOf<Int?>(null) }
     var seasonToClear by remember { mutableStateOf<Int?>(null) }
     BackHandler(enabled = seasonList && openSeason != null) { openSeason = null }
     val upNext = remember(videos) { pickUpNext(m, videos) }
     // Get the swarm for what you'll most likely play moving before you press play.
     LaunchedEffect(upNext?.infoHash, upNext?.fileIndex) { upNext?.let { io.github.aeradawn.riptide.TorrentEngine.warmUp(it.infoHash, it.fileIndex) } }
-    LaunchedEffect(seasons, upNext) { if (season == null || season !in seasons) season = upNext?.season ?: seasons.firstOrNull() }
+    LaunchedEffect(seasons, upNext) { if (season == null || season !in seasons) season = upNext?.let { vGroup(it) } ?: seasons.firstOrNull() }
 
     /** One row of a season: an episode you have, or a missing / upcoming one (greyed). */
     val episodeItem: @Composable (Int, Any) -> Unit = { i, x ->
@@ -219,7 +280,9 @@ fun DetailsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val v = upNext
                         // Nothing to play yet (added by name, or its torrents removed): find some.
-                        if (v == null) {
+                        if (preview) {
+                            GradientButton("Add to library", modifier = Modifier.weight(1f), icon = Icons.Rounded.Add, loading = addingTitle) { addToLibrary() }
+                        } else if (v == null) {
                             GradientButton("Find torrents", modifier = Modifier.weight(1f), icon = Icons.Rounded.TravelExplore) { findAll() }
                         } else {
                         val label = when {
@@ -242,7 +305,7 @@ fun DetailsScreen(
                             }
                         }
                     }
-                    MatchNotice(m, m.id in matching, onFixMatch, onOpenSettings)
+                    MatchNotice(m, m.id in matching, { onFixMatch(m.id) }, onOpenSettings)
                     m.awards?.let { awards ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.EmojiEvents, null, tint = Palette.Amber, modifier = Modifier.size(18.dp))
@@ -254,7 +317,7 @@ fun DetailsScreen(
                         Text("“$it”", style = MaterialTheme.typography.titleMedium, fontStyle = FontStyle.Italic, color = Palette.TextDim)
                     }
                     m.overview?.let { ExpandableText(it) }
-                    if (missing.isNotEmpty()) MissingSummary(missing) { findMissing(missing) }
+                    if (missing.isNotEmpty() && !preview) MissingSummary(missing) { findDialog = true }
                 }
             }
 
@@ -271,18 +334,20 @@ fun DetailsScreen(
                     ) { open ->
                         if (open == null) {
                             Column(Modifier.desktopContent().padding(start = edge, end = edge, top = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                SectionCaption("Seasons")
+                                SectionCaption(if (grouped) "Episodes" else "Seasons")
                                 seasons.forEachIndexed { i, sn ->
                                     SeasonCard(
                                         season = sn,
-                                        episodes = episodes.filter { it.season == sn }.sortedBy { it.episode },
+                                        episodes = episodes.filter { vGroup(it) == sn }.sortedBy { it.episode },
                                         missing = missingIn(sn),
                                         onFind = { findMissing(missingIn(sn)) },
                                         media = m,
-                                        isUpNext = upNext?.season == sn,
+                                        isUpNext = upNext?.let { vGroup(it) } == sn,
+                                        title = groupLabel(sn),
+                                        short = groupShort(sn),
                                         modifier = Modifier.entrance(i),
                                         onToggleWatched = { all ->
-                                            if (all) scope.launch { Library.setSeasonWatched(m.id, sn, true) } else seasonToClear = sn
+                                            if (all) markGroup(sn, true) else seasonToClear = sn
                                         },
                                         selecting = selection.active,
                                         selected = seasonKeys(sn).let { l -> l.isNotEmpty() && l.all { it in selection } },
@@ -295,15 +360,15 @@ fun DetailsScreen(
                         } else {
                             Column(Modifier.desktopContent().padding(start = edge, end = edge, top = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Chip("All seasons", selected = false, icon = Icons.AutoMirrored.Rounded.ArrowBack) { openSeason = null }
+                                    Chip(if (grouped) "All episodes" else "All seasons", selected = false, icon = Icons.AutoMirrored.Rounded.ArrowBack) { openSeason = null }
                                     Spacer(Modifier.width(12.dp))
-                                    val list = episodes.filter { it.season == open }
-                                    Text("Season $open", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                                    val list = episodes.filter { vGroup(it) == open }
+                                    Text(groupLabel(open), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                                     if (list.isNotEmpty()) Text("${list.count { it.watched }}/${list.size} watched", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
                                 }
-                                val owned = episodes.filter { it.season == open }
+                                val owned = episodes.filter { vGroup(it) == open }
                                 if (owned.isNotEmpty()) {
-                                    SeasonWatchedButton(owned) { all -> scope.launch { Library.setSeasonWatched(m.id, open, all) } }
+                                    SeasonWatchedButton(owned) { all -> markGroup(open, all) }
                                     DownloadGroupButton(owned, "season")
                                 }
                                 if (missingIn(open).any { it.aired }) FindMissingButton(missingIn(open)) { findMissing(missingIn(open)) }
@@ -318,9 +383,9 @@ fun DetailsScreen(
                         SectionCaption("Episodes", Modifier.padding(horizontal = edge))
                         LazyRow(contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(seasons) { s ->
-                                val list = episodes.filter { it.season == s }
+                                val list = episodes.filter { vGroup(it) == s }
                                 val watched = list.count { it.watched }
-                                Chip(if (list.isEmpty()) "Season $s · none yet" else "Season $s · $watched/${list.size}", selected = s == season) { season = s }
+                                Chip(if (list.isEmpty()) "${groupLabel(s)} · none yet" else "${groupLabel(s)} · $watched/${list.size}", selected = s == season) { season = s }
                             }
                         }
                     }
@@ -336,9 +401,9 @@ fun DetailsScreen(
                         label = "season",
                     ) { s ->
                         Column(Modifier.desktopContent().padding(horizontal = edge, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            val seasonList = episodes.filter { it.season == s }
+                            val seasonList = episodes.filter { vGroup(it) == s }
                             if (s != null && seasonList.isNotEmpty()) {
-                                SeasonWatchedButton(seasonList) { all -> scope.launch { Library.setSeasonWatched(m.id, s, all) } }
+                                SeasonWatchedButton(seasonList) { all -> markGroup(s, all) }
                                 DownloadGroupButton(seasonList, "season")
                             }
                             if (missingIn(s).any { it.aired }) FindMissingButton(missingIn(s)) { findMissing(missingIn(s)) }
@@ -410,7 +475,8 @@ fun DetailsScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.align(Alignment.Center).padding(horizontal = 60.dp).graphicsLayer { alpha = barAlpha },
             )
-            Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+            // Not in the library yet: nothing to favourite, download or remove.
+            if (!preview) Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
                 // Favourite: shown in a row at the top of the Shows / Movies / Anime pages.
                 val favKeys by io.github.aeradawn.riptide.Favorites.keys.collectAsState()
                 val fav = io.github.aeradawn.riptide.Favorites.isFavorite(m, favKeys)
@@ -436,7 +502,7 @@ fun DetailsScreen(
                     DropdownMenuItem(
                         text = { Text("Fix match") },
                         leadingIcon = { Icon(Icons.Rounded.Edit, null) },
-                        onClick = { menu = false; onFixMatch() },
+                        onClick = { menu = false; onFixMatch(m.id) },
                     )
                     m.imdbId?.let { imdb ->
                         DropdownMenuItem(
@@ -519,6 +585,12 @@ fun DetailsScreen(
         )
     }
 
+    if (findDialog) FindTorrentsDialog(
+        missing = missing.filter { it.aired },
+        groupLabel = { g -> groupLabel(g) },
+        groupOf = { e -> eGroup(e) },
+        onDismiss = { findDialog = false },
+    ) { list, auto -> findDialog = false; findMissing(list, auto) }
     seasonToClear?.let { sn ->
         AlertDialog(
             onDismissRequest = { seasonToClear = null },
@@ -528,7 +600,7 @@ fun DetailsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     seasonToClear = null
-                    scope.launch { Library.setSeasonWatched(m.id, sn, false) }
+                    markGroup(sn, false)
                 }) { Text("Mark unwatched", color = Palette.Coral) }
             },
             dismissButton = { TextButton(onClick = { seasonToClear = null }) { Text("Cancel") } },
@@ -815,6 +887,83 @@ private fun SeasonWatchedButton(episodes: List<VideoEntity>, onSet: (Boolean) ->
     }
 }
 
+/**
+ * Find torrents for a show: which of its missing episodes (all, some seasons or groups, or a
+ * range counted straight through), and whether you choose them or Riptide picks and adds them.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun FindTorrentsDialog(
+    missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>,
+    groupLabel: (Int?) -> String,
+    groupOf: (io.github.aeradawn.riptide.EpisodeGuide.Entry) -> Int?,
+    onDismiss: () -> Unit,
+    onFind: (List<io.github.aeradawn.riptide.EpisodeGuide.Entry>, Boolean) -> Unit,
+) {
+    var what by remember { mutableStateOf("ALL") }
+    val groups = remember(missing) { missing.mapNotNull { groupOf(it) }.distinct().sorted() }
+    val chosen = remember { androidx.compose.runtime.mutableStateListOf<Int>() }
+    val lowest = missing.minOfOrNull { it.absolute } ?: 1
+    val highest = missing.maxOfOrNull { it.absolute } ?: 1
+    var from by remember { mutableStateOf(lowest.toString()) }
+    var to by remember { mutableStateOf(highest.toString()) }
+    var auto by remember { mutableStateOf(true) }
+    val picked = when (what) {
+        "GROUPS" -> missing.filter { groupOf(it) in chosen }
+        "RANGE" -> {
+            val a = from.toIntOrNull() ?: lowest; val b = to.toIntOrNull() ?: highest
+            missing.filter { it.absolute in minOf(a, b)..maxOf(a, b) }
+        }
+        else -> missing
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.Night,
+        title = { Text("Find torrents") },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Which episodes", style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Everything missing (${missing.size})", selected = what == "ALL") { what = "ALL" }
+                    if (groups.size > 1) Chip(if (groupLabel(groups.first()).startsWith("Season")) "Some seasons" else "Some groups", selected = what == "GROUPS") { what = "GROUPS" }
+                    Chip("A range of episodes", selected = what == "RANGE") { what = "RANGE" }
+                }
+                if (what == "GROUPS") androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    groups.forEach { g ->
+                        Chip("${groupLabel(g)} (${missing.count { groupOf(it) == g }})", selected = g in chosen) { if (g in chosen) chosen -= g else chosen += g }
+                    }
+                }
+                if (what == "RANGE") {
+                    Text("Counted straight through every season ($lowest–$highest are missing).", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.OutlinedTextField(from, { from = it.filter(Char::isDigit).take(5) }, label = { Text("From") }, singleLine = true, modifier = Modifier.weight(1f))
+                        androidx.compose.material3.OutlinedTextField(to, { to = it.filter(Char::isDigit).take(5) }, label = { Text("To") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                }
+                Text("How", style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Pick for me", selected = auto) { auto = true }
+                    Chip("Let me choose", selected = !auto) { auto = false }
+                }
+                Text(
+                    if (auto) "Riptide searches your sites and adds the best-seeded torrents in your preferred quality, packs first, to cover what's missing."
+                    else "Riptide searches your sites and lists what it finds, with its picks at the top; you choose what to add.",
+                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = picked.isNotEmpty(), onClick = { onFind(picked, auto) }) {
+                Text(if (picked.isEmpty()) "Nothing chosen" else "Find ${picked.size} episode${if (picked.size == 1) "" else "s"}", color = if (picked.isEmpty()) Palette.TextFaint else Palette.Coral)
+            }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel", color = Palette.TextDim) } },
+    )
+}
+
+/** Group key for episodes the listing doesn't number (kept in their season). */
+private const val UNNUMBERED = 100_000
+
 @Composable
 private fun SeasonCard(
     season: Int,
@@ -824,6 +973,10 @@ private fun SeasonCard(
     media: MediaEntity,
     isUpNext: Boolean,
     modifier: Modifier = Modifier,
+    /** "Season 2", or "Episodes 51–100" for anime in groups. */
+    title: String = "Season $season",
+    /** On the thumbnail: "S2", or "51–100". */
+    short: String = "S$season",
     onToggleWatched: ((Boolean) -> Unit)? = null,
     selecting: Boolean = false,
     selected: Boolean = false,
@@ -856,16 +1009,16 @@ private fun SeasonCard(
             Box(Modifier.fillMaxSize().background(Palette.Scrim.copy(alpha = 0.25f)))
             SelectionMark(selecting, selected, Modifier.align(Alignment.TopEnd).padding(6.dp))
             Text(
-                "S$season",
+                short,
                 color = Color.White,
-                style = MaterialTheme.typography.titleLarge,
+                style = if (short.length > 4) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge,
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
             )
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Season $season", style = MaterialTheme.typography.titleMedium)
+                Text(title, style = MaterialTheme.typography.titleMedium)
                 if (isUpNext && watched < episodes.size) {
                     Spacer(Modifier.width(8.dp))
                     Box(Modifier.clip(CircleShape).background(BrandGradientH).padding(horizontal = 8.dp, vertical = 2.dp)) {

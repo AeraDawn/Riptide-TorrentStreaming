@@ -31,7 +31,8 @@ import java.util.Locale
 
 /** Player state and actions shared by the player UI. */
 @UnstableApi
-class PlayerController(private val activity: ComponentActivity, val player: ExoPlayer) {
+/** [ass]: libass for styled ASS subtitles, when on (built with the player, see [AssSupport]). */
+class PlayerController(private val activity: ComponentActivity, val player: ExoPlayer, val ass: AssSupport? = null) {
 
     data class TrackOption(val group: Tracks.Group, val index: Int, val label: String, val selected: Boolean)
 
@@ -146,7 +147,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             if (stream !== s) return@launch // another video was opened meanwhile
             // Starting part-way in (or for the TV) needs the MKV's seek index straight away.
             if (forCast || (resume ?: 0L) > 0L) withContext(Dispatchers.IO) { s.revealIndex() }
-            player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs), if (forCast) 0L else resume ?: 0L)
+            player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs, ass), if (forCast) 0L else resume ?: 0L)
             loadedStream = s
             player.prepare()
             // For the TV: load (to learn the tracks and length) but don't play here.
@@ -279,7 +280,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         // the beginning: take the index first (the reload then carries the new subtitles).
         if ((s.indexHidden || s.playerMissingIndex) && pos > 2_000) { seekWithIndex(s, pos); TorrentEngine.note("PLAYER", "Loaded subtitles: ${subs.joinToString { it.label }}"); return }
         val play = player.playWhenReady
-        player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), merged), pos)
+        player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), merged, ass), pos)
         player.prepare()
         player.playWhenReady = play
         TorrentEngine.note("PLAYER", "Loaded subtitles: ${subs.joinToString { it.label }}")
@@ -726,7 +727,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             val dur = player.duration
             if (dur > 0) s.expectSoon(indexSeekTarget.toDouble() / dur)
             TorrentEngine.note("PLAYER", "Seek index ready after ${System.currentTimeMillis() - t0}ms; reloading at ${indexSeekTarget / 1000}s")
-            player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs), indexSeekTarget)
+            player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs, ass), indexSeekTarget)
             player.prepare()
             player.playWhenReady = play
         }
@@ -897,6 +898,17 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                     // subtitle file, casting or a seek soon after finds it there (waiting for 8 s
                     // of buffer first left it missing for half a minute on slow swarms).
                     if (s.indexHidden && player.isPlaying) withContext(Dispatchers.IO) { s.fetchIndex() }
+                    // Part of what it read before its piece was checked turned out bad (maybe the
+                    // index): load again from here so nothing wrong stays in the player.
+                    if (s.takeBadRead()) {
+                        val pos = player.currentPosition
+                        TorrentEngine.note("PLAYER", "Reloading at ${pos / 1000}s: data read early failed its check")
+                        if (s.indexHidden || s.playerMissingIndex) seekWithIndex(s, pos)
+                        else {
+                            player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs, ass), pos)
+                            player.prepare()
+                        }
+                    }
                     stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
                     pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
                 }

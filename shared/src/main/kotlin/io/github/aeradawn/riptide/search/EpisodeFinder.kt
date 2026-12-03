@@ -28,8 +28,25 @@ object EpisodeFinder {
         val absolute: Map<Pair<Int, Int>, Int> = emptyMap(),
         val anime: Boolean = false,
         val seasonSizes: Map<Int, Int> = emptyMap(),
+        /** The show's first year, when known: tells it apart from others with its name. */
+        val year: Int? = null,
+        /** The library title these are for: what's picked is added to it, not matched by name. */
+        val mediaId: Long? = null,
+        /** Years of other shows with the same name (One Piece 1999 and 2023), found by [find]. */
+        val rivals: List<Int> = emptyList(),
+        /** "Pick for me": the search screen adds Riptide's picks itself when the search is done. */
+        val auto: Boolean = false,
     ) {
         val show: String get() = titles.first()
+
+        /**
+         * A newer show sharing its name with an older one: releases name it with its year
+         * ("One.Piece.2023.S01E01"); a name without a year is the older show.
+         */
+        val isRemake: Boolean get() = year != null && rivals.any { it < year - 1 }
+
+        /** How searches name it: with the year for a remake. */
+        val searchName: String get() = if (isRemake) "$show $year" else show
 
         /** "S03E07", "Season 3", "Seasons 2–4", "12 episodes". */
         val label: String
@@ -46,13 +63,16 @@ object EpisodeFinder {
         fun wholeSeason(s: Int) = seasonSizes[s]?.let { n -> wanted.count { it.first == s } >= n } ?: false
     }
 
-    /** A result and what it holds of the target. */
-    data class Match(val covers: Int, val label: String)
+    /** What kind of release a result is. */
+    enum class Pack(val label: String) { EPISODE("Single episodes"), SEASON("Season packs"), BATCH("Batches & complete") }
+
+    /** A result and what it holds of the target: how many wanted episodes, and which. */
+    data class Match(val covers: Int, val label: String, val pack: Pack = Pack.EPISODE, val episodes: Set<Pair<Int, Int>> = emptySet())
 
     /** The search texts for [t], most specific first (at most 6). */
     fun queries(t: Target): List<String> {
         val q = LinkedHashSet<String>()
-        val show = t.show
+        val show = t.searchName
         val bySeason = t.wanted.groupBy({ it.first }, { it.second })
         if (bySeason.size >= 3) q += "$show complete"
         for ((s, eps) in bySeason.entries.sortedBy { it.key }) {
@@ -74,10 +94,14 @@ object EpisodeFinder {
      * holding something wanted first (most of it, then most seeders).
      */
     suspend fun find(
-        t: Target,
+        target: Target,
         onPartial: (List<TorrentSearch.Result>, Map<TorrentSearch.Result, Match>) -> Unit = { _, _ -> },
         onProgress: (Int, Int) -> Unit = { _, _ -> },
+        /** The target as searched (with the years of same-named shows): for [plan]. */
+        onTarget: (Target) -> Unit = {},
     ): Pair<List<TorrentSearch.Result>, Map<TorrentSearch.Result, Match>> = withContext(Dispatchers.IO) {
+        val t = withRivals(target)
+        onTarget(t)
         val qs = queries(t)
         val all = java.util.Collections.synchronizedList(mutableListOf<TorrentSearch.Result>())
         var done = 0
@@ -100,61 +124,119 @@ object EpisodeFinder {
         rank(t, all.toList())
     }
 
+    /**
+     * [t] with the years of other shows named the same (asked of the metadata catalogue, at
+     * most a few seconds; without an answer, matching goes by the year alone).
+     */
+    private suspend fun withRivals(t: Target): Target {
+        if (t.year == null || t.rivals.isNotEmpty()) return t
+        val norm = NameParser.normalize(t.show)
+        val years = waitAtMost(8_000) {
+            io.github.aeradawn.riptide.Metadata.search(t.show, io.github.aeradawn.riptide.Kind.SHOW, null)
+                .filter { NameParser.normalize(it.title) == norm }
+                .mapNotNull { it.year }
+                .filter { kotlin.math.abs(it - t.year) > 1 }
+                .distinct()
+        }.orEmpty()
+        if (years.isNotEmpty()) io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "${t.show} (${t.year}) shares its name with shows from ${years.sorted().joinToString()}: matching by year")
+        return t.copy(rivals = years)
+    }
+
     private fun rank(t: Target, results: List<TorrentSearch.Result>): Pair<List<TorrentSearch.Result>, Map<TorrentSearch.Result, Match>> {
         val unique = results.distinctBy { r ->
             r.magnet?.let { m -> Regex("btih:([^&]+)", RegexOption.IGNORE_CASE).find(m)?.groupValues?.get(1)?.lowercase() } ?: (r.indexer + r.title)
         }
         val matches = unique.mapNotNull { r -> match(t, r.title)?.let { r to it } }.toMap()
+        val preferred = io.github.aeradawn.riptide.Settings.current.preferredResolution
         val sorted = unique.sortedWith(
-            compareByDescending<TorrentSearch.Result> { matches[it]?.covers ?: -1 }.thenByDescending { it.seeders },
+            compareByDescending<TorrentSearch.Result> { matches[it]?.covers ?: -1 }
+                .thenByDescending { ReleaseInfo.of(it.title).quality(preferred) * seederFactor(it.seeders) },
         )
         return sorted to matches
     }
 
     private val seasonRange = Regex("""(?i)\bS(?:eason)?[ ._-]?(\d{1,2})\s*(?:-|–|to|~)\s*S?(?:eason)?[ ._-]?(\d{1,2})\b""")
     private val episodeRange = Regex("""(?<![\dx])(\d{1,4})\s*(?:-|–|~|to)\s*(\d{1,4})(?![\dp])""")
+    private val trailingRange = Regex("""\s+\d{1,4}\s*(?:-|–|~|to)\s*\d{1,4}\s*$""")
+    private val leadingTag = Regex("""^\s*\[[^\]]*]\s*""")
     private val complete = Regex("""(?i)\b(complete|all seasons|full series|integrale|collection)\b""")
 
     /** What [title] holds of [t], or null when it's not this show or holds none of it. */
     fun match(t: Target, title: String): Match? {
         val p = NameParser.parse(title)
-        val name = NameParser.normalize(p.title)
+        // A batch's range stays in the parsed name ("One Piece 001-061"): not part of the show's name.
+        val name = NameParser.normalize(p.title.replace(trailingRange, ""))
         val names = t.titles.map { NameParser.normalize(it) }.filter { it.isNotEmpty() }
         if (name.isEmpty() || names.none { n -> name == n || (name.startsWith(n) && name.length - n.length <= 4) || (n.startsWith(name) && n.length - name.length <= 4) }) return null
+        // Same name, another show: a release's year must be this show's (a year or so either
+        // way: a first season can air the year after it was announced). Without a year, it's
+        // the older show: a remake's releases carry their year.
+        val year = p.year
+        if (year != null && t.year != null && kotlin.math.abs(year - t.year) > 1) return null
+        if (year == null && t.isRemake) return null
+        if (year != null && t.year == null && t.rivals.any { kotlin.math.abs(it - year) <= 1 }) return null
         val wanted = t.wanted.toSet()
 
         // Several seasons: "S01-S05", "Season 1-3".
         seasonRange.find(title)?.let { m ->
             val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toInt()
             if (b > a) {
-                val n = wanted.count { it.first in a..b }
-                return if (n > 0) Match(n, "Seasons $a–$b · ${count(n)}") else null
+                val eps = wanted.filter { it.first in a..b }.toSet()
+                return if (eps.isNotEmpty()) Match(eps.size, "Seasons $a–$b · ${count(eps.size)}", Pack.BATCH, eps) else null
             }
         }
         if (p.season != null && p.episode != null) {
-            return if ((p.season to p.episode) in wanted) Match(1, "S%02dE%02d".format(p.season, p.episode)) else null
+            return if ((p.season to p.episode) in wanted) Match(1, "S%02dE%02d".format(p.season, p.episode), Pack.EPISODE, setOf(p.season to p.episode)) else null
         }
         if (p.season != null) {
-            val n = wanted.count { it.first == p.season }
-            return if (n > 0) Match(n, "Season ${p.season} pack · ${count(n)}") else null
+            val eps = wanted.filter { it.first == p.season }.toSet()
+            return if (eps.isNotEmpty()) Match(eps.size, "Season ${p.season} pack · ${count(eps.size)}", Pack.SEASON, eps) else null
         }
         // Anime numbered straight through: one episode, or a range ("001-100").
         if (t.absolute.isNotEmpty()) {
             val byAbs = t.absolute.entries.associate { (k, v) -> v to k }
-            episodeRange.find(title.substringAfter(p.title))?.let { m ->
+            episodeRange.find(title.replace(leadingTag, ""))?.let { m ->
                 val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toInt()
                 if (b > a && b - a < 2000) {
-                    val n = (a..b).count { i -> byAbs[i]?.let { it in wanted } == true }
-                    return if (n > 0) Match(n, "Episodes $a–$b · ${count(n)}") else null
+                    val eps = (a..b).mapNotNull { i -> byAbs[i]?.takeIf { it in wanted } }.toSet()
+                    return if (eps.isNotEmpty()) Match(eps.size, "Episodes $a–$b · ${count(eps.size)}", Pack.BATCH, eps) else null
                 }
             }
-            p.episode?.let { e -> byAbs[e]?.takeIf { it in wanted }?.let { return Match(1, "Episode $e (S%02dE%02d)".format(it.first, it.second)) } }
+            p.episode?.let { e -> byAbs[e]?.takeIf { it in wanted }?.let { return Match(1, "Episode $e (S%02dE%02d)".format(it.first, it.second), Pack.EPISODE, setOf(it)) } }
         }
-        if (complete.containsMatchIn(title) && p.episode == null) return Match(wanted.size, "Complete series · ${count(wanted.size)}")
+        if (complete.containsMatchIn(title) && p.episode == null) return Match(wanted.size, "Complete series · ${count(wanted.size)}", Pack.BATCH, wanted)
         return null
     }
 
     private fun count(n: Int) = "$n wanted episode${if (n == 1) "" else "s"}"
+
+    /** Riptide's picks for a target: the torrents to add, and how much of it they cover. */
+    data class Plan(val picks: List<TorrentSearch.Result>, val covered: Int, val wanted: Int)
+
+    /**
+     * Picks good torrents that between them cover as much of what's wanted as they can: the
+     * one adding the most new episodes, weighed by its quality (preferred resolution, source)
+     * and how well seeded it is, then the next, and so on. Big packs win where they're good
+     * enough, so a long show isn't a hundred single-episode torrents; single episodes fill what
+     * the packs leave. Results nobody seeds aren't picked. At most [limit] torrents.
+     */
+    fun plan(t: Target, matches: Map<TorrentSearch.Result, Match>, preferred: Int, limit: Int = 60): Plan {
+        val left = t.wanted.toMutableSet()
+        val picks = mutableListOf<TorrentSearch.Result>()
+        val pool = matches.entries.filter { it.key.seeders != 0 && it.value.episodes.isNotEmpty() }.toMutableList()
+        while (left.isNotEmpty() && picks.size < limit && pool.isNotEmpty()) {
+            val best = pool.maxByOrNull { (r, m) ->
+                val gain = m.episodes.count { it in left }
+                gain * ReleaseInfo.of(r.title).quality(preferred) * seederFactor(r.seeders)
+            } ?: break
+            val gain = best.value.episodes.count { it in left }
+            if (gain == 0 || ReleaseInfo.of(best.key.title).quality(preferred) * seederFactor(best.key.seeders) < 0.05) break
+            picks += best.key
+            left -= best.value.episodes
+            pool.remove(best)
+        }
+        return Plan(picks, t.wanted.size - left.size, t.wanted.size)
+    }
 
     // Handing a target to the search screen, which is opened with just its text.
     @Volatile private var pending: Pair<String, Target>? = null

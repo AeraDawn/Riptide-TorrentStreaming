@@ -89,7 +89,11 @@ object TorrentEngine {
                 }
                 if (type == AlertType.HASH_FAILED) runCatching {
                     val th = (alert as org.libtorrent4j.alerts.TorrentAlert<*>).handle()
-                    PieceTrace.failed(th.infoHash().toHex(), (alert as org.libtorrent4j.alerts.HashFailedAlert).pieceIndex())
+                    val hash = th.infoHash().toHex()
+                    val piece = (alert as org.libtorrent4j.alerts.HashFailedAlert).pieceIndex()
+                    PieceTrace.failed(hash, piece)
+                    // The player may already have read some of that piece early: it's told to reload.
+                    currentStream?.takeIf { it.infoHash == hash }?.onPieceFailed(piece)
                 }
                 // Block alerts feed early reads and stalled-peer checks, verbose or not.
                 // A block in: wake readers waiting on its piece (early reads use it straight away).
@@ -1172,6 +1176,50 @@ object TorrentEngine {
         } catch (e: Exception) {
             debug("STREAM") { "block request failed: $e" }
         }
+    }
+
+    /** True while Riptide's libtorrent4j block requests are available (not on the stock build). */
+    internal val canRequestBlocks: Boolean get() = blockRequests && Settings.current.blockRequests
+    @Volatile private var rangeRequests = true
+
+    /**
+     * Ask peers now for exactly the bytes [start, end) of the torrent (a video's index, its
+     * first bytes), block by block, without making libtorrent fetch the whole pieces around
+     * them first. Spread between the 4 fastest peers that have each piece (riptide.4), or with
+     * an older library the per-spot request, 16 blocks at a time. False if neither is there.
+     */
+    internal fun requestRange(handle: TorrentHandle, start: Long, end: Long, pieceLength: Long): Boolean {
+        if (!canRequestBlocks || end <= start) return false
+        val block = 16 * 1024L
+        var piece = (start / pieceLength).toInt()
+        val lastPiece = ((end - 1) / pieceLength).toInt()
+        while (piece <= lastPiece) {
+            val pieceStart = piece * pieceLength
+            val from = (maxOf(start, pieceStart) - pieceStart) / block
+            val to = (minOf(end, pieceStart + pieceLength) - pieceStart + block - 1) / block
+            if (!handle.havePiece(piece)) {
+                if (rangeRequests) {
+                    try {
+                        org.libtorrent4j.swig.RiptideExtra.requestRange(session.swig(), handle.swig(), piece, from.toInt(), (to - from).toInt(), 4, 4)
+                    } catch (e: UnsatisfiedLinkError) {
+                        rangeRequests = false
+                    } catch (e: Exception) {
+                        debug("STREAM") { "range request failed: $e" }
+                    }
+                }
+                if (!rangeRequests) {
+                    var b = from.toInt()
+                    while (b < to) {
+                        try {
+                            org.libtorrent4j.swig.RiptideExtra.requestBlocks(session.swig(), handle.swig(), piece, b, BLOCK_REQUEST_COUNT, BLOCK_REQUEST_PEERS)
+                        } catch (e: UnsatisfiedLinkError) { blockRequests = false; return false }
+                        b += BLOCK_REQUEST_COUNT
+                    }
+                }
+            }
+            piece++
+        }
+        return true
     }
 
     /** 256 KB from where the player reads, from up to 3 peers each (whichever answers first). */

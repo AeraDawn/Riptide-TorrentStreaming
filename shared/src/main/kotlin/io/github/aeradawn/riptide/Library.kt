@@ -92,7 +92,7 @@ object Library {
      * replaces a romaji one ("Shingeki no Kyojin" → "Attack on Titan"). Only checked for titles
      * in the Animation genre, so nothing else waits on AniList.
      */
-    private suspend fun withAnime(m: MediaEntity, genres: List<String>, detected: String): MediaEntity {
+    internal suspend fun withAnime(m: MediaEntity, genres: List<String>, detected: String): MediaEntity {
         if (genres.none { it.equals("Animation", true) || it.equals("Anime", true) }) return m.copy(anime = false, nativeTitle = null)
         val a = Metadata.animeInfo(m.title, m.year)
             ?: detected.takeIf { NameParser.normalize(it) != NameParser.normalize(m.title) }?.let { Metadata.animeInfo(it, m.year) }
@@ -116,7 +116,11 @@ object Library {
     private const val MIN_EPISODE_BYTES = 30L * 1024 * 1024
 
     /** Add a torrent to the library and return the movie/show it belongs to. */
-    suspend fun add(t: LoadedTorrent): Long = withContext(Dispatchers.IO) {
+    /**
+     * Adds [t] to the library. [into]: the show it was searched for (from a show's missing
+     * episodes): it joins that show, whatever its name looks like.
+     */
+    suspend fun add(t: LoadedTorrent, into: Long? = null): Long = withContext(Dispatchers.IO) {
         val hash = TorrentStore.hashOf(t.info)
         val fs = t.info.files()
         val files = (0 until fs.numFiles())
@@ -131,7 +135,10 @@ object Library {
         val torrentName = t.info.name()
         val tp = NameParser.parse(torrentName)
         val parsed = files.associateWith { NameParser.parse(it.second) }
-        val isShow = tp.season != null || parsed.values.any { it.episode != null && (it.season != null || files.size > 1) }
+        // Searched for a show's missing episodes: it's that show's, even a single file named
+        // only by its number ("One Piece - 1085.mkv").
+        val intoShow = into?.let { dao.mediaNow(it) }?.takeIf { it.kind == Kind.SHOW }
+        val isShow = intoShow != null || tp.season != null || parsed.values.any { it.episode != null && (it.season != null || files.size > 1) }
         val kind = if (isShow) Kind.SHOW else Kind.MOVIE
         val largest = files.maxBy { it.third }
         val main = parsed.getValue(largest)
@@ -141,9 +148,11 @@ object Library {
 
         // Another season pack of a show already in the library joins that show.
         val norm = NameParser.normalize(title)
-        val existing = dao.allMediaNow().firstOrNull {
+        // Shows too only by year when both have one: "One Piece" (1999) and "One Piece" (2023)
+        // are different shows (a first season can air the year after the show's year).
+        val existing = intoShow ?: dao.allMediaNow().firstOrNull {
             it.kind == kind && (NameParser.normalize(it.detectedTitle) == norm || NameParser.normalize(it.title) == norm) &&
-                (kind == Kind.SHOW || year == null || it.year == null || it.year == year)
+                (year == null || it.year == null || (if (kind == Kind.SHOW) kotlin.math.abs(it.year - year) <= 1 else it.year == year))
         }
         val mediaId = existing?.id ?: dao.insertMedia(
             MediaEntity(kind = kind, title = title, detectedTitle = title, year = year, addedAt = now)
@@ -485,13 +494,13 @@ object AddController {
      * Adds in the background without opening the add sheet or the show page, so torrent search
      * can keep adding. Waits until the torrent is in the library; returns its show/film id.
      */
-    suspend fun addQuietly(magnet: String? = null, bytes: ByteArray? = null): Long {
+    suspend fun addQuietly(magnet: String? = null, bytes: ByteArray? = null, into: Long? = null): Long {
         val t = when {
             bytes != null -> withContext(Dispatchers.IO) { TorrentEngine.parseTorrentFile(bytes) }
             magnet != null && magnet.trim().startsWith("magnet:?") -> TorrentEngine.fetchMetadata(magnet.trim())
             else -> throw IOException("That doesn't look like a torrent.")
         }
-        val id = Library.add(t)
+        val id = Library.add(t, into)
         if (Settings.current.autoRemoveDuplicates) runCatching {
             val plan = Duplicates.plan(id)
             if (!plan.isEmpty) Duplicates.apply(plan)

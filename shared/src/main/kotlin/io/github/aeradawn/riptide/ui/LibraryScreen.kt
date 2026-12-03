@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.LocalMovies
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Settings as CogIcon
 import androidx.compose.material.icons.rounded.Tv
@@ -156,6 +157,22 @@ private fun LibraryScreenContent(
     var sort by rememberSaveable(settings.home.recentFirst) { mutableStateOf(if (mode == LibraryMode.HOME && settings.home.recentFirst) SortBy.WATCHED else SortBy.RECENT) }
     var query by rememberSaveable { mutableStateOf("") }
     var unwatchedOnly by rememberSaveable { mutableStateOf(false) }
+    // Search page: shows and films from the catalogue too, not only what's in the library.
+    // Opening one doesn't add it; its page has "Add to library".
+    var catalogue by remember { mutableStateOf<List<io.github.aeradawn.riptide.Metadata.SearchResult>>(emptyList()) }
+    var catalogueLoading by remember { mutableStateOf(false) }
+    if (mode == LibraryMode.SEARCH) androidx.compose.runtime.LaunchedEffect(query, kind) {
+        val q = query.trim()
+        if (q.length < 2) { catalogue = emptyList(); catalogueLoading = false; return@LaunchedEffect }
+        kotlinx.coroutines.delay(400) // typing: search once it pauses
+        catalogueLoading = true
+        val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { io.github.aeradawn.riptide.Metadata.search(q, if (kind == "ALL") null else kind, null) }.getOrDefault(emptyList())
+        }
+        val inLibrary = Library.media.value.orEmpty().mapNotNull { it.imdbId }.toSet()
+        catalogue = found.filter { it.id !in inLibrary }.sortedByDescending { it.rank }.take(30)
+        catalogueLoading = false
+    }
 
     val all = media.orEmpty()
     val byMedia = remember(videos) { videos.groupBy { it.mediaId } }
@@ -310,31 +327,27 @@ private fun LibraryScreenContent(
                     HeroBanner(h, continueWatching.firstOrNull()?.takeIf { it.second.id == h.id }?.first) { onOpen(h.id) }
                 }
             }
-            if (all.isNotEmpty() && (home.search || mode == LibraryMode.SEARCH)) {
-                item(span = { GridItemSpan(maxLineSpan) }) { SearchField(query, searchFocus) { query = it } }
-            }
             if (mode == LibraryMode.SEARCH) {
+                // The search field, and a menu with "Find torrents" (searching your sites by text).
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(r(18)))
-                            .background(Palette.Night)
-                            .aeroGloss(0.3f)
-                            .bouncyClickable(pressedScale = 0.98f) { onFind(query) }
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(38.dp).clip(RoundedCornerShape(r(12))).background(BrandGradient), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.TravelExplore, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(if (query.isBlank()) "Find new torrents" else "Find torrents for “${query.trim()}”", style = MaterialTheme.typography.titleSmall)
-                            Text("Search your sites through Jackett or Prowlarr", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { SearchField(query, searchFocus) { query = it } }
+                        Spacer(Modifier.width(8.dp))
+                        Box {
+                            var menu by remember { mutableStateOf(false) }
+                            CircleIconButton(Icons.Rounded.MoreVert, "More") { menu = true }
+                            androidx.compose.material3.DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = Palette.Dusk) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(if (query.isBlank()) "Find new torrents" else "Find torrents for “${query.trim()}”") },
+                                    leadingIcon = { Icon(Icons.Rounded.TravelExplore, null) },
+                                    onClick = { menu = false; onFind(query) },
+                                )
+                            }
                         }
                     }
                 }
+            } else if (all.isNotEmpty() && home.search) {
+                item(span = { GridItemSpan(maxLineSpan) }) { SearchField(query, searchFocus) { query = it } }
             }
             if (mode == LibraryMode.HOME && home.continueWatching && continueWatching.isNotEmpty() && query.isBlank()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -396,7 +409,11 @@ private fun LibraryScreenContent(
             }
             when {
                 media == null -> Unit
+                all.isEmpty() && mode == LibraryMode.SEARCH -> Unit
                 all.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) { EmptyLibrary(onAdd) }
+                filtered.isEmpty() && mode == LibraryMode.SEARCH -> if (query.isNotBlank()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text("Nothing in your library by that name.", color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
+                }
                 filtered.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
                         "Nothing matches those filters.",
@@ -450,6 +467,21 @@ private fun LibraryScreenContent(
                     ) { selection.click(m.id) { onOpen(m.id) } }
                 }
             }
+            // From the catalogue: shows and films not in the library.
+            if (mode == LibraryMode.SEARCH && query.trim().length >= 2) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "catalogue-caption") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SectionCaption(if (catalogue.isEmpty() && !catalogueLoading) "Not found elsewhere either" else "More to add")
+                        if (catalogueLoading) {
+                            Spacer(Modifier.width(10.dp))
+                            androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), color = Palette.Coral, strokeWidth = 2.dp)
+                        }
+                    }
+                }
+                itemsIndexed(catalogue, key = { _, r -> "cat-${r.id}" }) { i, r ->
+                    CatalogueTile(r, Modifier.entrance(i)) { onOpen(io.github.aeradawn.riptide.Previews.open(r)) }
+                }
+            }
             // More than the Home tab's limit: a button for the rest.
             val hidden = if (shelves.isNotEmpty()) shelves.sumOf { (it.second.size - homeLimit).coerceAtLeast(0) } else (rest.size - homeLimit).coerceAtLeast(0)
             if (hidden > 0 && homeLimit != Int.MAX_VALUE) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -487,6 +519,19 @@ private fun LibraryScreenContent(
                 .navigationBarsPadding()
                 .padding(end = 22.dp, bottom = 22.dp + bottomInset),
             onClick = onAdd,
+        )
+    }
+}
+
+/** A show or film from the catalogue (not in the library): its poster, title and year. */
+@Composable
+private fun CatalogueTile(hit: io.github.aeradawn.riptide.Metadata.SearchResult, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(modifier.bouncyClickable(pressedScale = 0.96f, onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        NetImage(hit.posterUrl, Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(r(14))).background(Palette.Night))
+        Text(hit.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(
+            listOfNotNull(hit.year?.toString(), if (hit.kind == Kind.SHOW) "Show" else "Film").joinToString(" · "),
+            style = MaterialTheme.typography.labelSmall, color = Palette.TextDim,
         )
     }
 }

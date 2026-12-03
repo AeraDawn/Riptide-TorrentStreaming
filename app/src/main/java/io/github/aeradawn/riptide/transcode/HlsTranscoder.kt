@@ -1,5 +1,6 @@
 package io.github.aeradawn.riptide.transcode
 
+import io.github.aeradawn.riptide.AssSupport
 import io.github.aeradawn.riptide.ExternalSub
 import io.github.aeradawn.riptide.ExternalSubtitles
 
@@ -160,12 +161,16 @@ class HlsTranscoder(
     @Volatile private var videoDrain: Thread? = null
     @Volatile private var audioDrain: Thread? = null
 
+    @Volatile private var assSupport: io.github.aeradawn.riptide.AssSupport? = null
+
     fun stop() {
         if (stopped) return
         stopped = true
         main.post {
             runCatching { player?.release() }
             player = null
+            assSupport?.release()
+            assSupport = null
         }
         gl?.let { g -> glThread?.let { Handler(it.looper).post { g.release() } } }
         glThread?.quitSafely()
@@ -241,10 +246,14 @@ class HlsTranscoder(
                 FfmpegAudioRenderer(handler, audioListener, sink),
             )
         }
-        val p = ExoPlayer.Builder(context, renderers)
+        // Styled ASS subtitles to burn in: libass draws each one as a picture (cue) in its style.
+        val ass = if (subtitles != null && AssSupport.enabled) runCatching { AssSupport.forConverter() }.getOrNull() else null
+        assSupport = ass
+        val p = ExoPlayer.Builder(context, ass?.renderers(renderers) ?: renderers)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(20_000, 60_000, 2_000, 4_000).build())
             .build()
         player = p
+        ass?.attach(p)
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().apply {
             if (subtitles == null) setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             else {
@@ -314,7 +323,7 @@ class HlsTranscoder(
         val external = subtitles?.file?.let { path ->
             listOf(ExternalSub(path, subtitles.label?.removePrefix(ExternalSubtitles.TAG) ?: java.io.File(path).nameWithoutExtension, subtitles.language))
         }.orEmpty()
-        p.setMediaSource(ExternalSubtitles.mediaSource(stream, item.localConfiguration!!.uri, external))
+        p.setMediaSource(ExternalSubtitles.mediaSource(stream, item.localConfiguration!!.uri, external, ass))
         p.seekTo(startMs)
         p.playWhenReady = false // start once the encoder surface is attached
         p.prepare()

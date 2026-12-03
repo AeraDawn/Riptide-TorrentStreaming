@@ -128,6 +128,12 @@ internal fun AppearanceSettings(d: SettingsDraft) {
         Toggle("Show rating badges", "IMDb, Rotten Tomatoes and Metacritic on title pages.", s.showRatings) { s = s.copy(showRatings = it) }
         Label("Seasons on show pages")
         Choice(listOf("LIST" to "Season list", "TABS" to "Tabs above episodes"), s.seasonStyle) { s = s.copy(seasonStyle = it) }
+        Toggle(
+            "Anime in groups of episodes",
+            "Long anime is numbered straight through, so its episodes are grouped by number (1–50, 51–100…) instead of by season.",
+            s.animeEpisodeGroups,
+        ) { s = s.copy(animeEpisodeGroups = it) }
+        if (s.animeEpisodeGroups) Steps("Episodes per group", listOf(25, 50, 100, 200), s.animeGroupSize, { "$it" }) { s = s.copy(animeGroupSize = it) }
         Toggle("Show missing and upcoming episodes", "Episodes and seasons none of your torrents have, and ones still to air with their dates, appear greyed out on a show's page, with a button to find torrents for them.", s.showMissingEpisodes) { s = s.copy(showMissingEpisodes = it) }
         Toggle("One Library button", "Shows and movies (and anime, when it's its own category) in a single tab, in sections: swipe sideways between them.", s.combinedLibrary) { s = s.copy(combinedLibrary = it) }
         Toggle("Anime as its own category", "Anime gets its own tab and leaves Shows and Movies. Anime is recognised from AniList when a title is matched.", s.animeCategory) { s = s.copy(animeCategory = it) }
@@ -211,6 +217,11 @@ internal fun SubtitlesSettings(d: SettingsDraft) {
         LanguagePicker(s.subtitleLanguage) { s = s.copy(subtitleLanguage = it) }
         Steps("Text size", listOf(0.75f, 0.9f, 1f, 1.2f, 1.4f, 1.7f), s.subtitleScale, { "${(it * 100).toInt()}%" }) { s = s.copy(subtitleScale = it) }
         SubtitlePreview(s)
+        if (!Platform.isDesktop) Toggle(
+            "Styled ASS subtitles",
+            "Anime and fansub subtitles (ASS/SSA) shown as their files style them: their fonts, sizes, colours, positions and signs. The size and colours here are for other subtitles. Off: their text only, in your style.",
+            s.styledAss,
+        ) { s = s.copy(styledAss = it) }
     }
     Group("Subtitle colours") {
         Label("Text colour")
@@ -477,6 +488,9 @@ internal fun SearchSettings(d: SettingsDraft) {
         Toggle("Movies and TV only", "Skip music, games, software and so on.", s.searchVideoOnly) { s = s.copy(searchVideoOnly = it) }
         Toggle("Filter Pornography", "Leaves out results from adult categories and with explicit names. Films and shows with adult ratings (R, M, 18) aren't affected.", s.hideAdult) { s = s.copy(hideAdult = it) }
         Steps("Minimum seeders", listOf(0, 1, 3, 5, 10, 25), s.searchMinSeeders, { if (it == 0) "Any" else "$it+" }) { s = s.copy(searchMinSeeders = it) }
+        Label("Preferred quality")
+        Choice(listOf("2160" to "4K", "1080" to "1080p", "720" to "720p", "480" to "480p"), s.preferredResolution.toString()) { s = s.copy(preferredResolution = it.toInt()) }
+        Hint("When Riptide picks torrents for missing episodes, it goes for this resolution first, then the closest one that's well seeded.")
     }
 }
 

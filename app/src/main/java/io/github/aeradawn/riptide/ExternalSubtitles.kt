@@ -44,8 +44,8 @@ object ExternalSubtitles {
 
     fun isSubtitle(name: String) = name.substringAfterLast('.', "").lowercase() in EXTENSIONS
 
-    /** Media for [stream] with [subs] attached as extra subtitle tracks. */
-    fun mediaSource(stream: TorrentStream, uri: Uri, subs: List<ExternalSub>): MediaSource {
+    /** Media for [stream] with [subs] attached as extra subtitle tracks; [ass]: styled ASS (see [AssSupport]). */
+    fun mediaSource(stream: TorrentStream, uri: Uri, subs: List<ExternalSub>, ass: AssSupport? = null): MediaSource {
         val item = MediaItem.Builder().setUri(uri)
             .setSubtitleConfigurations(subs.map { s ->
                 MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(File(s.path)))
@@ -55,7 +55,9 @@ object ExternalSubtitles {
                     .setLabel(TAG + s.label)
                     .build()
             }).build()
-        return DefaultMediaSourceFactory(RoutingFactory(stream)).createMediaSource(item)
+        val factory = if (ass != null) DefaultMediaSourceFactory(RoutingFactory(stream), ass.extractors()).setSubtitleParserFactory(ass.subtitleParsers)
+            else DefaultMediaSourceFactory(RoutingFactory(stream))
+        return factory.createMediaSource(item)
     }
 
     /** torrent:// URIs read from the torrent; everything else (subtitle files) from disk. */

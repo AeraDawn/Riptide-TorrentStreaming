@@ -83,11 +83,31 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
     // Opened from a show's missing episodes: search for them in several ways and label what each result holds.
     val target = remember { io.github.aeradawn.riptide.search.EpisodeFinder.claim(initialQuery) }
     var matches by remember { mutableStateOf<Map<TorrentSearch.Result, io.github.aeradawn.riptide.search.EpisodeFinder.Match>>(emptyMap()) }
+    // The target as searched (knows same-named shows), and a filter by kind of release.
+    var searched by remember { mutableStateOf(target) }
+    var packFilter by remember { mutableStateOf<io.github.aeradawn.riptide.search.EpisodeFinder.Pack?>(null) }
+    var addingAll by remember { mutableStateOf(false) }
+    var autoDone by remember { mutableStateOf(false) }
+    /** Adds Riptide's picks to the show the search is for. */
+    fun addPicks(plan: io.github.aeradawn.riptide.search.EpisodeFinder.Plan, into: Long?) {
+        if (addingAll) return
+        addingAll = true
+        scope.launch {
+            for (r in plan.picks) {
+                val key = "${r.indexer}:${r.title}"
+                if (key in added || key in adding) continue
+                adding += key
+                try { TorrentSearch.add(r, into = into); added += key; addError = null } catch (e: Exception) { addError = "Couldn't add “${r.title}”: ${e.message ?: e}" }
+                adding -= key
+            }
+            addingAll = false
+        }
+    }
 
     fun run() {
         if (query.isBlank() || !TorrentSearch.configured) return
         searchJob?.cancel()
-        loading = true; error = null; indexerFilter = null; results = null; progress = 0 to 0; matches = emptyMap()
+        loading = true; error = null; indexerFilter = null; packFilter = null; results = null; progress = 0 to 0; matches = emptyMap()
         // Checks asked for by this search only (an old one isn't opened when you come back later).
         io.github.aeradawn.riptide.search.SiteSearch.needsCheck.value = emptyMap()
         val q = query
@@ -99,8 +119,17 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                         target,
                         onPartial = { rs, ms -> scope.launch { results = rs; matches = ms } },
                         onProgress = { d, t -> scope.launch { progress = d to t } },
+                        onTarget = { t -> scope.launch { searched = t } },
                     )
                     results = rs; matches = ms
+                    // "Pick for me": add the picks now (once), without waiting to be asked.
+                    val t = searched
+                    if (t != null && t.auto && !autoDone) {
+                        autoDone = true
+                        val plan = io.github.aeradawn.riptide.search.EpisodeFinder.plan(t, ms, io.github.aeradawn.riptide.Settings.current.preferredResolution)
+                        if (plan.picks.isNotEmpty()) addPicks(plan, t.mediaId)
+                        else addError = "Nothing well seeded was found for these episodes. The results below are everything that turned up."
+                    }
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (results.isNullOrEmpty()) error = e.message ?: e.toString() }
                 loading = false
             }
@@ -159,7 +188,8 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
             }
             if (target != null && query == initialQuery) {
                 Text(
-                    "Looking for ${target.show} · ${target.label}. Searching several ways; results holding what's missing come first.",
+                    "Looking for ${target.show} · ${target.label}. Searching several ways; results holding what's missing come first." +
+                        if (target.auto) " Riptide adds its picks when the search is done." else "",
                     style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
                     modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp),
                 )
@@ -203,6 +233,14 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(ResultSort.entries) { s -> Chip(s.label, selected = s == sort) { sort = s } }
                     item { Spacer(Modifier.width(8.dp)) }
+                    // Finding a show's missing episodes: single episodes, season packs, or bigger batches.
+                    if (target != null && matches.isNotEmpty()) {
+                        item { Chip("Everything", selected = packFilter == null) { packFilter = null } }
+                        items(io.github.aeradawn.riptide.search.EpisodeFinder.Pack.entries.filter { p -> matches.values.any { it.pack == p } }) { p ->
+                            Chip("${p.label} (${matches.values.count { it.pack == p }})", selected = packFilter == p) { packFilter = if (packFilter == p) null else p }
+                        }
+                        item { Spacer(Modifier.width(8.dp)) }
+                    }
                     item { Chip("All sites", selected = indexerFilter == null) { indexerFilter = null } }
                     items(list.map { it.indexer }.distinct().sorted()) { ix -> Chip(ix, selected = indexerFilter == ix) { indexerFilter = ix } }
                 }
@@ -236,7 +274,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                         TorrentSearch.lastProblems.forEach { Text(it, color = Palette.Amber, style = MaterialTheme.typography.bodySmall) }
                     }
                     else -> {
-                        val shown = res.filter { indexerFilter == null || it.indexer == indexerFilter }.let { l ->
+                        val shown = res.filter { (indexerFilter == null || it.indexer == indexerFilter) && (packFilter == null || matches[it]?.pack == packFilter) }.let { l ->
                             when (sort) {
                                 // When finding missing episodes, the ones that hold some come first.
                                 ResultSort.SEEDERS -> l.sortedWith(compareByDescending<TorrentSearch.Result> { if (matches.isEmpty()) 0 else if (it in matches) 1 else 0 }.thenByDescending { it.seeders })
@@ -254,13 +292,19 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                                     if (added.isNotEmpty()) Text("${added.size} added to your library", color = Palette.Mint, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
+                            // Riptide's picks: good, seeded torrents that between them cover what's missing.
+                            val t = searched
+                            if (t != null && !loading && matches.isNotEmpty()) item {
+                                val plan = remember(matches, t) { io.github.aeradawn.riptide.search.EpisodeFinder.plan(t, matches, io.github.aeradawn.riptide.Settings.current.preferredResolution) }
+                                if (plan.picks.isNotEmpty()) PicksCard(plan, matches, addingAll, plan.picks.all { "${it.indexer}:${it.title}" in added }) { addPicks(plan, t.mediaId) }
+                            }
                             itemsIndexed(shown, key = { i, r -> "${r.indexer}:${r.title}:${r.magnet?.hashCode() ?: i}" }) { i, r ->
                                 ResultRow(r, "${r.indexer}:${r.title}" in adding, "${r.indexer}:${r.title}" in added, Modifier.entrance(i), matches[r]?.label, target != null && matches.isNotEmpty() && r !in matches) {
                                     val key = "${r.indexer}:${r.title}"
                                     if (key in adding || key in added) return@ResultRow
                                     adding += key
                                     scope.launch {
-                                        try { TorrentSearch.add(r); added += key; addError = null } catch (e: Exception) { addError = "Couldn't add “${r.title}”: ${e.message ?: e}" }
+                                        try { TorrentSearch.add(r, into = searched?.mediaId); added += key; addError = null } catch (e: Exception) { addError = "Couldn't add “${r.title}”: ${e.message ?: e}" }
                                         adding -= key
                                     }
                                 }
@@ -269,6 +313,47 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                     }
                 }
             }
+        }
+    }
+}
+
+/** Riptide's picks for a show's missing episodes, with a button to add them all to the show. */
+@Composable
+private fun PicksCard(
+    plan: io.github.aeradawn.riptide.search.EpisodeFinder.Plan,
+    matches: Map<TorrentSearch.Result, io.github.aeradawn.riptide.search.EpisodeFinder.Match>,
+    busy: Boolean,
+    done: Boolean,
+    onAddAll: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(r(18))).background(Palette.Night).aeroGloss(0.3f)
+            .border(1.dp, Palette.Mint.copy(alpha = 0.35f), RoundedCornerShape(r(18))).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Riptide's picks", style = MaterialTheme.typography.titleSmall)
+        val n = plan.picks.size
+        Text(
+            "$n torrent${if (n == 1) "" else "s"} covering ${plan.covered} of ${plan.wanted} missing episode${if (plan.wanted == 1) "" else "s"}" +
+                if (plan.covered < plan.wanted) ". The rest weren't found well seeded." else ".",
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+        )
+        plan.picks.take(8).forEach { r ->
+            val q = io.github.aeradawn.riptide.search.ReleaseInfo.of(r.title).label
+            Text(
+                listOfNotNull(matches[r]?.label, q.ifEmpty { null }, if (r.seeders >= 0) "${r.seeders} seeders" else null).joinToString("  ·  "),
+                style = MaterialTheme.typography.labelMedium, color = Palette.Mint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (n > 8) Text("and ${n - 8} more", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+        Box(
+            Modifier.padding(top = 4.dp).clip(RoundedCornerShape(r(12))).background(BrandGradientH)
+                .bouncyClickable { if (!done) onAddAll() }.padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Text(
+                when { done -> "Added"; busy -> "Adding…"; n == 1 -> "Add it to the show"; else -> "Add all $n to the show" },
+                color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelLarge,
+            )
         }
     }
 }
@@ -288,7 +373,11 @@ private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, mod
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            holds?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Palette.Mint) }
+            val quality = remember(r.title) { io.github.aeradawn.riptide.search.ReleaseInfo.of(r.title).label }
+            if (holds != null || quality.isNotEmpty()) Text(
+                listOfNotNull(holds, quality.ifEmpty { null }).joinToString("  ·  "),
+                style = MaterialTheme.typography.labelMedium, color = if (holds != null) Palette.Mint else Palette.TextDim,
+            )
             Text(r.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(r.indexer, style = MaterialTheme.typography.labelMedium, color = Palette.Coral, maxLines = 1)

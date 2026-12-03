@@ -1,6 +1,10 @@
 package io.github.aeradawn.riptide.ui
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 
@@ -177,14 +181,15 @@ internal fun BottomBar(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (look.timeLayout == "ABOVE") inlinePlay()
             if (look.buttonStyle == "ICONS") {
-                CircleIconButton(Icons.Rounded.Speed, if (c.speed == 1f) "Speed" else "${c.speed}×", onClick = onSpeed)
                 CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks)
                 CircleIconButton(Icons.Rounded.AspectRatio, c.resizeLabel, onClick = onResize)
+                PlayerMenu(c, onSpeed)
                 if (c.speed != 1f) Text("${c.speed}×", color = Color.White, style = MaterialTheme.typography.labelLarge)
             } else {
-                PillButton(if (c.speed == 1f) "Speed" else "${c.speed}×", Icons.Rounded.Speed, onClick = onSpeed)
                 PillButton("Audio & subtitles", Icons.Rounded.Subtitles, onClick = onTracks)
                 PillButton(c.resizeLabel, Icons.Rounded.AspectRatio, onClick = onResize)
+                PlayerMenu(c, onSpeed)
+                if (c.speed != 1f) Text("${c.speed}×", color = Color.White, style = MaterialTheme.typography.labelLarge)
             }
             Spacer(Modifier.weight(1f))
             c.next?.let { n ->
@@ -269,6 +274,38 @@ internal fun TorrentSeekBar(
                     .background(BrandGradientH)
                     .padding(vertical = 5.dp),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}
+
+/**
+ * The player's "More" menu: playback speed, and what's shown over the video (the file details
+ * readout, download speed and peers). Changes are saved like the same switches in Settings.
+ */
+@Composable
+internal fun PlayerMenu(c: PlayerController, onSpeed: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val s by io.github.aeradawn.riptide.Settings.flow.collectAsState()
+    androidx.compose.foundation.layout.Box {
+        CircleIconButton(Icons.Rounded.MoreVert, "More", onClick = { open = true })
+        androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.Dusk) {
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("Playback speed · " + if (c.speed == 1f) "Normal" else "${c.speed}×") },
+                leadingIcon = { Icon(Icons.Rounded.Speed, null) },
+                onClick = { open = false; onSpeed() },
+            )
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("File details") },
+                leadingIcon = { Icon(Icons.Rounded.Info, null) },
+                trailingIcon = { if (s.player.fileInfo) Icon(Icons.Rounded.Check, null, tint = Palette.Mint) },
+                onClick = { io.github.aeradawn.riptide.Settings.update { it.copy(player = it.player.copy(fileInfo = !it.player.fileInfo)) } },
+            )
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("Download speed & peers") },
+                leadingIcon = { Icon(Icons.Rounded.Groups, null) },
+                trailingIcon = { if (s.showPlayerStats) Icon(Icons.Rounded.Check, null, tint = Palette.Mint) },
+                onClick = { io.github.aeradawn.riptide.Settings.update { it.copy(showPlayerStats = !it.showPlayerStats) } },
             )
         }
     }
