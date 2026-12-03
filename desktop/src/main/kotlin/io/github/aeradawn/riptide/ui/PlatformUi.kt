@@ -77,6 +77,7 @@ internal fun LoginBrowser(start: String, onDone: (String) -> Unit, onCancel: () 
                 scope.launch {
                     val cookie = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         runCatching {
+                            runCatching { c.closeExtraTabs() } // pop-ups the site opened
                             val tab = c.firstTab()
                             val here = tab?.let { c.eval(it.second, "location.href") as? String } ?: start
                             val ua = tab?.let { c.eval(it.second, "navigator.userAgent") as? String }.orEmpty()
@@ -170,7 +171,7 @@ internal fun ResultPicker(start: String, testWord: String, onPicked: (String?) -
     androidx.compose.runtime.LaunchedEffect(armed) {
         if (!armed) return@LaunchedEffect
         while (true) {
-            val got = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { cdp?.takeBinding("__riptidePick") }
+            val got = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { cdp?.closeExtraTabs() }; cdp?.takeBinding("__riptidePick") }
             if (got != null) { onPicked(got); break }
             kotlinx.coroutines.delay(300)
         }
@@ -230,10 +231,15 @@ internal fun CheckBrowser(url: String, siteName: String, onPassed: () -> Unit, o
             kotlinx.coroutines.delay(800)
             val done = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
+                    runCatching { c.closeExtraTabs() } // pop-ups the site opened
                     val tab = c.firstTab() ?: return@runCatching false
                     val ready = c.eval(tab.second, "document.readyState") as? String
                     if (ready != "complete") return@runCatching false
                     val html = (c.eval(tab.second, "document.documentElement ? document.documentElement.outerHTML : ''") as? String).orEmpty()
+                    if (io.github.aeradawn.riptide.search.BotCheck.isBlock(html)) {
+                        status = "$siteName blocks this connection (“you have been blocked”). There's no check to pass: try another of its addresses, or another network."
+                        return@runCatching false
+                    }
                     if (io.github.aeradawn.riptide.search.BotCheck.isCheck(html)) { sawCheck = true; return@runCatching false }
                     val here = (c.eval(tab.second, "location.href") as? String).orEmpty()
                     if (!here.startsWith("http") || (!sawCheck && System.currentTimeMillis() - began < 2_500)) return@runCatching false

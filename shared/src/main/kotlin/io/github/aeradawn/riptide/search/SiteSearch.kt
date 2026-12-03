@@ -83,7 +83,8 @@ object SiteSearch {
     internal fun describe(body: ByteArray, type: String?): String {
         val t = body.decodeToString(0, minOf(body.size, 200_000))
         val hints = mutableListOf<String>()
-        if (Regex("(?i)just a moment|cf-chl|challenge-platform|cf_clearance|attention required").containsMatchIn(t)) hints += "Cloudflare bot check"
+        if (BotCheck.isBlock(t)) hints += "Cloudflare block (“you have been blocked”)"
+        else if (BotCheck.isCheck(t)) hints += "Cloudflare bot check"
         if (Regex("(?i)captcha|are you a robot|ddos-guard|checking your browser").containsMatchIn(t)) hints += "bot check / captcha"
         val magnets = Regex("magnet:\\?xt=", RegexOption.IGNORE_CASE).findAll(t).count()
         if (magnets > 0) hints += "$magnets magnet link${if (magnets == 1) "" else "s"}"
@@ -174,6 +175,10 @@ object SiteSearch {
                     // Rate limited: wait as asked (a little) and try once more.
                     val wait = c.getHeaderField("Retry-After")?.toLongOrNull()?.coerceIn(1, 15) ?: 5
                     if (it == 0) { note("Waiting ${wait}s as the site asks…"); Thread.sleep(wait * 1000); return@repeat }
+                }
+                // Blocked outright by the site's firewall: nothing to pass, say so.
+                if (BotCheck.isBlock(body.decodeToString(0, minOf(body.size, 60_000)))) {
+                    throw IllegalStateException("the site blocks this connection (Cloudflare “you have been blocked”); try another of its addresses, or another network")
                 }
                 // A bot check, or a bare "403 Forbidden" for anything that isn't a browser.
                 if (useBrowser && (BotCheck.isCheck(code, body) || (code == 403 && body.size < 4_000))) {

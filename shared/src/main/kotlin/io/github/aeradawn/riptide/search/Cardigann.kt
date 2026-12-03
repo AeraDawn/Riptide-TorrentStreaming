@@ -310,7 +310,35 @@ internal object Cardigann {
 
     // ---------------- Search ----------------
 
-    suspend fun search(site: SiteSearch.Site, query: String): List<TorrentSearch.Result> = withContext(siteIo) {
+    /** The site answered its own error page instead of results. */
+    class ErrorPage(val title: String) : IllegalStateException("the site answered with an error page, “$title”")
+
+    /**
+     * Searches the site, and if its address answers with an error page, its other addresses
+     * from the definition (1337x, KAT and the like run several, and one is often broken).
+     */
+    suspend fun search(site: SiteSearch.Site, query: String): List<TorrentSearch.Result> {
+        val first = try { return searchAt(site, query) } catch (e: ErrorPage) { e }
+        // 1337x and its copies: the sorted search page ("sort-search/…/time/desc/1/") answered its
+        // error page while the plain one ("search/…/1/") worked in a browser. Try that first.
+        runCatching { searchAt(site, query, plainSearch = true) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let {
+            SiteSearch.note("${site.name}: the sorted search page failed; the plain search page worked")
+            return it
+        }
+        val def = runCatching { Definitions.load(site.definition) }.getOrNull() ?: throw first
+        val tried = siteLink(def, site)
+        val others = def.list("links").map { it.toString().let { l -> if (l.endsWith("/")) l else "$l/" } }.filter { it != tried }.take(3)
+        for (link in others) {
+            SiteSearch.note("${site.name}: ${first.message} at $tried; trying $link")
+            val r = runCatching { searchAt(site.copy(url = link), query) }
+            r.getOrNull()?.let { list -> if (list.isNotEmpty()) { SiteSearch.note("${site.name} works at $link: use that address in its settings to skip the broken one"); return list } }
+        }
+        throw first
+    }
+
+    private val sortedSearch = Regex("""sort-search/([^/]+)/[^/]+/[^/]+/(\d+)/""")
+
+    private suspend fun searchAt(site: SiteSearch.Site, query: String, plainSearch: Boolean = false): List<TorrentSearch.Result> = withContext(siteIo) {
         val def = Definitions.load(site.definition)
         val search = def.map("search")
         val kwFilters = search.list("keywordsfilters")
@@ -338,6 +366,10 @@ internal object Cardigann {
         val enc = URLEncoder.encode(keywords, "UTF-8")
         val pathData = d + mapOf("Keywords" to enc, "Query" to ((d["Query"] as? Map<String, Any?>).orEmpty() + mapOf("Keywords" to enc, "Q" to enc)))
         var url = abs(base, GoTemplate.render(p["path"]?.toString().orEmpty(), pathData).trim())
+        if (plainSearch) {
+            if (!sortedSearch.containsMatchIn(url)) return@withContext emptyList()
+            url = url.replace(sortedSearch, "search/$1/$2/")
+        }
         val qs = listOf(encode(inputs.filterValues { true }), rawQuery).filter { it.isNotBlank() }.joinToString("&")
         val body: String? = if (method == "POST") qs else null
         if (method != "POST" && qs.isNotBlank()) url += (if ('?' in url) "&" else "?") + qs
@@ -414,6 +446,12 @@ internal object Cardigann {
             )
         }
         SiteSearch.note("Read ${read.size} result${if (read.size == 1) "" else "s"} with the ${def.str("name")} definition from ${f.finalUrl}")
+        // Nothing read and the page is the site's own error page ("Error something went wrong."):
+        // say so, and let the caller try the site's other addresses.
+        if (read.isEmpty()) {
+            val title = runCatching { Jsoup.parse(f.text).title() }.getOrDefault("").trim()
+            if (Regex("(?i)\\berror\\b|something went wrong|not available|maintenance|blocked").containsMatchIn(title)) throw ErrorPage(title)
+        }
 
         // Links that lead to the result's own page: the definition says where the real link is there.
         val dl = def.map("download")

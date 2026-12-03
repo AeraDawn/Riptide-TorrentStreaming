@@ -115,7 +115,10 @@ internal fun LoginBrowser(start: String, onDone: (String) -> Unit, onCancel: () 
                         settings.domStorageEnabled = true
                         android.webkit.CookieManager.getInstance().setAcceptCookie(true)
                         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        val quiet = QuietWeb(start).also { it.apply(this) }
                         webViewClient = object : android.webkit.WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?) = quiet.stop(request)
+                            override fun shouldInterceptRequest(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?) = quiet.intercept(request)
                             override fun onPageStarted(view: android.webkit.WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                                 loading = true; url?.let { current = it }
                             }
@@ -208,7 +211,10 @@ internal fun ResultPicker(start: String, testWord: String, onPicked: (String?) -
                             @android.webkit.JavascriptInterface
                             fun pick(json: String) { main.post { onPicked(json) } }
                         }, "RiptidePicker")
+                        val quiet = QuietWeb(start).also { it.apply(this) }
                         webViewClient = object : android.webkit.WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?) = quiet.stop(request)
+                            override fun shouldInterceptRequest(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?) = quiet.intercept(request)
                             override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
                                 view?.evaluateJavascript(inject + if (armed) "\nwindow.__riptideArm();" else "", null)
                             }
@@ -249,6 +255,12 @@ internal fun CheckBrowser(url: String, siteName: String, onPassed: () -> Unit, o
             }.orEmpty()
             if (html.isEmpty()) continue
             val here = wv.url.orEmpty()
+            // Cloudflare's "you have been blocked" (the red X): no check to pass, so don't close
+            // as if it worked.
+            if (io.github.aeradawn.riptide.search.BotCheck.isBlock(html)) {
+                status = "$siteName blocks this connection (“you have been blocked”). There's no check to pass: try another of its addresses, or another network."
+                continue
+            }
             if (io.github.aeradawn.riptide.search.BotCheck.isCheck(html)) {
                 sawCheck = true
                 status = "Complete the check below; this closes by itself when it's done."
@@ -282,7 +294,7 @@ internal fun CheckBrowser(url: String, siteName: String, onPassed: () -> Unit, o
                         settings.domStorageEnabled = true
                         android.webkit.CookieManager.getInstance().setAcceptCookie(true)
                         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        webViewClient = android.webkit.WebViewClient()
+                        webViewClient = QuietWeb(url).also { it.apply(this) }.client()
                         loadUrl(url)
                         view = this
                     }

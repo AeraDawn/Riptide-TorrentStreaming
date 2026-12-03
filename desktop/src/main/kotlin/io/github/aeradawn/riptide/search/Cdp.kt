@@ -118,6 +118,16 @@ internal class Cdp private constructor(private val process: Process, private val
         return target to session
     }
 
+    /**
+     * Closes every tab but the first: pop-ups and pop-unders a site opened. Returns how many.
+     */
+    fun closeExtraTabs(): Int {
+        val targets = call("Target.getTargets").optJSONArray("targetInfos") ?: JSONArray()
+        val pages = (0 until targets.length()).map { targets.getJSONObject(it) }.filter { it.optString("type") == "page" }
+        pages.drop(1).forEach { runCatching { call("Target.closeTarget", JSONObject().put("targetId", it.getString("targetId"))) } }
+        return (pages.size - 1).coerceAtLeast(0)
+    }
+
     /** The first page tab already open (the visible login window). */
     fun firstTab(): Pair<String, String>? {
         val targets = call("Target.getTargets").optJSONArray("targetInfos") ?: JSONArray()

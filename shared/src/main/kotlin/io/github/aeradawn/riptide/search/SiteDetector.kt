@@ -53,6 +53,20 @@ internal object SiteDetector {
 
     /** [url] with {query} where a search value is: the test word, or a known search parameter. */
     fun templated(url: String, testWord: String): String? {
+        // The whole search goes where the words are: someone who searched the site for
+        // "squid game season 1 1080p" with test word "1080p" got a template that searched
+        // "squid game season 1 <your words>" for ever after.
+        if (testWord.isNotBlank()) {
+            fun has(v: String) = runCatching { java.net.URLDecoder.decode(v, "UTF-8") }.getOrDefault(v).contains(testWord, ignoreCase = true)
+            Regex("([?&;][^=&;#]+=)([^&;#]*)").findAll(url).firstOrNull { has(it.groupValues[2]) }?.let { m ->
+                return url.replaceRange(m.groups[2]!!.range, "{query}")
+            }
+            val q = url.indexOfAny(charArrayOf('?', '#')).let { if (it < 0) url.length else it }
+            val start = url.indexOf("://").let { if (it < 0) 0 else url.indexOf('/', it + 3).coerceAtLeast(0) }
+            Regex("/([^/]+)").findAll(url.substring(0, q), start).firstOrNull { has(it.groupValues[1]) }?.let { m ->
+                return url.replaceRange(m.groups[1]!!.range, "{query}")
+            }
+        }
         for (w in listOf(URLEncoder.encode(testWord, "UTF-8"), URLEncoder.encode(testWord, "UTF-8").replace("+", "%20"), testWord)) {
             if (w.isNotBlank() && url.contains(w)) return url.replace(w, "{query}")
         }

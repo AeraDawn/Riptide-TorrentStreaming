@@ -73,9 +73,19 @@ object Clearance {
 /** Bot-check pages (Cloudflare, DDoS-Guard and friends) as served instead of the real page. */
 internal object BotCheck {
     private val markers = Regex(
-        "(?i)<title>\\s*(just a moment|attention required|checking your browser|ddos-guard|please wait|one moment|verifying)|cf-chl-|challenge-platform|cf_chl_opt|/cdn-cgi/challenge|ddos-guard\\.net/check|check(ing)? (your |the )?browser",
+        // Not a bare "challenge-platform": Cloudflare puts its /cdn-cgi/challenge-platform/scripts/jsd
+        // script on ordinary pages too (1337x's own error page was taken for a check).
+        "(?i)<title>\\s*(just a moment|attention required|checking your browser|ddos-guard|please wait|one moment|verifying)|cf-chl-|challenge-platform/h/|/cdn-cgi/challenge(?!-platform/scripts)|cf_chl_opt|ddos-guard\\.net/check|check(ing)? (your |the )?browser",
     )
-    fun isCheck(html: String): Boolean = markers.containsMatchIn(html.take(60_000))
+    fun isCheck(html: String): Boolean = markers.containsMatchIn(html.take(60_000)) && !isBlock(html)
+
+    /**
+     * Cloudflare's "Sorry, you have been blocked" page (the big red X, error 1005/1006/1020):
+     * the site's own firewall turns this connection away. There's no check to pass; only
+     * another address or network gets through.
+     */
+    fun isBlock(html: String): Boolean = blockMarkers.containsMatchIn(html.take(60_000))
+    private val blockMarkers = Regex("(?i)sorry, you have been blocked|you are unable to access [^<]{0,80}|cf-error-code\"?>\\s*10(0[0-9]|1[0-9]|20)|error code:?\\s*10(05|06|07|08|09|12|20)\\b")
     fun isCheck(code: Int, body: ByteArray): Boolean =
         (code == 403 || code == 503 || code == 429 || code == 200) && isCheck(body.decodeToString(0, minOf(body.size, 60_000)))
 }

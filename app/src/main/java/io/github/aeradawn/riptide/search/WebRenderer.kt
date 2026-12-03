@@ -39,9 +39,12 @@ object WebRenderer {
             wv.layout(0, 0, 1280, 2000)
             var finished = false
             val fetched = java.util.concurrent.ConcurrentLinkedQueue<String>()
+            val quiet = io.github.aeradawn.riptide.ui.QuietWeb(url).also { it.apply(wv) }
             wv.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, u: String?) { finished = true }
+                override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?) = quiet.stop(request)
                 override fun shouldInterceptRequest(view: WebView?, request: android.webkit.WebResourceRequest?): android.webkit.WebResourceResponse? {
+                    quiet.intercept(request)?.let { return it }
                     request?.url?.toString()?.takeIf { u -> !Regex("(?i)\\.(png|jpe?g|gif|webp|svg|css|woff2?|ttf|ico|js|mp4)(\\?|$)").containsMatchIn(u) }?.let(fetched::add)
                     return null
                 }
