@@ -39,9 +39,10 @@ object UpdateCheck {
     val state: StateFlow<State> = _state
 
     // Versions (as in the VERSION file): builds before 120 were 1.5.<build>; 120–126 were
-    // 1.6.0–1.6.6; from build 127 (1.7) each build adds one to the second number, which runs
-    // 0–11 before the first goes up (1.11 → 2.0). Windows installers add ".0".
-    private const val FIRST_BUILD = 127
+    // 1.6.0–1.6.6 (127, a cancelled main build that released nothing, would read 1.6.7); from
+    // build 128 (1.7) each build adds one to the second number, which runs 0–11 before the
+    // first goes up (1.11 → 2.0). Windows installers add ".0".
+    private const val FIRST_BUILD = 128
     private const val FIRST_STEP = 1 * 12 + 7
 
     /** The version name of build [build]. */

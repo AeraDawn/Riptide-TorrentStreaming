@@ -10,7 +10,7 @@ val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 // Version from the build number: the last part counts 0–19, then the middle goes up; 20 of
 // those and the first goes up (see VERSION).
 fun riptideVersion(build: Int): String {
-    // VERSION: "1.7 at build 127": from that build on, each main build adds one to the second
+    // VERSION: "1.7 at build 128": from that build on, each main build adds one to the second
     // number, and when it would reach 12 the first goes up instead (1.11 → 2.0). Builds 120–126
     // were 1.6.0–1.6.6, earlier ones 1.5.<build>.
     val m = Regex("""(\d+)\.(\d+) at build (\d+)""").find(listOf(rootProject.file("../VERSION"), rootProject.file("VERSION")).firstOrNull { it.exists() }?.readText().orEmpty())
