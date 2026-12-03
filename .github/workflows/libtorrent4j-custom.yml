@@ -1,0 +1,158 @@
+name: libtorrent4j (custom)
+
+# Riptide experiment: libtorrent4j 2.1.0-39 built from source with one addition (asking peers
+# for particular blocks). Not used by the app; this measures what a custom build takes.
+
+on:
+  push:
+    branches: [ libtorrent4j-custom ]
+  workflow_dispatch:
+
+env:
+  LT4J_COMMIT: da7d240
+  BOOST_DOT_VERSION: "1.90.0"
+  BOOST_VERSION: "1_90_0"
+  NDK_VERSION: "r29"
+  OPENSSL_VERSION: "3.5.5"
+  OPENSSL_NO_OPTS: "no-deprecated no-shared no-makedepend no-static-engine no-stdio no-posix-io no-threads no-ui-console no-zlib no-zlib-dynamic -fno-strict-aliasing -fvisibility=hidden -O3"
+
+jobs:
+
+  android-arm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with: { path: riptide }
+      - name: get libtorrent4j 2.1.0-39 (with libtorrent)
+        run: |
+          git clone -q https://github.com/aldenml/libtorrent4j.git lt4j
+          cd lt4j && git checkout -q ${{ env.LT4J_COMMIT }} && git submodule update --init --recursive --depth 1 -q
+      - name: add Riptide's block requests
+        run: |
+          cp riptide/patch/riptide_jni.cpp lt4j/swig/
+          sed -i 's/^\t libtorrent_jni.cpp$/\t libtorrent_jni.cpp\n\t riptide_jni.cpp/' lt4j/swig/Jamfile
+          grep -n "riptide_jni" lt4j/swig/Jamfile
+      - name: setup boost, ndk, openssl
+        run: |
+          cd lt4j
+          wget -nv -O boost.tar.gz https://archives.boost.io/release/${BOOST_DOT_VERSION}/source/boost_${BOOST_VERSION}.tar.gz
+          tar xzf boost.tar.gz && mv boost_${BOOST_VERSION} boost && (cd boost && ./bootstrap.sh > /dev/null)
+          wget -nv -O ndk.zip https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip
+          unzip -qq ndk.zip && mv android-ndk-${NDK_VERSION} android-ndk
+          export TOOLCHAIN="${PWD}/android-ndk/toolchains/llvm/prebuilt/linux-x86_64"
+          export CC=${TOOLCHAIN}/bin/armv7a-linux-androideabi28-clang AR=${TOOLCHAIN}/bin/llvm-ar LD=${TOOLCHAIN}/bin/ld RANLIB=${TOOLCHAIN}/bin/llvm-ranlib
+          wget -nv -O openssl.tar.gz https://www.openssl.org/source/openssl-${OPENSSL_VERSION}.tar.gz
+          tar xzf openssl.tar.gz && cd openssl-${OPENSSL_VERSION}
+          ./Configure linux-armv4 ${OPENSSL_NO_OPTS} -march=armv7-a -mfpu=neon -fPIC --prefix=${PWD}/../openssl
+          make -j4 &> /dev/null && make install_sw &> /dev/null
+      - name: build libtorrent4j.so
+        run: |
+          cd lt4j
+          export ANDROID_TOOLCHAIN="${PWD}/android-ndk/toolchains/llvm/prebuilt/linux-x86_64"
+          export BOOST_ROOT=${PWD}/boost OPENSSL_ROOT=${PWD}/openssl LIBTORRENT_ROOT=${PWD}/swig/deps/libtorrent
+          export CXX=${ANDROID_TOOLCHAIN}/bin/armv7a-linux-androideabi28-clang++ CC=${ANDROID_TOOLCHAIN}/bin/armv7a-linux-androideabi28-clang
+          export AR=${ANDROID_TOOLCHAIN}/bin/llvm-ar LD=${ANDROID_TOOLCHAIN}/bin/ld RANLIB=${ANDROID_TOOLCHAIN}/bin/llvm-ranlib
+          cd swig
+          ${BOOST_ROOT}/b2 -j4 --user-config=config/android-arm-config.jam variant=release toolset=clang-linux-arm target-os=android location=bin/release/android/armeabi-v7a
+          ${ANDROID_TOOLCHAIN}/bin/llvm-strip --strip-unneeded -x bin/release/android/armeabi-v7a/libtorrent4j.so
+          ls -l bin/release/android/armeabi-v7a/libtorrent4j.so
+          ${ANDROID_TOOLCHAIN}/bin/llvm-nm -D bin/release/android/armeabi-v7a/libtorrent4j.so | grep -i riptide
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libtorrent4j-android-armeabi-v7a
+          path: lt4j/swig/bin/release/android/armeabi-v7a/libtorrent4j.so
+          retention-days: 14
+
+  android-arm64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with: { path: riptide }
+      - name: get libtorrent4j 2.1.0-39 (with libtorrent)
+        run: |
+          git clone -q https://github.com/aldenml/libtorrent4j.git lt4j
+          cd lt4j && git checkout -q ${{ env.LT4J_COMMIT }} && git submodule update --init --recursive --depth 1 -q
+      - name: add Riptide's block requests
+        run: |
+          cp riptide/patch/riptide_jni.cpp lt4j/swig/
+          sed -i 's/^\t libtorrent_jni.cpp$/\t libtorrent_jni.cpp\n\t riptide_jni.cpp/' lt4j/swig/Jamfile
+          grep -n "riptide_jni" lt4j/swig/Jamfile
+      - name: setup boost, ndk, openssl
+        run: |
+          cd lt4j
+          wget -nv -O boost.tar.gz https://archives.boost.io/release/${BOOST_DOT_VERSION}/source/boost_${BOOST_VERSION}.tar.gz
+          tar xzf boost.tar.gz && mv boost_${BOOST_VERSION} boost && (cd boost && ./bootstrap.sh > /dev/null)
+          wget -nv -O ndk.zip https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip
+          unzip -qq ndk.zip && mv android-ndk-${NDK_VERSION} android-ndk
+          export TOOLCHAIN="${PWD}/android-ndk/toolchains/llvm/prebuilt/linux-x86_64"
+          export CC=${TOOLCHAIN}/bin/aarch64-linux-android28-clang AR=${TOOLCHAIN}/bin/llvm-ar LD=${TOOLCHAIN}/bin/ld RANLIB=${TOOLCHAIN}/bin/llvm-ranlib
+          wget -nv -O openssl.tar.gz https://www.openssl.org/source/openssl-${OPENSSL_VERSION}.tar.gz
+          tar xzf openssl.tar.gz && cd openssl-${OPENSSL_VERSION}
+          ./Configure linux-aarch64 ${OPENSSL_NO_OPTS} -march=armv8-a+crypto -fPIC --prefix=${PWD}/../openssl
+          make -j4 &> /dev/null && make install_sw &> /dev/null
+      - name: build libtorrent4j.so
+        run: |
+          cd lt4j
+          export ANDROID_TOOLCHAIN="${PWD}/android-ndk/toolchains/llvm/prebuilt/linux-x86_64"
+          export BOOST_ROOT=${PWD}/boost OPENSSL_ROOT=${PWD}/openssl LIBTORRENT_ROOT=${PWD}/swig/deps/libtorrent
+          export CXX=${ANDROID_TOOLCHAIN}/bin/aarch64-linux-android28-clang++ CC=${ANDROID_TOOLCHAIN}/bin/aarch64-linux-android28-clang
+          export AR=${ANDROID_TOOLCHAIN}/bin/llvm-ar LD=${ANDROID_TOOLCHAIN}/bin/ld RANLIB=${ANDROID_TOOLCHAIN}/bin/llvm-ranlib
+          cd swig
+          ${BOOST_ROOT}/b2 -j4 --user-config=config/android-arm64-config.jam variant=release toolset=clang-arm64 target-os=android location=bin/release/android/arm64-v8a
+          ${ANDROID_TOOLCHAIN}/bin/llvm-strip --strip-unneeded -x bin/release/android/arm64-v8a/libtorrent4j.so
+          ls -l bin/release/android/arm64-v8a/libtorrent4j.so
+          ${ANDROID_TOOLCHAIN}/bin/llvm-nm -D bin/release/android/arm64-v8a/libtorrent4j.so | grep -i riptide
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libtorrent4j-android-arm64-v8a
+          path: lt4j/swig/bin/release/android/arm64-v8a/libtorrent4j.so
+          retention-days: 14
+
+  java:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with: { path: riptide }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - name: libtorrent4j jar with RiptideExtra
+        run: |
+          git clone -q https://github.com/aldenml/libtorrent4j.git lt4j
+          cd lt4j && git checkout -q ${{ env.LT4J_COMMIT }}
+          cp ../riptide/patch/RiptideExtra.java src/main/java/org/libtorrent4j/swig/
+          ./gradlew -q jar
+          ls -l build/libs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libtorrent4j-jar
+          path: lt4j/build/libs/*.jar
+          retention-days: 14
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+        with: { path: riptide }
+      - name: get libtorrent4j
+        shell: bash
+        run: |
+          git clone -q https://github.com/aldenml/libtorrent4j.git lt4j
+          cd lt4j && git checkout -q ${{ env.LT4J_COMMIT }} && git submodule update --init --recursive --depth 1 -q
+          cp ../riptide/patch/riptide_jni.cpp swig/
+          sed -i 's/    libtorrent_jni.cpp)/    libtorrent_jni.cpp\n    riptide_jni.cpp)/' swig/CMakeLists.txt
+          grep -n riptide_jni swig/CMakeLists.txt
+      - name: install packages
+        run: |
+          choco install boost-msvc-14.2 -y --no-progress
+          choco install openssl -y --no-progress
+      - name: build
+        run: |
+          cd lt4j
+          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DBOOST_ROOT=C:/local/boost_1_87_0 -B build -G "Visual Studio 17 2022" -A x64 swig
+          cmake --build build --config Release --parallel 4
+          dir build\Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libtorrent4j-windows
+          path: lt4j/build/Release/torrent4j.dll
+          retention-days: 14
