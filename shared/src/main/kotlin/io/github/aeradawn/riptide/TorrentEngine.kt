@@ -821,7 +821,7 @@ object TorrentEngine {
     private val resumeDir by lazy { File(Platform.dataDir, "resume").apply { mkdirs() } }
     private fun resumeFile(hash: String) = File(resumeDir, "$hash.resume")
     private val dhtStateFile by lazy { File(Platform.dataDir, "dht-state.bin") }
-    @Volatile private var beats = 0L
+    @Volatile private var beats = 0
 
     /** Ask libtorrent for resume data of every torrent that changed (answered by alert). */
     private fun saveResumeData() {
