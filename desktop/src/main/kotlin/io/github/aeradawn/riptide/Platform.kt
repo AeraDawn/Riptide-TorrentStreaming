@@ -39,15 +39,6 @@ object Platform {
         Platform::class.java.`package`?.implementationVersion ?: System.getProperty("jpackage.app-version") ?: "1.0"
     }
 
-    /**
-     * Encrypts a small private file's contents with Windows' DPAPI (only this Windows account
-     * can decrypt it); null where that isn't available, so the caller doesn't write it out.
-     */
-    fun seal(plain: ByteArray): ByteArray? = Dpapi.protect(plain)
-
-    /** Decrypts what [seal] made; null if it can't be (another account or PC, or damaged). */
-    fun open(sealed: ByteArray): ByteArray? = Dpapi.unprotect(sealed)
-
     /** PCs are treated as always on an unmetered connection. */
     fun onUnmeteredNetwork(): Boolean = true
 

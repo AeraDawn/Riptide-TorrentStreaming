@@ -269,7 +269,7 @@ internal fun StreamingSettings(d: SettingsDraft) {
         ) { s = s.copy(partialPieces = it) }
         Toggle(
             "Remember fast peers",
-            "Notes which peers send each torrent's data fastest and connects to them first next time, before trackers answer. Kept encrypted on this ${io.github.aeradawn.riptide.Platform.deviceName}.",
+            "Notes which peers send each torrent's data fastest and connects to them first next time, before trackers answer.",
             s.rememberPeers,
         ) { s = s.copy(rememberPeers = it) }
         if (s.rememberPeers) {
