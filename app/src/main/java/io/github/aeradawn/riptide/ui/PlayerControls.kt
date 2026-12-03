@@ -302,7 +302,7 @@ internal fun PlayerMenu(c: PlayerController, onSpeed: () -> Unit) {
                 text = { Text("File details") },
                 leadingIcon = { Icon(Icons.Rounded.Info, null) },
                 trailingIcon = { if (s.player.fileInfo) Icon(Icons.Rounded.Check, null, tint = Palette.Mint) },
-                onClick = { io.github.aeradawn.riptide.Settings.update { it.copy(player = it.player.copy(fileInfo = !it.player.fileInfo)) } },
+                onClick = { io.github.aeradawn.riptide.Settings.update { it.copy(playerLook = it.player.copy(fileInfo = !it.player.fileInfo).toJson()) } },
             )
             androidx.compose.material3.DropdownMenuItem(
                 text = { Text("Download speed & peers") },
