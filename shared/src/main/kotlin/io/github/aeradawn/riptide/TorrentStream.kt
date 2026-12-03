@@ -352,6 +352,12 @@ class TorrentStream(
     fun awaitData(position: Long, maxLen: Int, isClosed: () -> Boolean): Int {
         readPosition = position
         val piece = pieceAt(position)
+        // The player parses an MKV's index a few bytes per read; checking libtorrent on each of
+        // those made reading 300 KB of index take 5-7 s. A piece once here stays here.
+        if (piece == lastHadPiece) {
+            val end = (piece + 1) * pieceLength - fileOffset
+            return min(maxLen.toLong(), min(end, length) - position).toInt()
+        }
         if (!complete()) {
             moveWindow(piece)
             // The player is waiting on this exact piece right now: make it the most urgent.
@@ -381,11 +387,13 @@ class TorrentStream(
             }
             if (focused && nearbyReady(piece, 8)) setFocus(false, piece)
         }
+        if (complete() || handle.havePiece(piece)) lastHadPiece = piece
         val pieceEndInFile = (piece + 1) * pieceLength - fileOffset
         return min(maxLen.toLong(), min(pieceEndInFile, length) - position).toInt()
     }
 
     @Volatile private var lastEarlyPiece = -1
+    @Volatile private var lastHadPiece = -1
     private var queueMisses = 0
     private var missNoted = false
 
@@ -429,11 +437,27 @@ class TorrentStream(
                 q.mapNotNull { pp ->
                     pp ?: return@mapNotNull null
                     val idx = (call(pp, "pieceIndex", "piece_index", "index") as? Number)?.toInt() ?: return@mapNotNull null
-                    val raw = call(pp, "blocks")
-                    val list: List<Any?> = when (raw) { is Array<*> -> raw.toList(); is Iterable<*> -> raw.toList(); else -> return@mapNotNull null }
-                    idx to BooleanArray(list.size) { b -> finished(list[b]?.let { call(it, "state", "getState", "blockState") }) }
+                    val list = blocksOf(pp) ?: return@mapNotNull null
+                    idx to BooleanArray(list.size) { b -> finished(list[b]?.let { call(it, "state", "getState", "get_state", "blockState") }) }
                 }.toMap().also { describe(it, q) }
             } catch (e: Throwable) { fail(e.toString()); null }
+        }
+
+        /**
+         * A piece's blocks. libtorrent4j's PartialPieceInfo only has counts, so they're read from
+         * the swig object under it (get_blocks, a vector that may or may not be a Java list).
+         */
+        private fun blocksOf(pp: Any): List<Any?>? {
+            val raw = call(pp, "blocks", "getBlocks") ?: call(pp, "swig")?.let { call(it, "get_blocks", "getBlocks", "blocks") } ?: return null
+            return when (raw) {
+                is Array<*> -> raw.toList()
+                is Iterable<*> -> raw.toList()
+                else -> {
+                    val n = (call(raw, "size") as? Number)?.toInt() ?: return null
+                    val get = raw.javaClass.methods.firstOrNull { it.name == "get" && it.parameterCount == 1 } ?: return null
+                    List(n) { i -> get.invoke(raw, i) }
+                }
+            }
         }
 
         /** A block's state: an enum or name ("FINISHED") or libtorrent's number (3 = finished). */
@@ -455,15 +479,16 @@ class TorrentStream(
             if (described >= 3 || items.isEmpty()) return
             described++
             val pp = items.first()
-            val blocksRaw = pp?.let { call(it, "blocks") }
-            val firstBlock = when (blocksRaw) { is Array<*> -> blocksRaw.firstOrNull(); is Iterable<*> -> blocksRaw.firstOrNull(); else -> null }
-            val state = firstBlock?.let { call(it, "state", "getState", "blockState") }
+            val sw = pp?.let { call(it, "swig") }
+            val blocks = pp?.let { runCatching { blocksOf(it) }.getOrNull() }
+            val firstBlock = blocks?.firstOrNull()
+            val state = firstBlock?.let { call(it, "state", "getState", "get_state", "blockState") }
             fun methods(o: Any?) = o?.javaClass?.methods?.filter { it.parameterCount == 0 && it.declaringClass != Any::class.java }?.joinToString(",") { it.name } ?: "-"
             TorrentEngine.note("STREAM",
                 "download queue: ${items.size} entries, ${map.size} read; " +
                     map.entries.take(4).joinToString { (p, b) -> "#$p ${b.count { it }}/${b.size} on disk" } +
                     " | entry ${pp?.javaClass?.simpleName} [${methods(pp)}] index=${pp?.let { call(it, "pieceIndex", "piece_index", "index") }}" +
-                    " blocks=${blocksRaw?.javaClass?.simpleName} block ${firstBlock?.javaClass?.simpleName} [${methods(firstBlock)}] state=${state?.javaClass?.simpleName}:$state")
+                    " swig ${sw?.javaClass?.simpleName} [${methods(sw)}] blocks=${blocks?.size} block ${firstBlock?.javaClass?.simpleName} [${methods(firstBlock)}] state=${state?.javaClass?.simpleName}:$state")
         }
 
         private fun fail(why: String) {
