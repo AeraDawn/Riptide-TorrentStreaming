@@ -58,6 +58,7 @@ import kotlin.math.roundToInt
  * It runs in real time (driven by the player's clock) starting at [startMs].
  */
 private const val CONVERT_SPEED = 2f
+private const val MIN_CONVERT_SPEED = 1.25f
 
 @UnstableApi
 class HlsTranscoder(
@@ -220,7 +221,7 @@ class HlsTranscoder(
         val renderers = RenderersFactory { handler, videoListener, audioListener, textOutput, _ ->
             arrayOf<Renderer>(
                 androidx.media3.exoplayer.text.TextRenderer(textOutput, handler.looper),
-                MediaCodecVideoRenderer(context, MediaCodecSelector.DEFAULT, 0, handler, videoListener, 50),
+                MediaCodecVideoRenderer(context, MediaCodecSelector.DEFAULT, 0, handler, videoListener, 10),
                 MediaCodecAudioRenderer(context, MediaCodecSelector.DEFAULT, handler, audioListener, sink),
                 FfmpegAudioRenderer(handler, audioListener, sink),
             )
@@ -240,7 +241,14 @@ class HlsTranscoder(
         p.volume = 0f // the phone stays silent; audio goes to the TV
         // Convert faster than real time so the TV gets a growing head start. Timestamps come
         // from the file for both audio and video, so speed doesn't affect the output.
-        p.setPlaybackSpeed(CONVERT_SPEED)
+        p.setPlaybackSpeed(speed)
+        // Late frames are dropped by the decoder: if the phone can't keep up at this speed
+        // (busy downloading, a heavy source), convert slower rather than send a choppy picture.
+        p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                if (!boosted && baseUs.get() != Long.MIN_VALUE) slowDown("$droppedFrames frames dropped")
+            }
+        })
         p.setVideoFrameMetadataListener(VideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, _, _ ->
             frameTimes[releaseTimeNs] = presentationTimeUs
             if (frameTimes.size > 240) frameTimes.keys.sorted().take(120).forEach { frameTimes.remove(it) }
@@ -315,6 +323,15 @@ class HlsTranscoder(
         subtitleOverrideDone = true
         val match = options.firstOrNull { (g, i) -> want.id != null && g.getTrackFormat(i).id == want.id }
             ?: options.firstOrNull { (g, i) -> g.getTrackFormat(i).let { it.language == want.language && it.label == want.label } }
+            ?: if (want.forced) {
+                // Forced-only on the phone: burn a forced track or nothing, never full subtitles.
+                options.firstOrNull { (g, i) -> g.getTrackFormat(i).let { f -> (f.selectionFlags and C.SELECTION_FLAG_FORCED != 0 || f.label?.contains("forced", true) == true) && (want.language == null || f.language == want.language) } }
+                    ?: run {
+                        status("No forced subtitles in this video; burning none")
+                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                        return
+                    }
+            } else null
             ?: options.getOrNull(want.ordinal)
             ?: options.first()
         val f = match.first.getTrackFormat(match.second)
@@ -401,7 +418,7 @@ class HlsTranscoder(
         if (boosted) {
             boosted = false
             status("Reached ${ptsUs / 1_000_000}s; converting from here")
-            android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { player?.setPlaybackSpeed(CONVERT_SPEED) } }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { player?.setPlaybackSpeed(speed) } }
         }
         if (baseUs.compareAndSet(Long.MIN_VALUE, ptsUs)) status("Timeline starts at ${ptsUs / 1000} ms ($what)")
         val rel = ptsUs - baseUs.get()
@@ -422,6 +439,41 @@ class HlsTranscoder(
     @Volatile private var rebased = false
     @Volatile private var dropped = 0L
 
+    /** How fast the converter plays through the source; lowered when frames get dropped. */
+    @Volatile private var speed = CONVERT_SPEED
+    @Volatile private var lastSlowDown = 0L
+
+    private fun slowDown(why: String) {
+        val now = System.currentTimeMillis()
+        if (speed <= MIN_CONVERT_SPEED || now - lastSlowDown < 3_000) return
+        lastSlowDown = now
+        val next = (speed - 0.25f).coerceAtLeast(MIN_CONVERT_SPEED)
+        status("Frames lost converting at ${speed}x ($why); slowing to ${next}x")
+        speed = next
+        main.post { runCatching { if (!boosted) player?.setPlaybackSpeed(next) } }
+    }
+
+    // Frames lost before reaching the encoder (the decoder outran the drawing): seen as gaps
+    // between consecutive frame times bigger than the usual frame interval.
+    private var lastPtsUs = -1L
+    private var frameUs = Long.MAX_VALUE
+    private var windowFrames = 0
+    private var windowGaps = 0
+
+    private fun checkGap(pts: Long) {
+        val last = lastPtsUs
+        lastPtsUs = pts
+        if (last < 0 || pts <= last) return
+        val d = pts - last
+        if (d in 5_000 until frameUs) frameUs = d
+        windowFrames++
+        if (frameUs != Long.MAX_VALUE && d > frameUs * 3 / 2) windowGaps += ((d / frameUs) - 1).toInt().coerceAtLeast(1)
+        if (windowFrames >= 120) {
+            if (windowGaps * 20 > windowFrames) slowDown("$windowGaps of ${windowFrames + windowGaps} frames missed")
+            windowFrames = 0; windowGaps = 0
+        }
+    }
+
     private fun onFrame(releaseTimeNs: Long): Long? {
         if (++framesDrawn == 1L) status("First video frame received")
         val pts = frameTimes.remove(releaseTimeNs)
@@ -434,6 +486,7 @@ class HlsTranscoder(
             return (releaseTimeNs - wallBaseNs) / 1000
         }
         drawingFrameUs = pts
+        if (!boosted && pts >= skipUntilUs) checkGap(pts)
         if (firstVideoPtsUs < 0) { firstVideoPtsUs = pts; status("First video timestamp: ${pts / 1000} ms") }
         return relative(pts, "video")
     }

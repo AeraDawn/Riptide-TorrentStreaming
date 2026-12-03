@@ -147,6 +147,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             // Starting part-way in (or for the TV) needs the MKV's seek index straight away.
             if (forCast || (resume ?: 0L) > 0L) withContext(Dispatchers.IO) { s.revealIndex() }
             player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs), if (forCast) 0L else resume ?: 0L)
+            loadedStream = s
             player.prepare()
             // For the TV: load (to learn the tracks and length) but don't play here.
             player.playWhenReady = !forCast
@@ -754,6 +755,9 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
      * While casting: send the next episode to the same TV. The phone loads it (to learn its
      * length and tracks, so subtitles carry over) without playing, then hands it to the TV.
      */
+    /** The stream the player has been given (open() hands it over a moment after it's called). */
+    @Volatile private var loadedStream: TorrentStream? = null
+
     fun castNext(context: Context) {
         val n = next ?: return
         cancelCastUpNext()
@@ -767,8 +771,10 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                 castSuspended = false
                 open(s, n.infoHash, n.fileIndex, forCast = true)
                 // Wait until the player knows the video (length and tracks), at most 30 s.
+                // Until open() has handed the player the new episode it still reports the last
+                // one's length and tracks (which sent the wrong subtitles to the TV).
                 val deadline = System.currentTimeMillis() + 30_000
-                while (System.currentTimeMillis() < deadline && (player.duration <= 0 || player.duration == C.TIME_UNSET || player.currentTracks.isEmpty)) delay(250)
+                while (System.currentTimeMillis() < deadline && (loadedStream !== s || player.duration <= 0 || player.duration == C.TIME_UNSET || player.currentTracks.isEmpty)) delay(250)
                 val media = castMedia(context)?.copy(startMs = 0) ?: return@launch
                 suspendForCast()
                 io.github.aeradawn.riptide.cast.StreamServer.stream = s
