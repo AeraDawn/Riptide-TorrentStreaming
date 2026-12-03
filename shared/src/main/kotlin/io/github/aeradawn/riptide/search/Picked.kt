@@ -30,7 +30,7 @@ internal object Picked {
 
     fun pattern(spec: Spec, js: Boolean) = JSONObject().put("row", spec.row).put("title", spec.title).put("js", js).toString()
 
-    suspend fun search(site: SiteSearch.Site, query: String): List<TorrentSearch.Result> = withContext(Dispatchers.IO) {
+    suspend fun search(site: SiteSearch.Site, query: String): List<TorrentSearch.Result> = withContext(siteIo) {
         val p = JSONObject(site.detailPattern.ifBlank { "{}" })
         val url = site.url.replace("{query}", URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20"))
         val html = if (p.optBoolean("js")) SiteSearch.rendered(url, site.cookie) else SiteSearch.fetchFull(url, site.cookie).let {
@@ -59,13 +59,17 @@ internal object Picked {
             )
         }
         val gate = Semaphore(5)
+        val detailsUntil = System.currentTimeMillis() + 40_000
         coroutineScope {
             read.mapIndexed { i, (r, details, _) ->
                 async {
                     if (r.magnet != null || r.downloadUrl != null) return@async r
                     if (details == null || i >= 25) return@async null
                     gate.withPermit {
-                        withTimeoutOrNull(20_000) {
+                        // Result pages, 5 at a time, for at most 40 s in all: a site behind a
+                        // browser check made every one wait for the browser engine (minutes).
+                        if (System.currentTimeMillis() > detailsUntil) return@withPermit null
+                        waitAtMost(20_000) {
                             runCatching {
                                 val d = SiteSearch.fetchFull(details, site.cookie).text
                                 val m = Regex("""magnet:\?xt=urn:btih:[^"'<>\s]+""", RegexOption.IGNORE_CASE).find(d)?.value?.let(ResultParser::decode)

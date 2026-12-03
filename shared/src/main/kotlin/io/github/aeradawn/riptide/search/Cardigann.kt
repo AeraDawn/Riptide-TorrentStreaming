@@ -72,6 +72,7 @@ object Definitions {
         parsed.clear()
     }
 
+    private val VIDEO_WORDS = Regex("(?i)\\b(movies?|films?|tv|series|shows?|anime|episodes?)\\b")
     private val ADULT = Regex("(?i)\\b(porn\\w*|xxx|adult|hentai|jav|erotic\\w*|sex\\w*|nsfw|18\\+)\\b")
 
     /** Every site, by name. */
@@ -85,6 +86,10 @@ object Definitions {
                 val cats = (((d["caps"] as? Map<String, Any?>)?.get("categorymappings")) as? List<Map<String, Any?>>).orEmpty().map { it["cat"]?.toString().orEmpty() }
                 val adult = (cats.isNotEmpty() && cats.all { it.startsWith("XXX") }) ||
                     ADULT.containsMatchIn((d["name"]?.toString().orEmpty()) + " " + (d["description"]?.toString().orEmpty()))
+                // Only sites with shows, films or anime: not music, books, games or software.
+                val video = cats.any { it.startsWith("TV") || it.startsWith("Movies") } ||
+                    (cats.isEmpty() && VIDEO_WORDS.containsMatchIn((d["name"]?.toString().orEmpty()) + " " + (d["description"]?.toString().orEmpty())))
+                if (!video) return@runCatching null
                 Entry(
                     f.nameWithoutExtension, d["name"]?.toString() ?: f.nameWithoutExtension, d["description"]?.toString().orEmpty(),
                     d["type"]?.toString() ?: "public", d["language"]?.toString().orEmpty(),
@@ -305,7 +310,7 @@ internal object Cardigann {
 
     // ---------------- Search ----------------
 
-    suspend fun search(site: SiteSearch.Site, query: String): List<TorrentSearch.Result> = withContext(Dispatchers.IO) {
+    suspend fun search(site: SiteSearch.Site, query: String): List<TorrentSearch.Result> = withContext(siteIo) {
         val def = Definitions.load(site.definition)
         val search = def.map("search")
         val kwFilters = search.list("keywordsfilters")
@@ -415,13 +420,17 @@ internal object Cardigann {
         val selectors = dl.list("selectors").mapNotNull { it as? Map<String, Any?> }
         if (selectors.isEmpty()) return@withContext read.map { it.first }
         val gate = Semaphore(5)
+        val detailsUntil = System.currentTimeMillis() + 40_000
         coroutineScope {
             read.mapIndexed { i, (r, details, download) ->
                 async {
                     if (r.magnet != null || i >= 25) return@async r.takeIf { it.magnet != null || it.downloadUrl != null }
                     val page = download ?: details ?: return@async null
                     gate.withPermit {
-                        withTimeoutOrNull(20_000) {
+                        // Result pages, 5 at a time, for at most 40 s in all: a site behind a
+                        // browser check made every one wait for the browser engine (minutes).
+                        if (System.currentTimeMillis() > detailsUntil) return@withPermit null
+                        waitAtMost(20_000) {
                             runCatching {
                                 val pf = SiteSearch.fetchFull(page, cookie)
                                 val doc = Jsoup.parse(pf.text, pf.finalUrl)

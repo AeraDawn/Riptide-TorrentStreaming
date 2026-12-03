@@ -6,7 +6,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 
-private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+/**
+ * Threads for site requests, apart from the IO pool the library and database use: a search
+ * given up on keeps its request running until the socket times out, and many slow sites could
+ * otherwise tie up that pool.
+ */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+internal val siteIo = Dispatchers.IO.limitedParallelism(16)
+
+private val background = CoroutineScope(SupervisorJob() + siteIo)
 
 /**
  * Runs blocking work (HttpURLConnection, Thread.sleep) on a background thread and waits for it

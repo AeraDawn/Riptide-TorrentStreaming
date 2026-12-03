@@ -21,6 +21,7 @@ internal object PieceTrace {
         /** Blocks received: index → when. */
         val blocks = HashMap<Int, Long>()
         var timeouts = 0
+        @Volatile var touched = started
     }
 
     private val CHATTY = setOf("DHT_LOG", "DHT_PKT", "TORRENT_LOG", "PICKER_LOG", "PEER_LOG", "PORTMAP_LOG", "LOG",
@@ -32,7 +33,9 @@ internal object PieceTrace {
     private val blockRe = Regex("""block: (\d+)""")
 
     /** Blocks are read early only this long after arriving (libtorrent writes them a moment later). */
-    private const val WRITE_MARGIN_MS = 400L
+    // block_finished_alert is posted once the block has been written (libtorrent 2.1's source),
+    // so a received block can be read at once.
+    private const val WRITE_MARGIN_MS = 0L
 
     private fun hashOf(alert: Alert<*>): String? =
         runCatching { (alert as? TorrentAlert<*>)?.handle()?.infoHash()?.toHex() }.getOrNull()
@@ -40,7 +43,7 @@ internal object PieceTrace {
     /** True when the alert was absorbed into a tally (nothing to log for it on its own). */
     fun take(alert: Alert<*>, type: AlertType): Boolean {
         when (type) {
-            AlertType.BLOCK_DOWNLOADING, AlertType.BLOCK_FINISHED, AlertType.BLOCK_TIMEOUT -> Unit
+            AlertType.BLOCK_DOWNLOADING, AlertType.BLOCK_FINISHED, AlertType.BLOCK_TIMEOUT, AlertType.REQUEST_DROPPED -> Unit
             AlertType.BLOCK_UPLOADED, AlertType.INCOMING_REQUEST, AlertType.UNWANTED_BLOCK -> {
                 counts.merge(type, 1, Int::plus); return true
             }
@@ -58,7 +61,10 @@ internal object PieceTrace {
         val hash = hashOf(alert) ?: return true
         val p = pieces.getOrPut("$hash:$piece") { Piece(System.currentTimeMillis()) }
         synchronized(p) {
+            p.touched = System.currentTimeMillis()
             when (type) {
+                // Withdrawn (choked, or the request was cancelled): not the peer sitting on it.
+                AlertType.REQUEST_DROPPED -> p.asked.computeIfPresent(peer) { _, n -> (n - 1).takeIf { it > 0 } }.also { if (it == null) p.firstAsked.remove(peer) }
                 AlertType.BLOCK_DOWNLOADING -> { p.asked.merge(peer, 1, Int::plus); p.firstAsked.putIfAbsent(peer, System.currentTimeMillis()) }
                 AlertType.BLOCK_FINISHED -> {
                     p.got.merge(peer, 1, Int::plus)
@@ -126,8 +132,9 @@ internal object PieceTrace {
 
     /** Counts since the last call, and drops pieces that were abandoned long ago. */
     fun prune() {
+        // Pieces nothing has happened to for 2 minutes (one still being waited on keeps its record).
         val old = System.currentTimeMillis() - 120_000
-        pieces.entries.removeIf { it.value.started < old }
+        pieces.entries.removeIf { it.value.touched < old }
     }
 
     fun sweep(): String? {

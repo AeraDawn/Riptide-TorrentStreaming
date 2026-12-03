@@ -74,6 +74,9 @@ object SiteSearch {
 
     internal fun note(line: String) {
         (trace.get() ?: traceAll)?.let { synchronized(it) { if (it.size < 400) it += line } }
+        // With the verbose log on, every site request goes to the log too (they only went to
+        // the setup report, so a search that hung left nothing to look at).
+        if (Settings.current.verboseLog) runCatching { io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", line) }
     }
 
     /** Short description of what came back: bot checks, JavaScript-only pages, and so on. */
@@ -207,18 +210,43 @@ object SiteSearch {
         return sb.toString()
     }
 
+    private val failedChecks = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * Sites whose browser check the engine couldn't pass on its own (host → address to open):
+     * the search screen offers to open each for you, and searches it again once you're through.
+     */
+    val needsCheck = kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** You passed [host]'s check: try it again straight away. */
+    fun checkPassed(host: String) {
+        failedChecks.remove(host)
+        needsCheck.value = needsCheck.value - host
+    }
+
+    private fun askForCheck(host: String, url: String) {
+        val root = runCatching { URL(url).let { "${it.protocol}://${it.host}/" } }.getOrDefault(url)
+        needsCheck.value = needsCheck.value + (host to root)
+    }
+
     /** Opens [url] in the browser engine (bot checks, JavaScript); null if it didn't get past. */
     private fun browserFetch(url: String, cookie: String, userAgent: String?): Fetched? {
         if (!WebRenderer.available) {
             note("$url shows a bot check, and there's no browser engine here to pass it")
             return null
         }
+        // A check the engine couldn't pass a moment ago won't pass now: don't spend another
+        // 25 s on every result page of the same site.
+        val host = runCatching { URL(url).host }.getOrDefault(url)
+        failedChecks[host]?.let { at -> if (System.currentTimeMillis() - at < 120_000 && (Clearance.forUrl(url)?.at ?: 0L) < at) { note("$url shows a bot check (not passed on this site a moment ago; skipped)"); askForCheck(host, url); return null } }
         note("$url shows a bot check: opening it in a browser engine…")
-        val r = kotlinx.coroutines.runBlocking { WebRenderer.render(url, cookie, userAgent) } ?: return null
-        if (!r.finalUrl.startsWith("http")) return null
+        val r = kotlinx.coroutines.runBlocking { WebRenderer.render(url, cookie, userAgent) }
+        if (r == null || !r.finalUrl.startsWith("http")) { failedChecks[host] = System.currentTimeMillis(); askForCheck(host, url); return null }
         return if (BotCheck.isCheck(r.html)) {
             note("Still a bot check after waiting (it may need a person: use “Log in here”, pass the check, then try again)")
             Clearance.forget(url)
+            failedChecks[host] = System.currentTimeMillis()
+            askForCheck(host, url)
             null
         } else {
             note("Passed the check in the browser engine (${r.html.length / 1024} KB)")
@@ -295,7 +323,7 @@ object SiteSearch {
     private fun url(site: Site, query: String) =
         (fixedUrls[site.id] ?: site.url).replace("{query}", URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20"))
 
-    suspend fun search(site: Site, query: String): List<TorrentSearch.Result> = withContext(Dispatchers.IO) {
+    suspend fun search(site: Site, query: String): List<TorrentSearch.Result> = withContext(siteIo) {
         when (site.type) {
             "ARCHIVE" -> archive(query)
             "JSON" -> json(site, query)

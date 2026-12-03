@@ -206,3 +206,52 @@ internal fun ResultPicker(start: String, testWord: String, onPicked: (String?) -
         dismissButton = { androidx.compose.material3.TextButton(onClick = { onPicked(null) }) { androidx.compose.material3.Text("Cancel", color = Palette.TextDim) } },
     )
 }
+
+/**
+ * Just a site's browser check ("Verify you are human"): opens the site in a small browser
+ * window, and closes it by itself as soon as the check is passed, keeping the pass (cookies and
+ * that browser's identity) for the site's searches.
+ */
+@Composable
+internal fun CheckBrowser(url: String, siteName: String, onPassed: () -> Unit, onCancel: () -> Unit) {
+    var status by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("Opening a browser window…") }
+    var cdpRef by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<io.github.aeradawn.riptide.search.Cdp?>(null) }
+    androidx.compose.runtime.LaunchedEffect(url) {
+        val c = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                io.github.aeradawn.riptide.search.Cdp.launch(java.io.File(io.github.aeradawn.riptide.Platform.dataDir, "login-browser"), headless = false, startUrl = url)
+            }.onFailure { status = "Couldn't open a browser: ${it.message}" }.getOrNull()
+        } ?: return@LaunchedEffect
+        cdpRef = c
+        status = "A window opened at $siteName. Complete the check there; it closes by itself when it's done."
+        var sawCheck = false
+        val began = System.currentTimeMillis()
+        while (true) {
+            kotlinx.coroutines.delay(800)
+            val done = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val tab = c.firstTab() ?: return@runCatching false
+                    val ready = c.eval(tab.second, "document.readyState") as? String
+                    if (ready != "complete") return@runCatching false
+                    val html = (c.eval(tab.second, "document.documentElement ? document.documentElement.outerHTML : ''") as? String).orEmpty()
+                    if (io.github.aeradawn.riptide.search.BotCheck.isCheck(html)) { sawCheck = true; return@runCatching false }
+                    val here = (c.eval(tab.second, "location.href") as? String).orEmpty()
+                    if (!here.startsWith("http") || (!sawCheck && System.currentTimeMillis() - began < 2_500)) return@runCatching false
+                    val ua = (c.eval(tab.second, "navigator.userAgent") as? String).orEmpty()
+                    io.github.aeradawn.riptide.search.Clearance.remember(here, c.cookiesFor(here), ua, everything = true)
+                    io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "$siteName: ${if (sawCheck) "browser check passed" else "no browser check shown"}; kept for its searches")
+                    true
+                }.getOrDefault(false)
+            }
+            if (done) { Thread { c.close() }.start(); cdpRef = null; onPassed(); return@LaunchedEffect }
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { cdpRef?.let { c -> Thread { c.close() }.start() } } }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onCancel,
+        containerColor = Palette.Sheet,
+        title = { androidx.compose.material3.Text("$siteName check") },
+        text = { androidx.compose.material3.Text(status, color = Palette.TextDim) },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onCancel) { androidx.compose.material3.Text("Cancel", color = Palette.TextDim) } },
+    )
+}

@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -217,6 +218,77 @@ internal fun ResultPicker(start: String, testWord: String, onPicked: (String?) -
                     }
                 },
                 modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding(),
+            )
+        }
+    }
+}
+
+/**
+ * Just a site's browser check ("Verify you are human"): opens the site in a small window, and
+ * closes by itself as soon as the check is passed, keeping the pass (cookies and this browser's
+ * identity) for that site's searches. If the site shows no check at all, it closes as soon as
+ * the page has loaded.
+ */
+@Composable
+internal fun CheckBrowser(url: String, siteName: String, onPassed: () -> Unit, onCancel: () -> Unit) {
+    var view by remember { mutableStateOf<android.webkit.WebView?>(null) }
+    var status by remember { mutableStateOf("Loading $siteName…") }
+    // Watches the page: a check (or a redirect through one) that's gone means it was passed.
+    androidx.compose.runtime.LaunchedEffect(view) {
+        val wv = view ?: return@LaunchedEffect
+        var sawCheck = false
+        val began = System.currentTimeMillis()
+        while (true) {
+            kotlinx.coroutines.delay(700)
+            val html = kotlinx.coroutines.withTimeoutOrNull(2_000) {
+                kotlinx.coroutines.suspendCancellableCoroutine<String> { c ->
+                    wv.evaluateJavascript("document.readyState == 'complete' && document.documentElement ? document.documentElement.outerHTML : ''") { v ->
+                        c.resumeWith(Result.success(runCatching { org.json.JSONTokener(v).nextValue() as? String }.getOrNull().orEmpty()))
+                    }
+                }
+            }.orEmpty()
+            if (html.isEmpty()) continue
+            val here = wv.url.orEmpty()
+            if (io.github.aeradawn.riptide.search.BotCheck.isCheck(html)) {
+                sawCheck = true
+                status = "Complete the check below; this closes by itself when it's done."
+                continue
+            }
+            // No check on screen: passed (or there wasn't one). A moment's grace after a check,
+            // since check pages reload the site when they're done.
+            if (!here.startsWith("http") || (!sawCheck && System.currentTimeMillis() - began < 2_500)) continue
+            val cm = android.webkit.CookieManager.getInstance()
+            cm.flush()
+            val cookies = cm.getCookie(here) ?: cm.getCookie(url) ?: ""
+            io.github.aeradawn.riptide.search.Clearance.remember(here, cookies, wv.settings.userAgentString, everything = true)
+            io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "$siteName: ${if (sawCheck) "browser check passed" else "no browser check shown"}; kept for its searches")
+            onPassed()
+            return@LaunchedEffect
+        }
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onCancel) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(r(20))).background(Palette.Sheet)) {
+            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("$siteName check", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Text(status, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 2)
+                }
+                CircleIconButton(Icons.Rounded.Close, "Cancel", onClick = onCancel)
+            }
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    android.webkit.WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        webViewClient = android.webkit.WebViewClient()
+                        loadUrl(url)
+                        view = this
+                    }
+                },
+                onRelease = { it.stopLoading(); it.destroy() },
+                modifier = Modifier.fillMaxWidth().height(460.dp),
             )
         }
     }

@@ -185,7 +185,7 @@ fun AddSheet(onDismiss: () -> Unit, onFind: () -> Unit = {}, onOpenTitle: (Long)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
-                            Text("  or a .torrent file or magnet link  ", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+                            Text("  or a torrent file  ", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
                             HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
                         }
                         GradientButton("Choose a .torrent file", Modifier.fillMaxWidth(), icon = Icons.Rounded.Description) {

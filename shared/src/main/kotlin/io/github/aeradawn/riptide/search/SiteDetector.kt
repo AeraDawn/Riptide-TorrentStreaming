@@ -31,7 +31,16 @@ internal object SiteDetector {
     suspend fun detect(address: String, testWord: String, cookie: String): Detection {
         val requests = mutableListOf<String>()
         SiteSearch.traceAll = requests
-        val d = try { inner(address, testWord, cookie) } finally { SiteSearch.traceAll = null }
+        // Searches run blocking network code, which a coroutine timeout can't interrupt: each
+        // test and the whole setup are bounded with waitAtMost, so a site that never answers
+        // (a browser check, a blocked address) ends with a message instead of spinning forever.
+        val d = try {
+            waitAtMost(150_000) { inner(address, testWord, cookie) }
+                ?: SiteSearch.Detection(null, listOf(
+                    "Setting up $address took over 2½ minutes, so it was stopped. The site may be blocked on this network, " +
+                        "or showing a browser check. Try opening it with “Or point at a result on the site”, or sign in first, then try again."
+                ), 0)
+        } finally { SiteSearch.traceAll = null }
         val r = synchronized(requests) { requests.toList() }
         runCatching {
             io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "Setup for $address (test “$testWord”): ${d.log.lastOrNull().orEmpty()}")
@@ -80,7 +89,7 @@ internal object SiteDetector {
         parts.takeLast(n).joinToString(".")
     }.getOrDefault("")
 
-    private suspend fun inner(address: String, testWord: String, cookie: String): Detection = withContext(Dispatchers.IO) {
+    private suspend fun inner(address: String, testWord: String, cookie: String): Detection = withContext(siteIo) {
         val log = mutableListOf<String>()
         val leads = mutableListOf<Lead>()
         SiteSearch.lastRenderRequests.clear()
@@ -226,7 +235,7 @@ internal object SiteDetector {
                 apiUrls.map { u ->
                     async {
                         val s = Site(id, name, "JSON", u, cookie = cookie)
-                        val r = runCatching { withTimeoutOrNull(15_000) { SiteSearch.search(s, testWord) } }.getOrNull().orEmpty()
+                        val r = runCatching { waitAtMost(15_000) { SiteSearch.search(s, testWord) } }.getOrNull().orEmpty()
                         val rel = r.count { relevant(it.title, words) }
                         if (rel > 0) Triple(s, r.size, rel) else null
                     }
@@ -289,14 +298,14 @@ internal object SiteDetector {
         var jsTries = 0
         var tested = 0
         suspend fun test(s: Site): Outcome {
-            val r = runCatching { withTimeoutOrNull(if (s.type == "JS") 50_000 else 35_000) { SiteSearch.search(s, testWord) } ?: emptyList() }
+            val r = runCatching { waitAtMost(if (s.type == "JS") 50_000 else 35_000) { SiteSearch.search(s, testWord) } ?: emptyList() }
             return r.fold({ list -> Outcome(list.size, list.count { relevant(it.title, words) || (s.type == "LIST") }, null) }, { Outcome(0, 0, it) })
         }
         /** A real search gives different results for nonsense; a feed or page that ignores the words doesn't. */
         suspend fun reallySearches(s: Site, o: Outcome): Boolean {
             if (s.type == "LIST") return true
             val junk = "zq" + java.util.UUID.randomUUID().toString().filter { it.isLetter() }.take(7)
-            val other = runCatching { withTimeoutOrNull(35_000) { SiteSearch.search(s, junk) } }.getOrNull() ?: return true
+            val other = runCatching { waitAtMost(35_000) { SiteSearch.search(s, junk) } }.getOrNull() ?: return true
             val same = other.size >= o.results && other.isNotEmpty() && other.count { relevant(it.title, words) } >= o.relevant
             if (same) SiteSearch.note("${s.url} gives the same results for nonsense, so it isn't really searching")
             return !same

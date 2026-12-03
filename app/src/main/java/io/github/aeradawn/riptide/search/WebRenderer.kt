@@ -75,7 +75,7 @@ object WebRenderer {
                     if (stableSince > 0 && System.currentTimeMillis() - stableSince > 1_200) break
                 }
             }
-            if (page.isEmpty()) page = runCatching { html() }.getOrDefault("")
+            if (page.isEmpty()) page = withTimeoutOrNull(3_000) { runCatching { html() }.getOrNull() }.orEmpty()
             val finalUrl = wv.url ?: url
             // The browser's own error page (chrome-error://, about:blank…): the site didn't load.
             if (!finalUrl.startsWith("http")) error("the page didn't load ($finalUrl)")

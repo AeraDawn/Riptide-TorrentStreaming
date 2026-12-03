@@ -2,11 +2,13 @@ package io.github.aeradawn.riptide.ui
 
 import io.github.aeradawn.riptide.Platform
 
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.runtime.rememberCoroutineScope
 
 import androidx.compose.material.icons.rounded.Login
+import androidx.compose.runtime.collectAsState
 
 import androidx.compose.material.icons.rounded.Public
 
@@ -232,10 +234,11 @@ internal fun SiteEditor(
                     placeholder = { Text("example.org") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
                 androidx.compose.material3.OutlinedTextField(testWord, { testWord = it }, label = { Text("Test search word") },
                     singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                var detectJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
                 GradientButton(if (detecting) "Looking…" else "Find search & test it", Modifier.fillMaxWidth(), icon = Icons.Rounded.Search,
                     enabled = address.isNotBlank() && testWord.isNotBlank() && !detecting, loading = detecting) {
                     detecting = true; report = emptyList(); found = null
-                    scope.launch {
+                    detectJob = scope.launch {
                         val d = io.github.aeradawn.riptide.search.SiteSearch.detect(address, testWord.trim(), cookie)
                         report = d.log
                         requests = d.requests
@@ -245,6 +248,35 @@ internal fun SiteEditor(
                         }
                         manual = true
                         detecting = false
+                    }
+                }
+                // The site's browser check stopped the setup: pass it in a small window (closes by
+                // itself), then set up again.
+                val checks by io.github.aeradawn.riptide.search.SiteSearch.needsCheck.collectAsState()
+                val checkHost = checks.keys.firstOrNull { h -> address.isNotBlank() && (h.removePrefix("www.") in address || address.removePrefix("https://").removePrefix("http://").substringBefore('/').removePrefix("www.") in h) }
+                var checkOpen by remember { mutableStateOf(false) }
+                if (!detecting && checkHost != null && LoginBrowserAvailable) {
+                    GhostButton("Pass the site's check, then try again", Icons.Rounded.Login, Modifier.fillMaxWidth()) { checkOpen = true }
+                }
+                if (checkOpen && checkHost != null) {
+                    CheckBrowser(checks[checkHost]!!, checkHost, onPassed = {
+                        checkOpen = false
+                        io.github.aeradawn.riptide.search.SiteSearch.checkPassed(checkHost)
+                        detecting = true; report = emptyList(); found = null
+                        detectJob = scope.launch {
+                            val d = io.github.aeradawn.riptide.search.SiteSearch.detect(address, testWord.trim(), cookie)
+                            report = d.log; requests = d.requests; found = d.results
+                            d.site?.let { site -> name = site.name; type = site.type; url = site.url; pattern = site.detailPattern }
+                            manual = true
+                            detecting = false
+                        }
+                    }, onCancel = { checkOpen = false })
+                }
+                if (detecting && detectJob != null) {
+                    GhostButton("Stop looking", Icons.Rounded.Close, Modifier.fillMaxWidth()) {
+                        detectJob?.cancel(); detectJob = null
+                        detecting = false
+                        report = listOf("Stopped. Try “Or point at a result on the site” below, or sign in to the site first if it asks you to.")
                     }
                 }
                 // Sites no automatic setup gets right: show it a result.

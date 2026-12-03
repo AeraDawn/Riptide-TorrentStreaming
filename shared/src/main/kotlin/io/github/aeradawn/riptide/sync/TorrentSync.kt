@@ -102,7 +102,9 @@ internal class TorrentSync(private val token: suspend () -> String) {
         for (hash in last - local) {
             if (hash !in remoteLive) continue
             files["torrent-$hash.torrent"]?.let { delete(it) }
-            entries.put(hash, (entries.optJSONObject(hash) ?: JSONObject()).put("removed", true).put("at", System.currentTimeMillis()))
+            val keep = hash in SyncStore.set(Library.KEEP_TITLE)
+            entries.put(hash, (entries.optJSONObject(hash) ?: JSONObject()).put("removed", true).put("keepTitle", keep).put("at", System.currentTimeMillis()))
+            if (keep) SyncStore.putSet(Library.KEEP_TITLE, SyncStore.set(Library.KEEP_TITLE) - hash)
             dirty = true; sent++
         }
         // Added elsewhere: download into the library.
@@ -126,7 +128,7 @@ internal class TorrentSync(private val token: suspend () -> String) {
         // Removed elsewhere: remove here.
         for (hash in (last intersect local) - remoteLive) {
             if (entries.optJSONObject(hash)?.optBoolean("removed") != true) continue
-            Library.removeTorrent(hash)
+            Library.removeTorrent(hash, keepTitles = entries.optJSONObject(hash)?.optBoolean("keepTitle") == true)
             gone++
         }
         // Keep manual matches up to date.

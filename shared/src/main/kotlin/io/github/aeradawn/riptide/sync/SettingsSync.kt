@@ -81,9 +81,8 @@ object SettingsSync {
         if (remote != null && remoteAt > lastSeen && (lastSeen == 0L || remoteAt > changedHere) && remoteFrom != deviceId()) {
             val theirs = remote.optJSONObject("settings") ?: JSONObject()
             val look = remote.optJSONObject("appearance")?.optJSONObject(platform)
-            val mine = combine(JSONObject(Settings.current.toJson()), theirs, look)
             applying = true
-            try { Settings.update(AppSettings.fromJson(mine.toString())) } finally { applying = false }
+            try { Settings.update { cur -> AppSettings.fromJson(combine(JSONObject(cur.toJson()), theirs, look).toString()) } } finally { applying = false }
             SyncStore.put("settings.remoteAt", remoteAt.toString())
             SyncStore.put("settings.changedAt", remoteAt.toString())
             return null to "settings updated from another device"

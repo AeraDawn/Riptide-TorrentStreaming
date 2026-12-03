@@ -12,7 +12,9 @@ object SafeFiles {
     fun write(file: File, text: String) {
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(text)
+        // Forced to disk before it replaces the old file: after a power cut the replaced file
+        // could otherwise come back empty.
+        java.io.FileOutputStream(tmp).use { out -> out.write(text.toByteArray()); out.fd.sync() }
         if (tmp.renameTo(file)) return
         try {
             java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)

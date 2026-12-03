@@ -149,6 +149,14 @@ class HlsTranscoder(
     /** Converted video ready so far, in ms from where the conversion started. */
     val producedMs: Long get() = muxer.producedUs / 1000
 
+    /** Straight up to 20,000, then eased into the remaining headroom instead of clipping. */
+    private fun softLimit(x: Int): Short {
+        val a = kotlin.math.abs(x)
+        if (a <= 20_000) return x.toShort()
+        val y = 20_000 + 12_767 * kotlin.math.tanh((a - 20_000) / 12_767.0)
+        return (if (x < 0) -y else y).toInt().toShort()
+    }
+
     @Volatile private var videoDrain: Thread? = null
     @Volatile private var audioDrain: Thread? = null
 
@@ -555,12 +563,13 @@ class HlsTranscoder(
         val frames = pcm.remaining() / (2 * inCh)
         if (frames <= 0) return
         val stereo = ByteBuffer.allocate(frames * 4).order(ByteOrder.LITTLE_ENDIAN)
-        // 5.1 / 7.1 to stereo the usual way (centre and surrounds at -3 dB), scaled so the sum
-        // can't clip; read straight from the buffer (this runs ~48,000 times a second).
+        // 5.1 / 7.1 to stereo the usual way (centre and surrounds at -3 dB), at about stereo's
+        // loudness, with a soft limiter for the loud peaks (scaling the sum down to never clip
+        // made surround episodes ~7 dB quieter than stereo ones); read straight from the buffer.
         val base0 = pcm.position()
         val surround = inCh >= 6
         val wide = inCh >= 8 // 7.1: FL FR FC LFE BL BR SL SR
-        val gain = if (!surround) 1.0 else 1.0 / (1.0 + 0.707 + 0.707 * (if (wide) 2 else 1))
+        val gain = if (!surround) 1.0 else 0.8
         for (f in 0 until frames) {
             val b = base0 + f * 2 * inCh
             val l: Int
@@ -576,8 +585,8 @@ class HlsTranscoder(
             } else {
                 l = pcm.getShort(b).toInt(); r = pcm.getShort(b + 2).toInt()
             }
-            stereo.putShort(l.coerceIn(-32768, 32767).toShort())
-            stereo.putShort(r.coerceIn(-32768, 32767).toShort())
+            stereo.putShort(softLimit(l))
+            stereo.putShort(softLimit(r))
         }
         stereo.flip()
         audioFrames += frames

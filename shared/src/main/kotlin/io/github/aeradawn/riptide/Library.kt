@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
@@ -277,11 +278,14 @@ object Library {
         io.github.aeradawn.riptide.sync.SyncManager.requestSync()
     }
 
-    /** Remove one torrent (removed on another device); drops shows/movies left with nothing. */
-    suspend fun removeTorrent(hash: String) = withContext(Dispatchers.IO) {
+    /**
+     * Remove one torrent (removed on another device); drops shows/movies left with nothing,
+     * unless [keepTitles] (the other device only took the torrent out of a title it kept).
+     */
+    suspend fun removeTorrent(hash: String, keepTitles: Boolean = false) = withContext(Dispatchers.IO) {
         val mediaIds = dao.allVideosNow().filter { it.infoHash == hash }.map { it.mediaId }.distinct()
         dao.deleteVideosOfTorrent(hash)
-        for (id in mediaIds) if (dao.videosForNow(id).isEmpty()) dao.deleteMedia(id)
+        if (!keepTitles) for (id in mediaIds) if (dao.videosForNow(id).isEmpty()) dao.deleteMedia(id)
         TorrentEngine.deleteData(hash)
         TorrentStore.deleteTorrentFile(hash)
         dao.deleteTorrent(hash)
@@ -342,7 +346,11 @@ object Library {
      * season and episode greyed out, ready to find torrents for. Returns its library id (the
      * existing one if it's already in the library).
      */
-    suspend fun addTitle(r: Metadata.SearchResult): Long = withContext(Dispatchers.IO) {
+    private val addTitleLock = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun addTitle(r: Metadata.SearchResult): Long = addTitleLock.withLock { addTitleLocked(r) }
+
+    private suspend fun addTitleLocked(r: Metadata.SearchResult): Long = withContext(Dispatchers.IO) {
         dao.findByImdb(r.id, r.kind, -1L)?.let { return@withContext it.id }
         val id = dao.insertMedia(
             MediaEntity(kind = r.kind, title = r.title, detectedTitle = r.title, year = r.year, posterUrl = r.posterUrl, addedAt = System.currentTimeMillis())
@@ -367,12 +375,17 @@ object Library {
     suspend fun removeTorrentFrom(mediaId: Long, hash: String) = withContext(Dispatchers.IO) {
         dao.videosForNow(mediaId).filter { it.infoHash == hash }.forEach { dao.deleteVideo(hash, it.fileIndex) }
         if (dao.videoCount(hash) == 0) {
+            // Other devices remove it too: tell them to keep the title (only the torrent went).
+            runCatching { io.github.aeradawn.riptide.sync.SyncStore.let { it.putSet(KEEP_TITLE, it.set(KEEP_TITLE) + hash) } }
             TorrentEngine.deleteData(hash)
             TorrentStore.deleteTorrentFile(hash)
             dao.deleteTorrent(hash)
         }
         io.github.aeradawn.riptide.sync.SyncManager.requestSync()
     }
+
+    /** Torrents taken out of a title that stays (see removeTorrentFrom): sync keeps the title elsewhere. */
+    internal const val KEEP_TITLE = "drive.keepTitleRemovals"
 
     /** All the videos of these shows/movies. */
     suspend fun videosOf(mediaIds: Collection<Long>): List<VideoEntity> = withContext(Dispatchers.IO) { mediaIds.flatMap { dao.videosForNow(it) } }

@@ -115,6 +115,8 @@ private fun DefinitionSetup(entry: Definitions.Entry, onAdd: (SiteSearch.Site) -
     var report by remember { mutableStateOf<String?>(null) }
     var worked by remember { mutableStateOf(false) }
     var loginAt by remember { mutableStateOf<String?>(null) }
+    var checkAt by remember { mutableStateOf<String?>(null) }
+    var checkOffered by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze, cursorColor = Palette.Coral)
     fun site() = SiteSearch.Site(
@@ -125,7 +127,39 @@ private fun DefinitionSetup(entry: Definitions.Entry, onAdd: (SiteSearch.Site) -
             if (cookie.isNotBlank() && settings.any { it.name == "cookie" }) put("cookie", cookie.trim())
         }.toString(),
     )
+    fun runTest() {
+        testing = true; report = null
+        scope.launch {
+            // Bounded: a site behind a browser check (Cloudflare) or blocked on this
+            // network never answers, and the test used to spin forever.
+            val r = runCatching { io.github.aeradawn.riptide.search.waitAtMost(45_000) { SiteSearch.search(site(), testWord.trim()) } ?: error("timeout") }
+            val host = runCatching { java.net.URL(link.trim()).host }.getOrDefault("")
+            report = r.fold(
+                { list ->
+                    if (list.isNotEmpty()) "Found ${list.size} result${if (list.size == 1) "" else "s"}, e.g. ${list.first().title}"
+                    else if (host in SiteSearch.needsCheck.value) "The site showed a browser check the app couldn't pass on its own: tap “Pass the site's check”."
+                    else "No results for “$testWord” (the site may need you logged in, or try another word)."
+                },
+                { e ->
+                    if (e.message == "timeout") "The site didn't answer within 45 seconds. It may be blocked on this network (try another of its addresses), " +
+                        "or showing a browser check: tap “Pass the site's check”, then it tests again."
+                    else "Didn't work: ${e.message}"
+                },
+            )
+            worked = r.getOrNull()?.isNotEmpty() == true
+            testing = false
+            // Stopped by a check the app couldn't pass: open it for you (once; the button stays).
+            if (!worked && host in SiteSearch.needsCheck.value && !checkOffered && LoginBrowserAvailable) { checkOffered = true; checkAt = link.trim() }
+        }
+    }
     loginAt?.let { start -> LoginBrowser(start, onDone = { c -> if (c.isNotBlank()) cookie = c; loginAt = null }, onCancel = { loginAt = null }) }
+    checkAt?.let { start ->
+        CheckBrowser(start, entry.name, onPassed = {
+            checkAt = null
+            runCatching { java.net.URL(start).host }.getOrNull()?.let { SiteSearch.checkPassed(it) }
+            runTest()
+        }, onCancel = { checkAt = null })
+    }
     AlertDialog(
         onDismissRequest = onBack,
         containerColor = Palette.Sheet,
@@ -148,19 +182,15 @@ private fun DefinitionSetup(entry: Definitions.Entry, onAdd: (SiteSearch.Site) -
                         else -> OutlinedTextField(values[s.name].orEmpty(), { values[s.name] = it }, label = { Text(s.label) }, singleLine = true, colors = colors, modifier = Modifier.fillMaxWidth())
                     }
                 }
-                if (entry.type != "public" && LoginBrowserAvailable) {
-                    GhostButton("Log in here to get the cookie", Icons.Rounded.Login, Modifier.fillMaxWidth()) { loginAt = link.ifBlank { null } }
+                if (LoginBrowserAvailable) {
+                    // Public sites too: one behind a browser check (Cloudflare) needs it passed
+                    // once in the app's browser; its cookie is then used for searches.
+                    if (entry.type != "public") GhostButton("Log in here to get the cookie", Icons.Rounded.Login, Modifier.fillMaxWidth()) { loginAt = link.ifBlank { null } }
+                    // Just the browser check: a small window that closes by itself once it's passed.
+                    GhostButton("Pass the site's check", Icons.Rounded.Login, Modifier.fillMaxWidth()) { checkAt = link.ifBlank { null } }
                 }
                 OutlinedTextField(testWord, { testWord = it }, label = { Text("Test search word") }, singleLine = true, colors = colors, modifier = Modifier.fillMaxWidth())
-                GradientButton(if (testing) "Searching…" else "Test", Modifier.fillMaxWidth(), icon = Icons.Rounded.Search, enabled = !testing && link.startsWith("http"), loading = testing) {
-                    testing = true; report = null
-                    scope.launch {
-                        val r = runCatching { SiteSearch.search(site(), testWord.trim()) }
-                        report = r.fold({ list -> if (list.isEmpty()) "No results for “$testWord” (the site may need you logged in, or try another word)." else "Found ${list.size} result${if (list.size == 1) "" else "s"}, e.g. ${list.first().title}" }, { "Didn't work: ${it.message}" })
-                        worked = r.getOrNull()?.isNotEmpty() == true
-                        testing = false
-                    }
-                }
+                GradientButton(if (testing) "Searching…" else "Test", Modifier.fillMaxWidth(), icon = Icons.Rounded.Search, enabled = !testing && link.startsWith("http"), loading = testing) { runTest() }
                 report?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (worked) Palette.Mint else Palette.Amber) }
             }
         },

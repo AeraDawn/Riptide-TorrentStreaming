@@ -88,10 +88,12 @@ object TorrentEngine {
                 }
                 if (type == AlertType.HASH_FAILED) runCatching {
                     val th = (alert as org.libtorrent4j.alerts.TorrentAlert<*>).handle()
-                    Regex("""piece:? (\d+)""").find(alert.message())?.groupValues?.get(1)?.toIntOrNull()?.let { PieceTrace.failed(th.infoHash().toHex(), it) }
+                    hashFailedPiece.find(alert.message())?.groupValues?.get(1)?.toIntOrNull()?.let { PieceTrace.failed(th.infoHash().toHex(), it) }
                 }
                 // Block alerts feed early reads and stalled-peer checks, verbose or not.
-                if (!verbose && type.name.startsWith("BLOCK_")) { PieceTrace.take(alert, type); return }
+                // A block in: wake readers waiting on its piece (early reads use it straight away).
+                if (type == AlertType.BLOCK_FINISHED) pieceLock.withLock { pieceFinished.signalAll() }
+                if (!verbose && (type.name.startsWith("BLOCK_") || type == AlertType.REQUEST_DROPPED)) { PieceTrace.take(alert, type); return }
                 if (verbose) {
                     // Per-block lines were ~90% of a verbose log; they're gathered per piece
                     // and written as one line when the piece finishes (PieceTrace).
@@ -742,13 +744,21 @@ object TorrentEngine {
      * Waits until [piece] is downloaded, or until [ready] says enough of it is (blocks already on
      * disk that the reader can use before the whole piece is in).
      */
+    @Volatile private var lastWaitLogged = -1
+
     internal fun awaitPiece(handle: TorrentHandle, piece: Int, ready: (() -> Boolean)? = null, isClosed: () -> Boolean) {
         if (handle.havePiece(piece)) return
         val since = System.currentTimeMillis()
         var reported = since
-        debug("STREAM", "waiting for piece $piece on ${Thread.currentThread().name}")
+        // Reading pieces before they're complete means many short waits on the same piece: log
+        // the first wait for each piece, and the end of waits that took a while (these two lines
+        // were 14,000 of a 30-minute test's log).
+        if (lastWaitLogged != piece) { lastWaitLogged = piece; debug("STREAM", "waiting for piece $piece on ${Thread.currentThread().name}") }
         try { awaitPieceLoop(handle, piece, isClosed, since, ready) { now -> if (verbose && now - reported >= 3000) { reported = now; true } else false } }
-        finally { debug("STREAM") { "piece $piece wait over after ${System.currentTimeMillis() - since}ms (have=${runCatching { handle.havePiece(piece) }.getOrDefault(false)})" } }
+        finally {
+            val took = System.currentTimeMillis() - since
+            if (took >= 1000) debug("STREAM") { "piece $piece wait over after ${took}ms (have=${runCatching { handle.havePiece(piece) }.getOrDefault(false)})" }
+        }
     }
 
     private inline fun awaitPieceLoop(handle: TorrentHandle, piece: Int, isClosed: () -> Boolean, since: Long, noinline ready: (() -> Boolean)?, report: (Long) -> Boolean) {
@@ -780,6 +790,9 @@ object TorrentEngine {
 
     /** Peers blocked for stalling a piece the player waits on: host → when to let them back. */
     private val stalledBans = ConcurrentHashMap<String, Long>()
+    private val hashFailedPiece = Regex("""piece:? (\d+)""")
+    /** setIpBlocked reads, changes and writes back the whole filter: one change at a time. */
+    private val ipFilterLock = Any()
 
     /**
      * A peer that took requests for blocks of the piece the player is waiting on and sent none of
@@ -807,7 +820,9 @@ object TorrentEngine {
     }
 
     /** Blocks (disconnecting it) or unblocks one address through libtorrent's IP filter. */
-    private fun setIpBlocked(host: String, blocked: Boolean): Boolean = runCatching {
+    private fun setIpBlocked(host: String, blocked: Boolean): Boolean = synchronized(ipFilterLock) { setIpBlockedLocked(host, blocked) }
+
+    private fun setIpBlockedLocked(host: String, blocked: Boolean): Boolean = runCatching {
         val sw = session.javaClass.getMethod("swig").invoke(session) ?: error("no session")
         val filter = sw.javaClass.methods.first { it.name == "get_ip_filter" && it.parameterCount == 0 }.invoke(sw)
         val addrCls = Class.forName("org.libtorrent4j.swig.address")

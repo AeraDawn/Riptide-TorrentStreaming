@@ -224,10 +224,14 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
         // (the self-test's file details stayed on after a Save here).
         val base = org.json.JSONObject(saved.toJson())
         val mine = org.json.JSONObject(draft().toJson())
-        val now = org.json.JSONObject(Settings.current.toJson())
-        for (k in mine.keys()) if (!base.has(k) || base.get(k).toString() != mine.get(k).toString()) now.put(k, mine.get(k))
-        val next = AppSettings.fromJson(now.toString()).copy(searchSites = Settings.current.searchSites) // saved as they change
-        Settings.update(next)
+        val changed = mine.keys().asSequence().filter { k -> !base.has(k) || base.get(k).toString() != mine.get(k).toString() }.toList()
+        // Applied to the latest settings under Settings' lock, so a change made meanwhile isn't lost.
+        var next = Settings.current
+        Settings.update { cur ->
+            val now = org.json.JSONObject(cur.toJson())
+            for (k in changed) now.put(k, mine.get(k))
+            AppSettings.fromJson(now.toString()).copy(searchSites = cur.searchSites).also { next = it } // sites are saved as they change
+        }
         if (next.omdbKey.isNotBlank() && next.omdbKey != saved.omdbKey) Library.refreshAll()
         saved = next
         s = next

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -42,7 +43,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +88,8 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
         if (query.isBlank() || !TorrentSearch.configured) return
         searchJob?.cancel()
         loading = true; error = null; indexerFilter = null; results = null; progress = 0 to 0; matches = emptyMap()
+        // Checks asked for by this search only (an old one isn't opened when you come back later).
+        io.github.aeradawn.riptide.search.SiteSearch.needsCheck.value = emptyMap()
         val q = query
         if (target != null && q == initialQuery) {
             sort = ResultSort.SEEDERS
@@ -123,6 +128,34 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                 Spacer(Modifier.width(12.dp))
                 Text("Find torrents", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 CircleIconButton(Icons.Rounded.Settings, "Search settings", onClick = onOpenSettings)
+            }
+            // Sites whose browser check needs a person: open it (closes by itself once passed),
+            // then search again.
+            val checks by io.github.aeradawn.riptide.search.SiteSearch.needsCheck.collectAsState()
+            var checking by remember { mutableStateOf<Pair<String, String>?>(null) }
+            // Checks you closed without passing aren't opened again by themselves on this screen
+            // (the chip stays, to open it when you like).
+            val declined = remember { mutableStateListOf<String>() }
+            // A search ran into a check the app couldn't pass: open it for you straight away.
+            LaunchedEffect(checks, checking) {
+                if (checking == null) checks.entries.firstOrNull { it.key !in declined }?.let { checking = it.key to it.value }
+            }
+            if (checks.isNotEmpty()) {
+                val sites = remember { io.github.aeradawn.riptide.search.SiteSearch.sites(io.github.aeradawn.riptide.Settings.current.searchSites) }
+                Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    checks.forEach { (host, url) ->
+                        val name = sites.firstOrNull { host in it.url }?.name ?: host
+                        Chip("$name needs a quick check · Open", selected = false, icon = Icons.Rounded.Security) { checking = host to url }
+                    }
+                }
+            }
+            checking?.let { (host, url) ->
+                val name = remember(host) { io.github.aeradawn.riptide.search.SiteSearch.sites(io.github.aeradawn.riptide.Settings.current.searchSites).firstOrNull { host in it.url }?.name ?: host }
+                CheckBrowser(url, name, onPassed = {
+                    checking = null
+                    io.github.aeradawn.riptide.search.SiteSearch.checkPassed(host)
+                    run()
+                }, onCancel = { declined += host; checking = null })
             }
             if (target != null && query == initialQuery) {
                 Text(
