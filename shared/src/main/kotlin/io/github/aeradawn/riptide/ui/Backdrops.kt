@@ -43,10 +43,10 @@ private val Color.deeper get() = mixC(this, Color.Black, 0.55f)
 /** Vaporwave: a striped sun sinking behind a scrolling perspective grid. */
 @Composable
 private fun VaporSky(modifier: Modifier, intensity: Float) {
-    var t = 0.4f
+    var tAnim: androidx.compose.runtime.State<Float>? = null
     if (!ThemeState.reduceMotion) {
         val tr = rememberInfiniteTransition(label = "vapor")
-        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(4000, easing = LinearEasing), RepeatMode.Restart), label = "grid").value
+        tAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(4000, easing = LinearEasing), RepeatMode.Restart), label = "grid")
     }
     val hot = Palette.Coral
     val cool = Palette.Sky
@@ -55,6 +55,9 @@ private fun VaporSky(modifier: Modifier, intensity: Float) {
     val skyMid = mixC(Palette.Violet, hot, 0.4f).deeper.let { mixC(it, hot, 0.3f) }
     val ground = mixC(Palette.Ink, Palette.Violet, 0.12f)
     Canvas(modifier) {
+        // Animation values are read here, while drawing: read while composing, they rebuilt
+        // this whole composable every frame instead of only redrawing the canvas.
+        val t = tAnim?.value ?: 0.4f
         val w = size.width
         val h = size.height
         val k = intensity.coerceIn(0f, 1f)
@@ -85,12 +88,12 @@ private fun VaporSky(modifier: Modifier, intensity: Float) {
 /** Frutiger Aero: sky, sun glare, glossy ribbons and rising bubbles. */
 @Composable
 private fun AeroSky(modifier: Modifier, intensity: Float) {
-    var t = 0.3f
-    var w2 = 0.5f
+    var tAnim: androidx.compose.runtime.State<Float>? = null
+    var w2Anim: androidx.compose.runtime.State<Float>? = null
     if (!ThemeState.reduceMotion) {
         val tr = rememberInfiniteTransition(label = "aero")
-        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Restart), label = "bubbles").value
-        w2 = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Reverse), label = "wave").value
+        tAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Restart), label = "bubbles")
+        w2Anim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Reverse), label = "wave")
     }
     val light = ThemeState.isLight
     val sky = Palette.Sky
@@ -98,6 +101,10 @@ private fun AeroSky(modifier: Modifier, intensity: Float) {
     val ribbonB = Palette.Mint
     val glare = if (light) 0.85f else 0.35f
     Canvas(modifier) {
+        // Animation values are read here, while drawing: read while composing, they rebuilt
+        // this whole composable every frame instead of only redrawing the canvas.
+        val t = tAnim?.value ?: 0.3f
+        val w2 = w2Anim?.value ?: 0.5f
         val w = size.width
         val h = size.height
         val k = intensity.coerceIn(0f, 1f)
@@ -143,10 +150,10 @@ private fun AeroSky(modifier: Modifier, intensity: Float) {
 /** Northern lights: curtains of light rippling over a starry sky. */
 @Composable
 private fun BorealisSky(modifier: Modifier, intensity: Float) {
-    var t = 0.3f
+    var tAnim: androidx.compose.runtime.State<Float>? = null
     if (!ThemeState.reduceMotion) {
         val tr = rememberInfiniteTransition(label = "borealis")
-        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(30000, easing = LinearEasing), RepeatMode.Restart), label = "t").value
+        tAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(30000, easing = LinearEasing), RepeatMode.Restart), label = "t")
     }
     val night = mixC(Palette.Ink, Color.Black, 0.5f)
     val c1 = Palette.Mint
@@ -154,6 +161,9 @@ private fun BorealisSky(modifier: Modifier, intensity: Float) {
     val c3 = Palette.Sky
     val star = if (ThemeState.isLight) Palette.Text else Color.White
     Canvas(modifier) {
+        // Animation values are read here, while drawing: read while composing, they rebuilt
+        // this whole composable every frame instead of only redrawing the canvas.
+        val t = tAnim?.value ?: 0.3f
         val w = size.width
         val h = size.height
         val k = intensity.coerceIn(0f, 1f)
@@ -189,16 +199,19 @@ private fun BorealisSky(modifier: Modifier, intensity: Float) {
 /** Deep sea: sunbeams through the surface, shimmering caustics and drifting particles. */
 @Composable
 private fun AbyssSky(modifier: Modifier, intensity: Float) {
-    var t = 0.3f
+    var tAnim: androidx.compose.runtime.State<Float>? = null
     if (!ThemeState.reduceMotion) {
         val tr = rememberInfiniteTransition(label = "abyss")
-        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(24000, easing = LinearEasing), RepeatMode.Restart), label = "t").value
+        tAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(24000, easing = LinearEasing), RepeatMode.Restart), label = "t")
     }
     val water = Palette.Sky
     val surface = mixC(water, Palette.Ink, 0.45f)
     val beam = water.lighter
     val particle = mixC(Palette.Coral, Color.White, 0.5f)
     Canvas(modifier) {
+        // Animation values are read here, while drawing: read while composing, they rebuilt
+        // this whole composable every frame instead of only redrawing the canvas.
+        val t = tAnim?.value ?: 0.3f
         val w = size.width
         val h = size.height
         val k = intensity.coerceIn(0f, 1f)
@@ -235,16 +248,20 @@ private fun AbyssSky(modifier: Modifier, intensity: Float) {
 /** Monsoon: rain streaking down, ripples below and the odd far-off flash of lightning. */
 @Composable
 private fun MonsoonSky(modifier: Modifier, intensity: Float) {
-    var t = 0.3f
-    var slow = 0.5f
+    var tAnim: androidx.compose.runtime.State<Float>? = null
+    var slowAnim: androidx.compose.runtime.State<Float>? = null
     if (!ThemeState.reduceMotion) {
         val tr = rememberInfiniteTransition(label = "monsoon")
-        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "rain").value
-        slow = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(17000, easing = LinearEasing), RepeatMode.Restart), label = "flash").value
+        tAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "rain")
+        slowAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(17000, easing = LinearEasing), RepeatMode.Restart), label = "flash")
     }
     val cloud = mixC(Palette.Haze, Palette.Sky, 0.15f)
     val rain = mixC(Palette.Sky, Palette.Text, 0.5f)
     Canvas(modifier) {
+        // Animation values are read here, while drawing: read while composing, they rebuilt
+        // this whole composable every frame instead of only redrawing the canvas.
+        val t = tAnim?.value ?: 0.3f
+        val slow = slowAnim?.value ?: 0.5f
         val w = size.width
         val h = size.height
         val k = intensity.coerceIn(0f, 1f)
@@ -281,14 +298,17 @@ private fun MonsoonSky(modifier: Modifier, intensity: Float) {
 /** Lava lamp: warm blobs slowly rising, stretching and sinking. */
 @Composable
 private fun LavaSky(modifier: Modifier, intensity: Float) {
-    var t = 0.3f
+    var tAnim: androidx.compose.runtime.State<Float>? = null
     if (!ThemeState.reduceMotion) {
         val tr = rememberInfiniteTransition(label = "lava")
-        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(40000, easing = LinearEasing), RepeatMode.Restart), label = "t").value
+        tAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(40000, easing = LinearEasing), RepeatMode.Restart), label = "t")
     }
     val colors = listOf(Palette.Coral, Palette.Violet, Palette.Amber, mixC(Palette.Coral, Palette.Violet, 0.5f), mixC(Palette.Amber, Palette.Coral, 0.5f))
     val base = mixC(Palette.Ink, Palette.Coral, 0.18f)
     Canvas(modifier) {
+        // Animation values are read here, while drawing: read while composing, they rebuilt
+        // this whole composable every frame instead of only redrawing the canvas.
+        val t = tAnim?.value ?: 0.3f
         val w = size.width
         val h = size.height
         val k = intensity.coerceIn(0f, 1f)
@@ -315,12 +335,12 @@ private fun LavaSky(modifier: Modifier, intensity: Float) {
  */
 @Composable
 private fun TropicalSky(modifier: Modifier, intensity: Float) {
-    var t = 0.25f   // waves, sway, glints
-    var drift = 0.4f // clouds
+    var tAnim: androidx.compose.runtime.State<Float>? = null // waves, sway, glints
+    var driftAnim: androidx.compose.runtime.State<Float>? = null // clouds
     if (!ThemeState.reduceMotion) {
         val tr = rememberInfiniteTransition(label = "tropical")
-        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart), label = "t").value
-        drift = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(60000, easing = LinearEasing), RepeatMode.Restart), label = "drift").value
+        tAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart), label = "t")
+        driftAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(60000, easing = LinearEasing), RepeatMode.Restart), label = "drift")
     }
     // Light look: daytime. Dark and black looks: a night sky with stars and a moon.
     val day = Palette.Ink.luminance() > 0.5f
@@ -331,6 +351,10 @@ private fun TropicalSky(modifier: Modifier, intensity: Float) {
     val land = if (day) mixC(Palette.Mint, Color.Black, 0.35f) else mixC(Palette.Mint, Palette.Ink, 0.7f)
     val sand = if (day) mixC(Palette.Amber, Color.White, 0.45f) else mixC(Palette.Amber, Palette.Ink, 0.6f)
     Canvas(modifier) {
+        // Animation values are read here, while drawing: read while composing, they rebuilt
+        // this whole composable every frame instead of only redrawing the canvas.
+        val t = tAnim?.value ?: 0.25f
+        val drift = driftAnim?.value ?: 0.4f
         val w = size.width
         val h = size.height
         val k = intensity.coerceIn(0f, 1f)
@@ -431,16 +455,20 @@ private fun TropicalSky(modifier: Modifier, intensity: Float) {
  */
 @Composable
 private fun GalaxySky(modifier: Modifier, intensity: Float) {
-    var t = 0.2f    // twinkle, shooting stars
-    var spin = 0.3f // galaxy, drift
+    var tAnim: androidx.compose.runtime.State<Float>? = null // twinkle, shooting stars
+    var spinAnim: androidx.compose.runtime.State<Float>? = null // galaxy, drift
     if (!ThemeState.reduceMotion) {
         val tr = rememberInfiniteTransition(label = "galaxy")
-        t = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(12000, easing = LinearEasing), RepeatMode.Restart), label = "t").value
-        spin = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(120000, easing = LinearEasing), RepeatMode.Restart), label = "spin").value
+        tAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(12000, easing = LinearEasing), RepeatMode.Restart), label = "t")
+        spinAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(120000, easing = LinearEasing), RepeatMode.Restart), label = "spin")
     }
     val light = Palette.Ink.luminance() > 0.5f
     val space = if (light) mixC(Palette.Violet, Color(0xFF0B0820), 0.75f) else mixC(Color(0xFF070514), Palette.Ink, 0.4f)
     Canvas(modifier) {
+        // Animation values are read here, while drawing: read while composing, they rebuilt
+        // this whole composable every frame instead of only redrawing the canvas.
+        val t = tAnim?.value ?: 0.2f
+        val spin = spinAnim?.value ?: 0.3f
         val w = size.width
         val h = size.height
         val k = intensity.coerceIn(0f, 1f)
@@ -529,17 +557,22 @@ fun Aurora(modifier: Modifier = Modifier, intensity: Float = 1f) {
 /** Slowly drifting glow blobs: the app's signature background. */
 @Composable
 private fun GlowBlobs(modifier: Modifier, intensity: Float) {
-    var a = 0.35f
-    var b = 0.6f
-    var c = 0.2f
+    var aAnim: androidx.compose.runtime.State<Float>? = null
+    var bAnim: androidx.compose.runtime.State<Float>? = null
+    var cAnim: androidx.compose.runtime.State<Float>? = null
     if (!ThemeState.reduceMotion) {
         val t = rememberInfiniteTransition(label = "aurora")
-        a = t.animateFloat(0f, 1f, infiniteRepeatable(tween(16000, easing = LinearEasing), RepeatMode.Reverse), label = "a").value
-        b = t.animateFloat(0f, 1f, infiniteRepeatable(tween(11000, easing = LinearEasing), RepeatMode.Reverse), label = "b").value
-        c = t.animateFloat(0f, 1f, infiniteRepeatable(tween(23000, easing = LinearEasing), RepeatMode.Restart), label = "c").value
+        aAnim = t.animateFloat(0f, 1f, infiniteRepeatable(tween(16000, easing = LinearEasing), RepeatMode.Reverse), label = "a")
+        bAnim = t.animateFloat(0f, 1f, infiniteRepeatable(tween(11000, easing = LinearEasing), RepeatMode.Reverse), label = "b")
+        cAnim = t.animateFloat(0f, 1f, infiniteRepeatable(tween(23000, easing = LinearEasing), RepeatMode.Restart), label = "c")
     }
     val glow = if (ThemeState.isLight) 0.55f else 1f
     Canvas(modifier) {
+        // Animation values are read here, while drawing: read while composing, they rebuilt
+        // this whole composable every frame instead of only redrawing the canvas.
+        val a = aAnim?.value ?: 0.35f
+        val b = bAnim?.value ?: 0.6f
+        val c = cAnim?.value ?: 0.2f
         val w = size.width
         val h = size.height
         fun blob(color: Color, x: Float, y: Float, r: Float, alpha: Float) {

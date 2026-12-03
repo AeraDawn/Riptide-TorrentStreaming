@@ -147,6 +147,7 @@ fun main(args: Array<String>) {
                 CrashLog.cleanExit()
                 // Resume data arrives by alert: give libtorrent a moment to answer before halting.
                 runCatching { TorrentEngine.saveState(); Thread.sleep(800) }
+                runCatching { Prefs.flushAll() } // settings applied moments ago
                 exitApplication()
                 Runtime.getRuntime().halt(0) // libtorrent/VLC threads shouldn't hold the process open
             },

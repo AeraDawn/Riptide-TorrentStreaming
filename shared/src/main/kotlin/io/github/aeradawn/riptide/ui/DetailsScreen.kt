@@ -116,7 +116,7 @@ fun DetailsScreen(
     LaunchedEffect(loaded, media) { if (loaded && media == null) onBack() }
 
     val allVideos by remember(mediaId) { Library.dao.videosFor(mediaId) }.collectAsState(initial = emptyList())
-    val torrents by remember { Library.dao.allTorrents() }.collectAsState(initial = emptyList())
+    val torrents by Library.torrents.collectAsState()
     // One copy of each episode, even when several torrents have it.
     val videos = remember(allVideos, torrents) { io.github.aeradawn.riptide.Duplicates.visible(allVideos, torrents) }
     val duplicateCount = allVideos.size - videos.size

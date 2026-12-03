@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -18,6 +19,20 @@ object Library {
     lateinit var dao: LibraryDao
         private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // The whole library as one shared stream each: the Shows, Films and Anime pages (and the
+    // details and storage screens) each ran their own copies of these queries, so one change
+    // re-read the library up to nine times. Kept running 5 s after the last screen goes, so
+    // switching pages doesn't restart them.
+    val media: kotlinx.coroutines.flow.StateFlow<List<MediaEntity>?> by lazy {
+        dao.allMedia().stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), null)
+    }
+    val videos: kotlinx.coroutines.flow.StateFlow<List<VideoEntity>> by lazy {
+        dao.allVideos().stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
+    val torrents: kotlinx.coroutines.flow.StateFlow<List<TorrentEntity>> by lazy {
+        dao.allTorrents().stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
 
     /** Media ids currently being looked up (for loading shimmer). */
     val matching = MutableStateFlow<Set<Long>>(emptySet())
@@ -58,7 +73,7 @@ object Library {
             if (found.isEmpty()) continue
             val m = dao.mediaNow(mediaId) ?: continue
             if (m.kind == Kind.MOVIE && found.size + vids.count { it.episode != null } < 2) continue
-            found.forEach { (v, p) -> dao.updateVideo(v.copy(season = p.season ?: 1, episode = p.episode)) }
+            libraryBatch { found.forEach { (v, p) -> dao.updateVideo(v.copy(season = p.season ?: 1, episode = p.episode)) } }
             if (m.kind == Kind.MOVIE) {
                 // It was matched as a film: look it up again as a show.
                 dao.updateMedia(m.copy(kind = Kind.SHOW, imdbId = null, posterUrl = null, backdropUrl = null, overview = null, matchState = MatchState.PENDING))
@@ -284,8 +299,10 @@ object Library {
      */
     suspend fun removeTorrent(hash: String, keepTitles: Boolean = false) = withContext(Dispatchers.IO) {
         val mediaIds = dao.allVideosNow().filter { it.infoHash == hash }.map { it.mediaId }.distinct()
-        dao.deleteVideosOfTorrent(hash)
-        if (!keepTitles) for (id in mediaIds) if (dao.videosForNow(id).isEmpty()) dao.deleteMedia(id)
+        libraryBatch {
+            dao.deleteVideosOfTorrent(hash)
+            if (!keepTitles) for (id in mediaIds) if (dao.videosForNow(id).isEmpty()) dao.deleteMedia(id)
+        }
         TorrentEngine.deleteData(hash)
         TorrentStore.deleteTorrentFile(hash)
         dao.deleteTorrent(hash)
@@ -300,9 +317,12 @@ object Library {
         val now = System.currentTimeMillis()
         // Finished once the end credits start (when known), otherwise near the end.
         val watched = countsAsWatched(positionMs, durationMs, creditsStartMs)
-        dao.saveProgress(video.infoHash, video.fileIndex, if (watched) 0 else positionMs, durationMs, watched || video.watched, now)
-        dao.touchTorrent(video.infoHash, now)
-        dao.touchMedia(video.mediaId, now)
+        // One write, not three (the desktop rewrites its whole library file per change).
+        libraryBatch {
+            dao.saveProgress(video.infoHash, video.fileIndex, if (watched) 0 else positionMs, durationMs, watched || video.watched, now)
+            dao.touchTorrent(video.infoHash, now)
+            dao.touchMedia(video.mediaId, now)
+        }
         // Just finished: sync soon. Otherwise only resume points changed (Drive): no rush.
         io.github.aeradawn.riptide.sync.SyncManager.requestSync(if (watched && !video.watched) 3_000 else 60_000)
     }
@@ -316,7 +336,7 @@ object Library {
 
     /** Mark several videos watched or not (multi-select). */
     suspend fun setWatched(videos: Collection<VideoEntity>, watched: Boolean) = withContext(Dispatchers.IO) {
-        videos.forEach { dao.setWatched(it.infoHash, it.fileIndex, watched) }
+        libraryBatch { videos.forEach { dao.setWatched(it.infoHash, it.fileIndex, watched) } }
         io.github.aeradawn.riptide.sync.SyncManager.requestSync()
     }
 
@@ -329,8 +349,10 @@ object Library {
      * removed too, and a torrent nothing uses any more is deleted with its downloaded data.
      */
     suspend fun removeVideos(videos: Collection<VideoEntity>) = withContext(Dispatchers.IO) {
-        videos.forEach { dao.deleteVideo(it.infoHash, it.fileIndex) }
-        for (id in videos.map { it.mediaId }.distinct()) if (dao.videosForNow(id).isEmpty()) dao.deleteMedia(id)
+        libraryBatch {
+            videos.forEach { dao.deleteVideo(it.infoHash, it.fileIndex) }
+            for (id in videos.map { it.mediaId }.distinct()) if (dao.videosForNow(id).isEmpty()) dao.deleteMedia(id)
+        }
         for (hash in videos.map { it.infoHash }.distinct()) {
             if (dao.videoCount(hash) == 0) {
                 TorrentEngine.deleteData(hash)
@@ -373,7 +395,7 @@ object Library {
      * deleted when nothing else in the library uses it.
      */
     suspend fun removeTorrentFrom(mediaId: Long, hash: String) = withContext(Dispatchers.IO) {
-        dao.videosForNow(mediaId).filter { it.infoHash == hash }.forEach { dao.deleteVideo(hash, it.fileIndex) }
+        libraryBatch { dao.videosForNow(mediaId).filter { it.infoHash == hash }.forEach { dao.deleteVideo(hash, it.fileIndex) } }
         if (dao.videoCount(hash) == 0) {
             // Other devices remove it too: tell them to keep the title (only the torrent went).
             runCatching { io.github.aeradawn.riptide.sync.SyncStore.let { it.putSet(KEEP_TITLE, it.set(KEEP_TITLE) + hash) } }
@@ -392,8 +414,10 @@ object Library {
 
     /** Mark every episode of a season watched or not. */
     suspend fun setSeasonWatched(mediaId: Long, season: Int, watched: Boolean) {
-        dao.videosForNow(mediaId).filter { it.season == season && it.episode != null }
-            .forEach { dao.setWatched(it.infoHash, it.fileIndex, watched) }
+        libraryBatch {
+            dao.videosForNow(mediaId).filter { it.season == season && it.episode != null }
+                .forEach { dao.setWatched(it.infoHash, it.fileIndex, watched) }
+        }
         io.github.aeradawn.riptide.sync.SyncManager.requestSync()
     }
 

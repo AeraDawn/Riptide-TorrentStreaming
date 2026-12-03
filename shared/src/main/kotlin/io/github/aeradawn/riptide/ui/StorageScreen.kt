@@ -53,7 +53,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun StorageScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val torrents by remember { Library.dao.allTorrents() }.collectAsState(initial = emptyList())
+    val torrents by Library.torrents.collectAsState()
     var usage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var refresh by remember { mutableIntStateOf(0) }
     var lifetime by remember { mutableStateOf(Triple(LifetimeStats.downloaded, LifetimeStats.uploaded, LifetimeStats.ratio)) }

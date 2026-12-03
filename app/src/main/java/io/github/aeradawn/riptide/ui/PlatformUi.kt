@@ -244,15 +244,19 @@ internal fun CheckBrowser(url: String, siteName: String, onPassed: () -> Unit, o
         val wv = view ?: return@LaunchedEffect
         var sawCheck = false
         val began = System.currentTimeMillis()
+        var last = ""
         while (true) {
             kotlinx.coroutines.delay(700)
-            val html = kotlinx.coroutines.withTimeoutOrNull(2_000) {
+            // The page is only copied over when it changed ("=": same as last time), not every
+            // 700 ms.
+            val got = kotlinx.coroutines.withTimeoutOrNull(2_000) {
                 kotlinx.coroutines.suspendCancellableCoroutine<String> { c ->
-                    wv.evaluateJavascript("document.readyState == 'complete' && document.documentElement ? document.documentElement.outerHTML : ''") { v ->
+                    wv.evaluateJavascript("(function(){if(document.readyState!='complete'||!document.documentElement)return '';var h=document.documentElement.outerHTML;if(window.__riptideLen===h.length)return '=';window.__riptideLen=h.length;return h;})()") { v ->
                         c.resumeWith(Result.success(runCatching { org.json.JSONTokener(v).nextValue() as? String }.getOrNull().orEmpty()))
                     }
                 }
             }.orEmpty()
+            val html = if (got == "=") last else got.also { last = it }
             if (html.isEmpty()) continue
             val here = wv.url.orEmpty()
             // Cloudflare's "you have been blocked" (the red X): no check to pass, so don't close

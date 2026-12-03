@@ -893,8 +893,10 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                 probeSubs = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
                 if (TestHooks.muted && player.volume != 0f) player.volume = 0f
                 stream?.let { s ->
-                    // An MKV started without its seek index: fetch it once playing is steady.
-                    if (s.indexHidden && player.isPlaying && player.totalBufferedDuration >= 8_000) withContext(Dispatchers.IO) { s.fetchIndex() }
+                    // An MKV started without its seek index: fetch it as soon as it's playing, so a
+                    // subtitle file, casting or a seek soon after finds it there (waiting for 8 s
+                    // of buffer first left it missing for half a minute on slow swarms).
+                    if (s.indexHidden && player.isPlaying) withContext(Dispatchers.IO) { s.fetchIndex() }
                     stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
                     pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
                 }

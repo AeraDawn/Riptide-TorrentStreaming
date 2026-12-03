@@ -139,6 +139,15 @@ object TorrentEngine {
             log("APP", "Disk I/O: ${usePosixDiskIo(params)}")
             session.start(params)
             log("APP", "Session running: ${runCatching { session.isRunning }.getOrDefault(false)}")
+            // Resume files beta 5 wrote unsealed: removed (they're rewritten sealed).
+            persistIo.execute {
+                runCatching {
+                    resumeDir.listFiles()?.forEach { f ->
+                        val head = runCatching { f.inputStream().use { it.readNBytesCompat(RESUME_MAGIC.size) } }.getOrNull()
+                        if (head == null || !head.contentEquals(RESUME_MAGIC)) f.delete()
+                    }
+                }
+            }
         }
     }
 
@@ -441,9 +450,9 @@ object TorrentEngine {
             // With resume data libtorrent trusts the files already on disk instead of checking
             // every piece again (minutes for a cached season pack), and reconnects to the peers
             // it had last time.
-            val resume = resumeFile(hash).takeIf { Settings.current.resumeData && it.length() > 0 }
+            val resume = if (Settings.current.resumeData) readResumeData(hash) else null
             if (resume != null) log("APP", "Adding ${hash.take(8)} with its resume data")
-            session.download(ti, torrentDir(hash).apply { mkdirs() }, resume, null, null, org.libtorrent4j.swig.torrent_flags_t())
+            addTorrent(ti, torrentDir(hash).apply { mkdirs() }, resume)
             val deadline = System.currentTimeMillis() + 15_000
             while (System.currentTimeMillis() < deadline) {
                 handle = session.find(ti.infoHash())
@@ -465,7 +474,20 @@ object TorrentEngine {
         }
         if (added > 0) log("APP", "Added $added of ${t.trackers.size} trackers to ${hash.take(8)}")
         val restricted = shouldRestrict(ti, t.trackers, Settings.current)
-        if (restricted) restrict(th)
+        if (restricted) {
+            restrict(th)
+            // A private torrent from a magnet was looked up with the open trackers added (its
+            // privacy wasn't known yet). Private trackers forbid announcing elsewhere: keep only
+            // its own, and the resume data saves that.
+            runCatching {
+                val own = t.trackers.toSet()
+                val all = th.trackers()
+                if (all.any { it.url() !in own }) {
+                    th.replaceTrackers(all.filter { it.url() in own })
+                    log("APP", "Private torrent ${hash.take(8)}: removed ${all.count { it.url() !in own }} trackers that aren't its own")
+                }
+            }
+        }
         else if (Settings.current.addPublicTrackers) {
             // Public torrent: many carry only dead trackers; well-known open ones find far more peers.
             val have = existing + t.trackers
@@ -565,6 +587,9 @@ object TorrentEngine {
             runCatching { other.unsetFlags(TorrentFlags.AUTO_MANAGED); other.pause() }
             heldForStart += h
         }
+        // Magnets only opened for their file list: stopped while the video starts. They're for
+        // looking at, and keep their peers' addresses for when one is played.
+        for (h in prefetched.keys) if (h != s.infoHash) prefetchedHandle(h)?.let { runCatching { it.pause() } }
         if (heldForStart.isEmpty()) return
         log("STREAM", "Paused ${heldForStart.size} other torrent${if (heldForStart.size == 1) "" else "s"} while ${s.fileName} starts")
         holdRelease?.cancel()
@@ -642,7 +667,9 @@ object TorrentEngine {
      * is already here.
      */
     fun warmUp(hash: String, fileIndex: Int) {
-        if (!Settings.current.warmUp || networkPaused) return
+        // A few MB to tens of MB per title page (pieces can be 16 MB): only on Wi-Fi or another
+        // unmetered network.
+        if (!Settings.current.warmUp || networkPaused || !onUnmeteredNetwork()) return
         val key = "$hash:$fileIndex"
         if (warmed == key || currentStream != null) return
         warmed = key
@@ -652,7 +679,10 @@ object TorrentEngine {
                 var th = managed[hash]?.takeIf { it.isValid }
                 if (th == null) {
                     val t = TorrentStore.load(hash) ?: return@launch
-                    val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }.associateWith { Priority.DEFAULT }.toMutableMap()
+                    // Only your downloads carry on as they were; earlier episodes kept for sharing
+                    // stay off (opening a page shouldn't restart them), and the pieces below are
+                    // asked for one by one.
+                    val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }.filter { DownloadPins.isPinned(hash, it) }.associateWith { Priority.DEFAULT }
                     th = addOrFind(t, wanted)
                 }
                 val ti = th.torrentFile() ?: return@launch
@@ -737,7 +767,22 @@ object TorrentEngine {
         val ti = th.torrentFile() ?: return null
         if (index !in 0 until ti.numFiles()) return null
         val size = ti.files().fileSize(index).coerceAtLeast(1)
-        return runCatching { th.fileProgress()[index].toFloat() / size }.getOrNull()
+        return runCatching { allFileProgress(hash, th)[index].toFloat() / size }.getOrNull()
+    }
+
+    /**
+     * Every file's progress in one call, kept for a second: a season's download icons asked for
+     * the whole torrent's list once per episode, every 2 s. Piece granularity is plenty for a
+     * progress ring and much cheaper than counting blocks.
+     */
+    private val progressCache = ConcurrentHashMap<String, Pair<Long, LongArray>>()
+
+    private fun allFileProgress(hash: String, th: TorrentHandle): LongArray {
+        val now = System.currentTimeMillis()
+        progressCache[hash]?.let { (at, list) -> if (now - at < 1000) return list }
+        val list = th.fileProgress(TorrentHandle.PIECE_GRANULARITY)
+        progressCache[hash] = now to list
+        return list
     }
 
     /**
@@ -779,14 +824,17 @@ object TorrentEngine {
      * already connected, for [addOrFind] to pick up. Unused ones are removed after 10 minutes.
      */
     private suspend fun fetchKeepingPeers(magnet: String, hash: String): ByteArray? {
-        val waiter = kotlinx.coroutines.CompletableDeferred<ByteArray?>()
-        metadataWaiters[hash] = waiter
+        // Two fetches of one magnet at once (a double tap) share the wait.
+        val waiter = metadataWaiters.computeIfAbsent(hash) { kotlinx.coroutines.CompletableDeferred() }
         try {
             val sha1 = org.libtorrent4j.Sha1Hash.parseHex(hash)
             var th = session.find(sha1)
             if (th == null || !th.isValid) {
                 val p = org.libtorrent4j.AddTorrentParams.parseMagnetUri(magnet)
                 p.setSavePath(torrentDir(hash).apply { mkdirs() }.absolutePath)
+                // Only looking for its file list (and keeping a few peers for playback): don't
+                // let it take connections from a video that's playing.
+                p.setMaxConnections(PREFETCH_CONNECTIONS)
                 p.setFlags(p.getFlags().and_(TorrentFlags.PAUSED.inv()).and_(TorrentFlags.AUTO_MANAGED.inv()).or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD))
                 // Finding the file list needs peers too: on a fresh DHT (Windows' first launch
                 // had 8-21 nodes) a magnet with dead trackers found none in 45 s. Ask the open
@@ -808,7 +856,10 @@ object TorrentEngine {
                 delay(200)
             }
             th!!.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
-            return kotlinx.coroutines.withTimeoutOrNull(15_000) { waiter.await() }
+            val bytes = kotlinx.coroutines.withTimeoutOrNull(15_000) { waiter.await() }
+            // Wi-Fi only went on meanwhile: it waits like the rest.
+            if (networkPaused && !managed.containsKey(hash)) runCatching { th.pause() }
+            return bytes
         } finally {
             metadataWaiters.remove(hash, waiter)
         }
@@ -846,8 +897,59 @@ object TorrentEngine {
             w.complete(runCatching { org.libtorrent4j.Vectors.byte_vector2bytes(org.libtorrent4j.swig.libtorrent.write_torrent_file_buf_ex(params.swig())) }.getOrNull())
         }
         if (Settings.current.resumeData && managed.containsKey(hash)) {
-            writeAtomically(resumeFile(hash), org.libtorrent4j.AddTorrentParams.writeResumeDataBuf(params))
+            // Encoded here (the alert's data is only valid during this call); sealed and
+            // written on another thread, as this one also delivers the block alerts reads wait on.
+            val bytes = org.libtorrent4j.AddTorrentParams.writeResumeDataBuf(params)
+            persistIo.execute { runCatching { writeResumeData(hash, bytes) } }
         }
+    }
+
+    /** Disk writes that mustn't run on libtorrent's alert thread. */
+    private val persistIo = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "persist").apply { isDaemon = true } }
+
+    /**
+     * Resume data holds the torrent's name, its trackers (private ones with your passkey) and
+     * up to 100 peer addresses: sealed like [PeerMemory], with the device's key. Not written
+     * at all if this device can't seal.
+     */
+    private val RESUME_MAGIC = "RTRS1".toByteArray()
+
+    private fun writeResumeData(hash: String, bytes: ByteArray) {
+        val sealed = PlatformSeal.seal(bytes) ?: return
+        SafeFiles.write(resumeFile(hash), RESUME_MAGIC + sealed)
+    }
+
+    private fun java.io.InputStream.readNBytesCompat(n: Int): ByteArray {
+        val buf = ByteArray(n); var got = 0
+        while (got < n) { val r = read(buf, got, n - got); if (r < 0) break; got += r }
+        return buf.copyOf(got)
+    }
+
+    private fun readResumeData(hash: String): ByteArray? {
+        val f = resumeFile(hash).takeIf { it.length() > RESUME_MAGIC.size } ?: return null
+        val raw = runCatching { f.readBytes() }.getOrNull() ?: return null
+        if (!raw.copyOfRange(0, RESUME_MAGIC.size).contentEquals(RESUME_MAGIC)) {
+            f.delete() // written unsealed by beta 5: drop it
+            return null
+        }
+        return PlatformSeal.open(raw.copyOfRange(RESUME_MAGIC.size, raw.size))
+            ?: run { f.delete(); null } // another device's key, or damaged
+    }
+
+    /** Adds [ti] to the session, with its saved resume data when there is some. */
+    private fun addTorrent(ti: TorrentInfo, dir: File, resume: ByteArray?) {
+        if (resume != null) {
+            val ok = runCatching {
+                val ec = org.libtorrent4j.swig.error_code()
+                val p = org.libtorrent4j.swig.libtorrent.read_resume_data_ex(org.libtorrent4j.Vectors.bytes2byte_vector(resume), ec)
+                check(ec.value() == 0) { ec.message() }
+                p.set_ti(ti.swig())
+                p.setSave_path(dir.absolutePath)
+                session.swig().async_add_torrent(p)
+            }.onFailure { log("APP", "Resume data unusable (${it.message}); adding without it") }.isSuccess
+            if (ok) return
+        }
+        session.download(ti, dir)
     }
 
     private fun forgetResumeData(hash: String) { runCatching { resumeFile(hash).delete() } }
@@ -867,7 +969,7 @@ object TorrentEngine {
     private fun saveDhtState() {
         if (!Settings.current.dhtOn || Settings.current.privateOnlyMode) return
         if (session.stats().dhtNodes() < 10) return  // don't replace a good table with an empty one
-        session.saveState()?.let { writeAtomically(dhtStateFile, it) }
+        session.saveState()?.let { SafeFiles.write(dhtStateFile, it) }
     }
 
     /** Save resume data and the DHT table now (the app is going to the background or closing). */
@@ -877,11 +979,6 @@ object TorrentEngine {
         runCatching { saveDhtState() }
     }
 
-    private fun writeAtomically(f: File, bytes: ByteArray) {
-        val tmp = File(f.path + ".tmp")
-        tmp.writeBytes(bytes)
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
-    }
 
     /**
      * WebSocket trackers that pair BitTorrent clients with browser (WebTorrent) peers over
@@ -910,24 +1007,54 @@ object TorrentEngine {
         "http://tracker.opentrackr.org:1337/announce",
     )
 
-    /** Per-torrent peer limit (looked up by name so the build doesn't depend on the exact API). */
-    private fun applyConnectionLimit(th: TorrentHandle) {
-        val limit = Settings.current.maxConnectionsPerTorrent.takeIf { it > 0 } ?: -1
-        runCatching {
-            th.javaClass.methods.firstOrNull { it.name == "setMaxConnections" && it.parameterCount == 1 }?.invoke(th, limit)
-        }
+    /** Magnets opened for their file list: enough peers to keep for playback, no more. */
+    private const val PREFETCH_CONNECTIONS = 40
+
+    // (Until December 2026 these were looked up by a name TorrentHandle doesn't have, so the
+    // per-torrent limit and the start/seek boost silently did nothing.)
+    private fun setMaxConnections(th: TorrentHandle, limit: Int) {
+        runCatching { th.swig().set_max_connections(limit) }
     }
+
+    /** The per-torrent peer limit from Settings (-1: unlimited). */
+    private fun applyConnectionLimit(th: TorrentHandle) {
+        setMaxConnections(th, Settings.current.maxConnectionsPerTorrent.takeIf { it > 0 } ?: -1)
+    }
+
+    private val boosted = ConcurrentHashMap.newKeySet<String>()
+    private val easing = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
 
     /**
      * While a video starts or catches up after a seek: lift this torrent's peer limit to most of
-     * the session's (streaming wants the pieces now, from as many peers as will send them), then
-     * put the usual limit back once playback has what it needs.
+     * the session's (streaming wants the pieces now, from as many peers as will send them).
+     * Afterwards the limit comes down gently: libtorrent disconnects peers above a new limit at
+     * once, and those may be the ones sending, so it's lowered only to what's connected (no new
+     * ones beyond it) and then step by step as peers leave on their own.
      */
     internal fun boostConnections(th: TorrentHandle, on: Boolean) {
-        if (!on) { applyConnectionLimit(th); return }
-        val total = Settings.current.maxConnections.coerceAtLeast(10)
-        val limit = maxOf(Settings.current.maxConnectionsPerTorrent, (total * 3) / 4)
-        runCatching { th.javaClass.methods.firstOrNull { it.name == "setMaxConnections" && it.parameterCount == 1 }?.invoke(th, limit) }
+        val per = Settings.current.maxConnectionsPerTorrent
+        if (per <= 0) return // unlimited already: nothing to lift, nothing to put back
+        val hash = runCatching { th.infoHash().toHex() }.getOrNull() ?: return
+        if (on) {
+            easing.remove(hash)?.cancel()
+            boosted += hash
+            val total = Settings.current.maxConnections.coerceAtLeast(10)
+            setMaxConnections(th, maxOf(per, (total * 3) / 4))
+            return
+        }
+        if (!boosted.remove(hash)) return
+        easing.remove(hash)?.cancel()
+        easing[hash] = holdScope.launch {
+            while (th.isValid && hash !in boosted) {
+                val limit = Settings.current.maxConnectionsPerTorrent
+                if (limit <= 0) { setMaxConnections(th, -1); break }
+                val now = runCatching { th.status().numConnections() }.getOrDefault(0)
+                setMaxConnections(th, maxOf(limit, now))
+                if (now <= limit) break
+                delay(30_000)
+            }
+            easing.remove(hash)
+        }
     }
 
     /** Pause everything (Wi-Fi only, off Wi-Fi) or resume torrents that still have work to do. */
@@ -937,7 +1064,13 @@ object TorrentEngine {
             if (!th.isValid) return@forEach
             if (paused) th.pause() else if (!TorrentStore.isDone(hash) || Settings.current.passiveSeeding) th.resume()
         }
+        // Magnets opened for their file list aren't in [managed] but use the network too.
+        for (hash in prefetched.keys) prefetchedHandle(hash)?.let { if (paused) it.pause() else it.resume() }
     }
+
+    private fun prefetchedHandle(hash: String): TorrentHandle? =
+        if (managed.containsKey(hash)) null
+        else runCatching { session.find(org.libtorrent4j.Sha1Hash.parseHex(hash))?.takeIf { it.isValid } }.getOrNull()
 
     fun managedTorrents(): Map<String, TorrentHandle> = managed.filterValues { it.isValid }
 
@@ -1011,9 +1144,18 @@ object TorrentEngine {
      */
     @Volatile private var blockRequests = true
     @Volatile private var lastBlockRequestLogged = -1
+    @Volatile private var lastBlockAsk = -1L
+    @Volatile private var lastBlockAskAt = 0L
 
     private fun requestBlocks(handle: TorrentHandle, piece: Int, fromBlock: Int) {
         if (!blockRequests || !Settings.current.blockRequests) return
+        // Reading a piece early means many short waits on it (one per small read): ask once a
+        // second at most, not on every read. Asking on every read flooded peers with the same
+        // 16 blocks (one was "asked" 5,600 times) and slowed everything else, the seek index too.
+        val key = piece.toLong() shl 32 or fromBlock.toLong()
+        val now = System.currentTimeMillis()
+        if (key == lastBlockAsk && now - lastBlockAskAt < 1000) return
+        lastBlockAsk = key; lastBlockAskAt = now
         try {
             org.libtorrent4j.swig.RiptideExtra.requestBlocks(session.swig(), handle.swig(), piece, fromBlock, BLOCK_REQUEST_COUNT, BLOCK_REQUEST_PEERS)
             if (lastBlockRequestLogged != piece) {

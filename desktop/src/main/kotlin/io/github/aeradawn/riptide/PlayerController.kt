@@ -99,16 +99,21 @@ class PlayerController {
     private fun startPoller() {
         Thread({
             var lastState = ""
+            var tick = 0
             while (!released) {
                 val t0 = System.currentTimeMillis()
+                tick++
                 runCatching {
-                    polledTime = mp.status().time().coerceAtLeast(0)
-                    polledLength = mp.status().length().coerceAtLeast(0)
-                    polledPlaying = mp.status().isPlaying
+                    // Each of these is a call into libVLC, five times a second: only the time and
+                    // play state every tick; the length (fixed once known) and mute once a second.
+                    val status = mp.status()
+                    polledTime = status.time().coerceAtLeast(0)
+                    polledPlaying = status.isPlaying
+                    if (polledLength <= 0 || tick % 5 == 0) polledLength = status.length().coerceAtLeast(0)
                     // Beta self-test: keep the player silent while it runs.
-                    if (mp.audio().isMute != TestHooks.muted) mp.audio().setMute(TestHooks.muted)
+                    if (tick % 5 == 0 && mp.audio().isMute != TestHooks.muted) mp.audio().setMute(TestHooks.muted)
                     if (TorrentEngine.verbose) {
-                        val st = "state=${mp.status().state()} playing=$polledPlaying time=$polledTime/$polledLength"
+                        val st = "state=${status.state()} playing=$polledPlaying time=$polledTime/$polledLength"
                         if (st.substringBefore(" time") != lastState.substringBefore(" time") || (t0 / 1000) % 5 == 0L) {
                             if (st != lastState) TorrentEngine.debug("PLAYER", st)
                             lastState = st

@@ -16,8 +16,29 @@ class Prefs(name: String) {
     private val file get() = store.file
     private val map get() = store.map
 
-    private companion object {
+    companion object {
         private val stores = HashMap<String, Store>()
+
+        // apply() writes in the background, like Android's: it was a full rewrite of the file,
+        // fsync included, on whatever thread called it (often the UI thread). Several applies
+        // close together are written once.
+        private val pending = java.util.concurrent.ConcurrentHashMap.newKeySet<Store>()
+        private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "prefs-writer").apply { isDaemon = true } }
+
+        private fun later(s: Store) {
+            if (pending.add(s)) writer.execute { if (pending.remove(s)) runCatching { saveStore(s) } }
+        }
+
+        /** Write whatever apply() left waiting (before the app exits). */
+        fun flushAll() {
+            for (s in pending.toList()) if (pending.remove(s)) runCatching { saveStore(s) }
+        }
+
+        private fun saveStore(s: Store) = synchronized(s) {
+            val o = JSONObject()
+            s.map.forEach { (k, v) -> o.put(k, if (v is Set<*>) JSONArray(v.toList()) else v) }
+            SafeFiles.write(s.file, o.toString())
+        }
 
         fun load(file: File): MutableMap<String, Any?> = runCatching {
         val o = JSONObject((SafeFiles.readable(file) ?: file).readText())
@@ -31,11 +52,6 @@ class Prefs(name: String) {
         }.getOrDefault(mutableMapOf())
     }
 
-    private fun save() = synchronized(store) {
-        val o = JSONObject()
-        map.forEach { (k, v) -> o.put(k, if (v is Set<*>) JSONArray(v.toList()) else v) }
-        SafeFiles.write(file, o.toString())
-    }
 
     fun getString(key: String, def: String?): String? = synchronized(store) { (map[key] as? String) ?: def }
     fun getBoolean(key: String, def: Boolean): Boolean = synchronized(store) { map[key] as? Boolean ?: def }
@@ -60,15 +76,15 @@ class Prefs(name: String) {
         fun putStringSet(k: String, v: Set<String>?): Editor { changes[k] = v?.toSet(); return this }
         fun remove(k: String): Editor { removed += k; changes.remove(k); return this }
         fun clear(): Editor { clearAll = true; return this }
-        fun apply() { commit() }
+        fun apply() { change(); later(store) }
         fun commit(): Boolean {
-            synchronized(store) {
-                if (clearAll) map.clear()
-                removed.forEach { map.remove(it) }
-                map.putAll(changes)
-                save()
-            }
+            synchronized(store) { change(); pending.remove(store); saveStore(store) }
             return true
+        }
+        private fun change() = synchronized(store) {
+            if (clearAll) map.clear()
+            removed.forEach { map.remove(it) }
+            map.putAll(changes)
         }
     }
 }

@@ -45,7 +45,7 @@ object Clearance {
 
     fun forUrl(url: String): Pass? {
         val h = host(url)
-        val p = byHost[h] ?: prefs?.getString(h, null)?.let { s ->
+        val p = byHost[h] ?: prefs?.getString(h, null)?.let { s -> unseal(s) }?.let { s ->
             runCatching { JSONObject(s).let { Pass(it.getString("c"), it.getString("ua"), it.getLong("at")) } }.getOrNull()
         }?.also { byHost[h] = it }
         return p?.takeIf { System.currentTimeMillis() - it.at < LIFETIME_MS }
@@ -60,7 +60,22 @@ object Clearance {
         val p = Pass(keep.entries.joinToString("; ") { "${it.key}=${it.value}" }, userAgent, System.currentTimeMillis())
         val h = host(url)
         byHost[h] = p
-        runCatching { prefs?.edit()?.putString(h, JSONObject().put("c", p.cookies).put("ua", p.userAgent).put("at", p.at).toString())?.apply() }
+        // A passed site check can hold all of a site's cookies, a private tracker's login among
+        // them: stored sealed with the device's key (kept in memory only if it can't seal).
+        val sealed = seal(JSONObject().put("c", p.cookies).put("ua", p.userAgent).put("at", p.at).toString())
+        runCatching { if (sealed != null) prefs?.edit()?.putString(h, sealed)?.apply() else prefs?.edit()?.remove(h)?.apply() }
+    }
+
+    private const val SEALED = "sealed:"
+
+    private fun seal(json: String): String? =
+        io.github.aeradawn.riptide.PlatformSeal.seal(json.toByteArray())?.let { SEALED + io.github.aeradawn.riptide.Backup.B64.encode(it) }
+
+    /** The stored pass as JSON; passes saved unsealed by earlier betas are dropped. */
+    private fun unseal(stored: String): String? {
+        if (!stored.startsWith(SEALED)) return null
+        val bytes = runCatching { io.github.aeradawn.riptide.Backup.B64.decode(stored.removePrefix(SEALED)) }.getOrNull() ?: return null
+        return io.github.aeradawn.riptide.PlatformSeal.open(bytes)?.decodeToString()
     }
 
     fun forget(url: String) {

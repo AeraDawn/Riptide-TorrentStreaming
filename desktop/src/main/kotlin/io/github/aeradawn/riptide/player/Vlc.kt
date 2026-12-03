@@ -76,6 +76,13 @@ object Vlc {
                 prepare(delayMs = 30_000) // the next player's, once this one is going
                 return ready.second
             }
+            // Made before the subtitle settings changed: of no use now. Free it, and make one
+            // with the new settings for the next player.
+            if (ready != null) {
+                spare = null
+                Thread { runCatching { ready.second.release() } }.start()
+                prepare(delayMs = 30_000)
+            }
         }
         return MediaPlayerFactory(NativeDiscovery(BundledStrategy(), WindowsNativeDiscoveryStrategy()), *opts)
     }

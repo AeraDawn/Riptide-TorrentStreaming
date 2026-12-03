@@ -79,9 +79,8 @@ class TsMuxer(private val dir: File, private val targetSegmentUs: Long = 2_000_0
     private fun emitVideo(p: Packet) {
         if (p.keyframe && (out == null || p.ptsUs - segmentStartUs >= targetSegmentUs)) startSegment(p.ptsUs)
         val o = out ?: return // wait for the first keyframe
-        val aud = byteArrayOf(0, 0, 0, 1, 0x09, 0xF0.toByte())
-        val payload = if (p.keyframe) aud + (videoConfig ?: ByteArray(0)) + p.data else aud + p.data
-        writePes(o, videoPid, 0xE0, payload, p.ptsUs, withPcr = true, randomAccess = p.keyframe, bounded = false)
+        val parts = if (p.keyframe && videoConfig != null) listOf(AUD, videoConfig!!, p.data) else listOf(AUD, p.data)
+        writePes(o, videoPid, 0xE0, parts, p.ptsUs, withPcr = true, randomAccess = p.keyframe, bounded = false)
     }
 
     private fun emitAudio(p: Packet) {
@@ -90,7 +89,7 @@ class TsMuxer(private val dir: File, private val targetSegmentUs: Long = 2_000_0
             segAudioStartUs = p.ptsUs
             if (segmentIndex < 4) onLog?.invoke("Segment $segmentIndex: video starts ${segmentStartUs / 1000} ms, audio ${p.ptsUs / 1000} ms")
         }
-        writePes(o, audioPid, 0xC0, p.data, p.ptsUs, withPcr = false, randomAccess = false, bounded = true)
+        writePes(o, audioPid, 0xC0, listOf(p.data), p.ptsUs, withPcr = false, randomAccess = false, bounded = true)
     }
 
     @Synchronized
@@ -140,14 +139,24 @@ class TsMuxer(private val dir: File, private val targetSegmentUs: Long = 2_000_0
         return c
     }
 
+    /** H.264 access unit delimiter, before each frame. */
+    private val AUD = byteArrayOf(0, 0, 0, 1, 0x09, 0xF0.toByte())
+
+    /**
+     * Packs one PES packet into 188-byte TS packets. The payload comes in [parts] (delimiter,
+     * stream config, frame) and is copied once, straight into the TS packets: joining the parts
+     * and then copying them behind a header copied each video frame (up to a few hundred KB)
+     * three times.
+     */
     private fun writePes(
-        o: OutputStream, pid: Int, streamId: Int, payload: ByteArray, ptsUs: Long,
+        o: OutputStream, pid: Int, streamId: Int, parts: List<ByteArray>, ptsUs: Long,
         withPcr: Boolean, randomAccess: Boolean, bounded: Boolean,
     ) {
         val pts = ptsUs * 90 / 1000 + 90_000 // 90 kHz, offset by 1s so it never goes negative
         val headerLen = 14
-        val pesLength = if (bounded) (payload.size + 8).coerceAtMost(0xFFFF) else 0
-        val pes = ByteArray(headerLen + payload.size)
+        val payloadSize = parts.sumOf { it.size }
+        val pesLength = if (bounded) (payloadSize + 8).coerceAtMost(0xFFFF) else 0
+        val pes = ByteArray(headerLen)
         pes[0] = 0; pes[1] = 0; pes[2] = 1; pes[3] = streamId.toByte()
         pes[4] = (pesLength shr 8).toByte(); pes[5] = pesLength.toByte()
         pes[6] = 0x80.toByte()          // marker bits
@@ -158,16 +167,19 @@ class TsMuxer(private val dir: File, private val targetSegmentUs: Long = 2_000_0
         pes[11] = (((pts shr 14).toInt() and 0xFE) or 1).toByte()
         pes[12] = (pts shr 7).toByte()
         pes[13] = (((pts shl 1).toInt() and 0xFE) or 1).toByte()
-        System.arraycopy(payload, 0, pes, headerLen, payload.size)
+        val sources = listOf(pes) + parts
+        val total = headerLen + payloadSize
 
         var offset = 0
         var first = true
         val packet = ByteArray(188)
-        while (offset < pes.size) {
+        var src = 0      // which of [sources] the next byte comes from
+        var srcPos = 0   // and where in it
+        while (offset < total) {
             val pcr = first && withPcr
             val ra = first && randomAccess
             val minAf = if (pcr || ra) 2 + (if (pcr) 6 else 0) else 0
-            val remaining = pes.size - offset
+            val remaining = total - offset
             val payloadLen = minOf(remaining, 184 - minAf)
             val afTotal = 184 - payloadLen
 
@@ -192,7 +204,14 @@ class TsMuxer(private val dir: File, private val targetSegmentUs: Long = 2_000_0
                     while (i < 4 + afTotal) packet[i++] = 0xFF.toByte()
                 }
             }
-            System.arraycopy(pes, offset, packet, i, payloadLen)
+            var need = payloadLen
+            while (need > 0) {
+                val from = sources[src]
+                val n = minOf(need, from.size - srcPos)
+                System.arraycopy(from, srcPos, packet, i, n)
+                i += n; need -= n; srcPos += n
+                if (srcPos == from.size) { src++; srcPos = 0 }
+            }
             o.write(packet)
             offset += payloadLen
             first = false

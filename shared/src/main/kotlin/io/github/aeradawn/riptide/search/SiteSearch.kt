@@ -134,6 +134,7 @@ object SiteSearch {
         repeat(6) {
             target = safeUrl(target)
             val c = URL(target).openConnection() as HttpURLConnection
+            val tracked = OpenRequests.current.get()?.also { it.add(c) }
             c.instanceFollowRedirects = false
             c.connectTimeout = 12_000
             c.readTimeout = 20_000
@@ -193,6 +194,7 @@ object SiteSearch {
                 return Fetched(code, body, target, c.contentType, received.entries.joinToString("; ") { "${it.key}=${it.value}" })
             } finally {
                 c.disconnect()
+                tracked?.remove(c)
             }
         }
         throw IllegalStateException("Too many redirects")

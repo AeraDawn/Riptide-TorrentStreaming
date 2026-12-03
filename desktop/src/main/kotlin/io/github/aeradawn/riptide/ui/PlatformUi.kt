@@ -227,15 +227,17 @@ internal fun CheckBrowser(url: String, siteName: String, onPassed: () -> Unit, o
         status = "A window opened at $siteName. Complete the check there; it closes by itself when it's done."
         var sawCheck = false
         val began = System.currentTimeMillis()
+        var last = ""
         while (true) {
             kotlinx.coroutines.delay(800)
             val done = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
                     runCatching { c.closeExtraTabs() } // pop-ups the site opened
                     val tab = c.firstTab() ?: return@runCatching false
-                    val ready = c.eval(tab.second, "document.readyState") as? String
-                    if (ready != "complete") return@runCatching false
-                    val html = (c.eval(tab.second, "document.documentElement ? document.documentElement.outerHTML : ''") as? String).orEmpty()
+                    // The page is only copied over when it changed ("=": same as last time).
+                    val got = (c.eval(tab.second, "(function(){if(document.readyState!='complete'||!document.documentElement)return '';var h=document.documentElement.outerHTML;if(window.__riptideLen===h.length)return '=';window.__riptideLen=h.length;return h;})()") as? String).orEmpty()
+                    if (got.isEmpty()) return@runCatching false
+                    val html = if (got == "=") last else got.also { last = it }
                     if (io.github.aeradawn.riptide.search.BotCheck.isBlock(html)) {
                         status = "$siteName blocks this connection (“you have been blocked”). There's no check to pass: try another of its addresses, or another network."
                         return@runCatching false

@@ -161,7 +161,26 @@ class LibraryDao(private val file: File) {
     suspend fun touchTorrent(hash: String, now: Long) = edit { torrents.value = torrents.value.map { if (it.infoHash == hash) it.copy(lastPlayedAt = now) else it } }
 
     // ---------- persistence ----------
-    private fun <T> edit(block: () -> T): T = synchronized(lock) { block().also { save() } }
+    private fun <T> edit(block: () -> T): T = synchronized(lock) {
+        block().also { if (batching > 0) dirty = true else save() }
+    }
+
+    // Changes made inside [batch] are written once at its end: each save rewrites the whole
+    // library file (with an fsync), so marking a season watched wrote it once per episode.
+    private var batching = 0
+    private var dirty = false
+
+    suspend fun <T> batch(block: suspend () -> T): T {
+        synchronized(lock) { batching++ }
+        try {
+            return block()
+        } finally {
+            synchronized(lock) {
+                batching--
+                if (batching == 0 && dirty) { dirty = false; save() }
+            }
+        }
+    }
 
     private fun save() {
         val o = JSONObject()
@@ -241,3 +260,6 @@ private fun torrentFrom(j: JSONObject) = TorrentEntity(
 
 /** The library store on Windows: a JSON file in the app's data folder. */
 internal fun openLibraryDao(): LibraryDao = LibraryDao(java.io.File(Platform.dataDir, "library.json"))
+
+/** Several library changes as one write. */
+internal suspend fun <T> libraryBatch(block: suspend () -> T): T = Library.dao.batch(block)

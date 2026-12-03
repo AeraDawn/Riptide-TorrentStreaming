@@ -9,6 +9,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.withTransaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -219,8 +220,16 @@ val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
 }
 
 /** The library store on Android: a Room database. */
+private lateinit var libraryDb: LibraryDb
+
 internal fun openLibraryDao(): LibraryDao = androidx.room.Room.databaseBuilder(Platform.context, LibraryDb::class.java, "library.db")
     .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-    .fallbackToDestructiveMigration()
+    // Only a downgrade (an older beta installed over a newer one) may start the library over.
+    // A missing upgrade migration must fail loudly in testing, never wipe someone's library.
+    .fallbackToDestructiveMigrationOnDowngrade()
     .build()
+    .also { libraryDb = it }
     .dao()
+
+/** Several library changes as one: all or none of them happen, in a single write. */
+internal suspend fun <T> libraryBatch(block: suspend () -> T): T = libraryDb.withTransaction(block)

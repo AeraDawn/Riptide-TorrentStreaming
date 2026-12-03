@@ -135,9 +135,9 @@ private fun LibraryScreenContent(
     bottomInset: androidx.compose.ui.unit.Dp,
     sections: (@Composable () -> Unit)? = null,
 ) {
-    val media by remember { Library.dao.allMedia() }.collectAsState(initial = null)
-    val allVideos by remember { Library.dao.allVideos() }.collectAsState(initial = emptyList())
-    val allTorrents by remember { Library.dao.allTorrents() }.collectAsState(initial = emptyList())
+    val media by Library.media.collectAsState()
+    val allVideos by Library.videos.collectAsState()
+    val allTorrents by Library.torrents.collectAsState()
     // Episodes in several torrents count once.
     val videos = remember(allVideos, allTorrents) { io.github.aeradawn.riptide.Duplicates.visible(allVideos, allTorrents) }
     val matching by Library.matching.collectAsState()

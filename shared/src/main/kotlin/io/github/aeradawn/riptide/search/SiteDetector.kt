@@ -25,6 +25,12 @@ import java.net.URLEncoder
  */
 internal object SiteDetector {
 
+    // Pages are matched against dozens of patterns, many per link or form: each is compiled
+    // once and kept, instead of on every call.
+    private val compiled = java.util.concurrent.ConcurrentHashMap<Pair<String, Set<RegexOption>>, Regex>()
+    private fun re(pattern: String, vararg options: RegexOption): Regex =
+        compiled.getOrPut(pattern to options.toSet()) { Regex(pattern, options.toSet()) }
+
     private class Lead(val site: Site, val score: Int, val why: String)
     private class Outcome(val results: Int, val relevant: Int, val error: Throwable?)
 
@@ -58,12 +64,12 @@ internal object SiteDetector {
         // "squid game season 1 <your words>" for ever after.
         if (testWord.isNotBlank()) {
             fun has(v: String) = runCatching { java.net.URLDecoder.decode(v, "UTF-8") }.getOrDefault(v).contains(testWord, ignoreCase = true)
-            Regex("([?&;][^=&;#]+=)([^&;#]*)").findAll(url).firstOrNull { has(it.groupValues[2]) }?.let { m ->
+            re("([?&;][^=&;#]+=)([^&;#]*)").findAll(url).firstOrNull { has(it.groupValues[2]) }?.let { m ->
                 return url.replaceRange(m.groups[2]!!.range, "{query}")
             }
             val q = url.indexOfAny(charArrayOf('?', '#')).let { if (it < 0) url.length else it }
             val start = url.indexOf("://").let { if (it < 0) 0 else url.indexOf('/', it + 3).coerceAtLeast(0) }
-            Regex("/([^/]+)").findAll(url.substring(0, q), start).firstOrNull { has(it.groupValues[1]) }?.let { m ->
+            re("/([^/]+)").findAll(url.substring(0, q), start).firstOrNull { has(it.groupValues[1]) }?.let { m ->
                 return url.replaceRange(m.groups[1]!!.range, "{query}")
             }
         }
@@ -71,15 +77,15 @@ internal object SiteDetector {
             if (w.isNotBlank() && url.contains(w)) return url.replace(w, "{query}")
         }
         for (p in QUERY_PARAMS) {
-            val r = Regex("([?&;]${Regex.escape(p)}=)[^&;#]*", RegexOption.IGNORE_CASE)
+            val r = re("([?&;]${Regex.escape(p)}=)[^&;#]*", RegexOption.IGNORE_CASE)
             if (r.containsMatchIn(url)) return r.replaceFirst(url, "$1{query}")
         }
         return null
     }
 
     private fun attr(tag: String, name: String): String? =
-        Regex("""\b$name\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)?.let(SiteSearch::unescape)
-            ?: Regex("""\b$name\s*=\s*([^\s"'>]+)""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)?.let(SiteSearch::unescape)
+        re("""\b$name\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)?.let(SiteSearch::unescape)
+            ?: re("""\b$name\s*=\s*([^\s"'>]+)""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)?.let(SiteSearch::unescape)
 
     private fun abs(base: String, href: String): String? = runCatching { URL(URL(base), href.trim()).toString() }.getOrNull()
 
@@ -87,11 +93,11 @@ internal object SiteDetector {
 
     /** Very little readable text but plenty of script: the page is filled in by JavaScript. */
     private fun scripted(html: String): Boolean {
-        val scripts = Regex("<script", RegexOption.IGNORE_CASE).findAll(html).count()
-        val text = html.replace(Regex("(?s)<script.*?</script>|<style.*?</style>|<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
-        val links = Regex("<a\\b", RegexOption.IGNORE_CASE).findAll(html).count()
+        val scripts = re("<script", RegexOption.IGNORE_CASE).findAll(html).count()
+        val text = html.replace(re("(?s)<script.*?</script>|<style.*?</style>|<[^>]+>"), " ").replace(re("\\s+"), " ").trim()
+        val links = re("<a\\b", RegexOption.IGNORE_CASE).findAll(html).count()
         return scripts > 0 && (text.length < 600 || links < 5) ||
-            Regex("<div id=[\"'](root|app|__next|__nuxt)[\"']>\\s*</div>", RegexOption.IGNORE_CASE).containsMatchIn(html)
+            re("<div id=[\"'](root|app|__next|__nuxt)[\"']>\\s*</div>", RegexOption.IGNORE_CASE).containsMatchIn(html)
     }
 
     private fun relevant(title: String, words: List<String>) = words.any { title.lowercase().contains(it) }
@@ -109,21 +115,21 @@ internal object SiteDetector {
         SiteSearch.lastRenderRequests.clear()
         val id = java.util.UUID.randomUUID().toString().take(8)
         val raw = address.trim().let { if (it.startsWith("http")) it else "https://$it" }.substringBefore('#')
-        val words = testWord.lowercase().split(Regex("\\W+")).filter { it.length >= 2 }.ifEmpty { listOf(testWord.lowercase()) }
+        val words = testWord.lowercase().split(re("\\W+")).filter { it.length >= 2 }.ifEmpty { listOf(testWord.lowercase()) }
 
         // 0. A pasted results address ("…/search?q=ubuntu") already says how to search.
         // Only the part after '?' (a word in the site's own name or path isn't a search).
         raw.substringAfter('?', "").takeIf { it.isNotEmpty() }?.let { q -> templated("?$q", testWord) }?.let { raw.substringBefore('?') + it }
             ?.takeIf { it != raw && "{query}" in it }?.let {
-            leads += Lead(Site(id, "", if (Regex("(?i)rss|feed|xml|torznab").containsMatchIn(it)) "RSS" else "PAGE", it), 120, "the address you gave")
+            leads += Lead(Site(id, "", if (re("(?i)rss|feed|xml|torznab").containsMatchIn(it)) "RSS" else "PAGE", it), 120, "the address you gave")
         }
 
         // 0b. A pasted feed (private trackers give one with your key): Torznab APIs take
         // t=search&q=…; plain RSS feeds may accept q=, and can always be searched by name.
-        if (Regex("(?i)rss|feed|\\.xml|torznab|/api\\b|passkey|apikey|rsskey|torrent_pass|authkey").containsMatchIn(raw)) {
+        if (re("(?i)rss|feed|\\.xml|torznab|/api\\b|passkey|apikey|rsskey|torrent_pass|authkey").containsMatchIn(raw)) {
             val sep = if ('?' in raw) "&" else "?"
-            if (Regex("(?i)/api\\b|torznab").containsMatchIn(raw)) {
-                val base0 = raw.replace(Regex("([?&])(t|q)=[^&]*"), "$1").replace(Regex("[?&]+$"), "").replace("?&", "?")
+            if (re("(?i)/api\\b|torznab").containsMatchIn(raw)) {
+                val base0 = raw.replace(re("([?&])(t|q)=[^&]*"), "$1").replace(re("[?&]+$"), "").replace("?&", "?")
                 leads += Lead(Site(id, "", "RSS", base0 + (if ('?' in base0) "&" else "?") + "t=search&q={query}"), 130, "the Torznab feed you gave")
             }
             leads += Lead(Site(id, "", "RSS", raw + sep + "q={query}"), 115, "the feed you gave")
@@ -143,7 +149,7 @@ internal object SiteDetector {
 
         if (BotCheck.isCheck(html)) log += "The site shows a bot check (Cloudflare or similar) that couldn't be passed automatically. " +
             "Use “Log in here”, complete the check in the page that opens, then try again."
-        if (Regex("(?i)<input[^>]+type=[\"']?password").containsMatchIn(html)) {
+        if (re("(?i)<input[^>]+type=[\"']?password").containsMatchIn(html)) {
             log += if (cookie.isBlank()) "The site shows a login form: for a private site, add your cookie (or use “Log in here”) first."
             else "The site still shows a login form, so the cookie may not be valid any more. Get a fresh one (“Log in here”)."
         }
@@ -160,12 +166,12 @@ internal object SiteDetector {
 
         // 2. What the page itself offers.
         fun discover(page: String, pageUrl: String, bonus: Int) {
-            val links = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(page).map { it.value }.toList()
+            val links = re("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(page).map { it.value }.toList()
             links.filter { attr(it, "type")?.contains("opensearchdescription") == true }.mapNotNull { attr(it, "href") }.forEach { href ->
                 runCatching {
                     val xml = SiteSearch.fetchFull(abs(pageUrl, href)!!, cookie).text
-                    Regex("<Url\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(xml).forEach { u ->
-                        val tpl = attr(u.value, "template")?.replace("{searchTerms}", "{query}")?.replace(Regex("\\{[a-zA-Z:]+\\?}"), "") ?: return@forEach
+                    re("<Url\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(xml).forEach { u ->
+                        val tpl = attr(u.value, "template")?.replace("{searchTerms}", "{query}")?.replace(re("\\{[a-zA-Z:]+\\?}"), "") ?: return@forEach
                         val type = attr(u.value, "type").orEmpty()
                         if ("{query}" in tpl) leads += Lead(
                             Site(id, name, if ("rss" in type || "atom" in type || "x-bittorrent" in type) "RSS" else "PAGE", abs(pageUrl, tpl) ?: tpl),
@@ -185,10 +191,10 @@ internal object SiteDetector {
                         leads += Lead(Site(id, name, "RSS", u + (if ('?' in u) "&" else "?") + "search={query}"), 38 + bonus, "the site's RSS feed")
                     }
             }
-            Regex("<form\\b[^>]*>(.*?)</form>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).findAll(page).forEach { f ->
+            re("<form\\b[^>]*>(.*?)</form>", RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL).findAll(page).forEach { f ->
                 val tag = f.value.substringBefore('>')
                 if (attr(tag, "method")?.equals("post", true) == true) return@forEach
-                val inputs = Regex("<(input|select)\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(f.groupValues[1]).map { it.value }.toList()
+                val inputs = re("<(input|select)\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(f.groupValues[1]).map { it.value }.toList()
                 val field = inputs.firstOrNull { (attr(it, "type") ?: "text").lowercase() in setOf("search", "text") && attr(it, "name") != null && !it.startsWith("<select", true) }
                     ?: return@forEach
                 val fieldName = attr(field, "name")!!
@@ -196,24 +202,24 @@ internal object SiteDetector {
                 val action = (abs(pageUrl, attr(tag, "action")?.ifBlank { null } ?: pageUrl) ?: return@forEach).substringBefore('#')
                 val extras = inputs.filter { (attr(it, "type")?.lowercase() == "hidden") && attr(it, "name") != null && attr(it, "name") != fieldName }
                     .joinToString("") { "&" + attr(it, "name") + "=" + URLEncoder.encode(attr(it, "value").orEmpty(), "UTF-8") }
-                val looksSearch = Regex("(?i)search|query|find|torrent|browse").containsMatchIn(tag + field) || fieldName.lowercase() in QUERY_PARAMS.map { it.lowercase() }
+                val looksSearch = re("(?i)search|query|find|torrent|browse").containsMatchIn(tag + field) || fieldName.lowercase() in QUERY_PARAMS.map { it.lowercase() }
                 leads += Lead(
                     Site(id, name, "PAGE", action.substringBefore('?') + "?" + (action.substringAfter('?', "").let { if (it.isBlank()) "" else "$it&" }) + "$fieldName={query}$extras"),
                     (if (looksSearch) 85 else 60) + bonus, "a search box",
                 )
             }
             // Links that already carry a search word, e.g. /browse.php?search=… or ?cat=1&q=…
-            Regex("<a\\b[^>]*\\bhref\\s*=\\s*[\"']([^\"'#]+\\?[^\"'#]+)[\"']", RegexOption.IGNORE_CASE).findAll(page).map { it.groupValues[1] }
+            re("<a\\b[^>]*\\bhref\\s*=\\s*[\"']([^\"'#]+\\?[^\"'#]+)[\"']", RegexOption.IGNORE_CASE).findAll(page).map { it.groupValues[1] }
                 .mapNotNull { href -> abs(pageUrl, SiteSearch.unescape(href)) }
-                .filter { u -> QUERY_PARAMS.any { p -> Regex("[?&;]${Regex.escape(p)}=", RegexOption.IGNORE_CASE).containsMatchIn(u) } }
-                .mapNotNull { u -> templated(u, "\u0000")?.let { it.replace(Regex("([?&;])(page|p|start|offset)=\\d+"), "$1") } }
+                .filter { u -> QUERY_PARAMS.any { p -> re("[?&;]${Regex.escape(p)}=", RegexOption.IGNORE_CASE).containsMatchIn(u) } }
+                .mapNotNull { u -> templated(u, "\u0000")?.let { it.replace(re("([?&;])(page|p|start|offset)=\\d+"), "$1") } }
                 .distinct().take(6).forEach { leads += Lead(Site(id, name, "PAGE", it), 70 + bonus, "a search link on the site") }
         }
         discover(html, base, 0)
 
         // 3. The site's own Search / Browse / Torrents pages, for their search boxes.
-        Regex("<a\\b[^>]*\\bhref\\s*=\\s*[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).findAll(html)
-            .filter { m -> Regex("(?i)\\b(search|browse|torrents?|advanced search)\\b").containsMatchIn(m.groupValues[2].replace(Regex("<[^>]+>"), " ") + " " + m.groupValues[1]) }
+        re("<a\\b[^>]*\\bhref\\s*=\\s*[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL).findAll(html)
+            .filter { m -> re("(?i)\\b(search|browse|torrents?|advanced search)\\b").containsMatchIn(m.groupValues[2].replace(re("<[^>]+>"), " ") + " " + m.groupValues[1]) }
             .mapNotNull { abs(base, SiteSearch.unescape(it.groupValues[1])) }
             .filter { it.startsWith(origin) && it.substringBefore('#') != base }
             .distinct().take(2).toList()
@@ -224,13 +230,13 @@ internal object SiteDetector {
             }
 
         // 4. Search APIs named in the site's scripts (pages built by JavaScript).
-        val scripts = Regex("<script\\b[^>]*\\bsrc\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).findAll(html)
+        val scripts = re("<script\\b[^>]*\\bsrc\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).findAll(html)
             .mapNotNull { abs(base, SiteSearch.unescape(it.groupValues[1])) }.filter { it.startsWith(origin) || "/static/" in it || "/assets/" in it }.take(6).toList()
         val code = buildString {
             append(html)
             scripts.forEach { src -> runCatching { append('\n').append(SiteSearch.fetchFull(src, cookie, useBrowser = false).text.take(800_000)) } }
         }
-        val pathHits = Regex("[\"'`]((?:https?:)?//[^\"'`\\s]+|/?[A-Za-z0-9_./-]*)\\?([A-Za-z_]+)=", RegexOption.IGNORE_CASE).findAll(code)
+        val pathHits = re("[\"'`]((?:https?:)?//[^\"'`\\s]+|/?[A-Za-z0-9_./-]*)\\?([A-Za-z_]+)=", RegexOption.IGNORE_CASE).findAll(code)
             .filter { it.groupValues[2].lowercase() in QUERY_PARAMS.map(String::lowercase) }
             .map { it.groupValues[1] to it.groupValues[2] }
             .filter { (p, _) -> p.isNotBlank() && !p.endsWith(".js") && !p.endsWith(".css") }
@@ -296,8 +302,8 @@ internal object SiteDetector {
                 if (!onSite(u) || enc.none { it in u }) continue
                 val tpl = templated(u, testWord) ?: continue
                 val type = when {
-                    Regex("(?i)rss|feed|\\.xml|torznab").containsMatchIn(tpl.substringBefore('?')) -> "RSS"
-                    Regex("(?i)/api/|json|ajax|graphql|/v\\d/").containsMatchIn(tpl) -> "JSON"
+                    re("(?i)rss|feed|\\.xml|torznab").containsMatchIn(tpl.substringBefore('?')) -> "RSS"
+                    re("(?i)/api/|json|ajax|graphql|/v\\d/").containsMatchIn(tpl) -> "JSON"
                     else -> "JSON"
                 }
                 for (t in listOf(type, "PAGE")) if (seen.add(t + tpl)) {
