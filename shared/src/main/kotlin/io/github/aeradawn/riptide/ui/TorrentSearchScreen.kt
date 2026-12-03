@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,12 +77,30 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
     val adding = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     val added = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
+    // Opened from a show's missing episodes: search for them in several ways and label what each result holds.
+    val target = remember { io.github.aeradawn.riptide.search.EpisodeFinder.claim(initialQuery) }
+    var matches by remember { mutableStateOf<Map<TorrentSearch.Result, io.github.aeradawn.riptide.search.EpisodeFinder.Match>>(emptyMap()) }
 
     fun run() {
         if (query.isBlank() || !TorrentSearch.configured) return
         searchJob?.cancel()
-        loading = true; error = null; indexerFilter = null; results = null; progress = 0 to 0
+        loading = true; error = null; indexerFilter = null; results = null; progress = 0 to 0; matches = emptyMap()
         val q = query
+        if (target != null && q == initialQuery) {
+            sort = ResultSort.SEEDERS
+            searchJob = scope.launch {
+                try {
+                    val (rs, ms) = io.github.aeradawn.riptide.search.EpisodeFinder.find(
+                        target,
+                        onPartial = { rs, ms -> scope.launch { results = rs; matches = ms } },
+                        onProgress = { d, t -> scope.launch { progress = d to t } },
+                    )
+                    results = rs; matches = ms
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (results.isNullOrEmpty()) error = e.message ?: e.toString() }
+                loading = false
+            }
+            return
+        }
         searchJob = scope.launch {
             // Results show as each site answers; the rest keep arriving below.
             try {
@@ -104,6 +123,13 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                 Spacer(Modifier.width(12.dp))
                 Text("Find torrents", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 CircleIconButton(Icons.Rounded.Settings, "Search settings", onClick = onOpenSettings)
+            }
+            if (target != null && query == initialQuery) {
+                Text(
+                    "Looking for ${target.show} · ${target.label}. Searching several ways; results holding what's missing come first.",
+                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp),
+                )
             }
             if (!TorrentSearch.configured) {
                 Column(Modifier.padding(20.dp).widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -179,7 +205,8 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                     else -> {
                         val shown = res.filter { indexerFilter == null || it.indexer == indexerFilter }.let { l ->
                             when (sort) {
-                                ResultSort.SEEDERS -> l.sortedByDescending { it.seeders }
+                                // When finding missing episodes, the ones that hold some come first.
+                                ResultSort.SEEDERS -> l.sortedWith(compareByDescending<TorrentSearch.Result> { if (matches.isEmpty()) 0 else if (it in matches) 1 else 0 }.thenByDescending { it.seeders })
                                 ResultSort.SIZE -> l.sortedByDescending { it.size }
                                 ResultSort.SMALL -> l.sortedBy { it.size }
                                 ResultSort.NEWEST -> l.sortedByDescending { it.published.orEmpty() }
@@ -195,7 +222,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                                 }
                             }
                             itemsIndexed(shown, key = { i, r -> "${r.indexer}:${r.title}:${r.magnet?.hashCode() ?: i}" }) { i, r ->
-                                ResultRow(r, "${r.indexer}:${r.title}" in adding, "${r.indexer}:${r.title}" in added, Modifier.entrance(i)) {
+                                ResultRow(r, "${r.indexer}:${r.title}" in adding, "${r.indexer}:${r.title}" in added, Modifier.entrance(i), matches[r]?.label, target != null && matches.isNotEmpty() && r !in matches) {
                                     val key = "${r.indexer}:${r.title}"
                                     if (key in adding || key in added) return@ResultRow
                                     adding += key
@@ -214,9 +241,10 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
 }
 
 @Composable
-private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, modifier: Modifier, onAdd: () -> Unit) {
+private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, modifier: Modifier, holds: String? = null, unrelated: Boolean = false, onAdd: () -> Unit) {
     Row(
         modifier
+            .graphicsLayer { alpha = if (unrelated) 0.55f else 1f }
             .fillMaxWidth()
             .clip(RoundedCornerShape(r(18)))
             .background(Palette.Night)
@@ -227,6 +255,7 @@ private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, mod
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            holds?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Palette.Mint) }
             Text(r.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(r.indexer, style = MaterialTheme.typography.labelMedium, color = Palette.Coral, maxLines = 1)

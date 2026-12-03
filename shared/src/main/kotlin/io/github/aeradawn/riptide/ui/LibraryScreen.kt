@@ -146,7 +146,7 @@ private fun LibraryScreenContent(
     var chosenKind by rememberSaveable { mutableStateOf("ALL") }
     val kind = when (mode) { LibraryMode.SHOWS -> Kind.SHOW; LibraryMode.MOVIES -> Kind.MOVIE; LibraryMode.ANIME -> "ALL"; else -> chosenKind }
     // With the Anime tab on, anime lives there and not under Shows or Movies.
-    val animeTab = settings.animeCategory || settings.combinedLibrary
+    val animeTab = settings.animeCategory
     val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     if (mode == LibraryMode.SEARCH) {
         androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }

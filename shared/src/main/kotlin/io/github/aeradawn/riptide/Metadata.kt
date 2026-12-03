@@ -29,7 +29,7 @@ object Metadata {
         val rank: Double,
     )
 
-    data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val stillUrl: String?)
+    data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val stillUrl: String?, val released: String? = null)
 
     data class Details(
         val id: String,
@@ -180,6 +180,7 @@ object Metadata {
                 title = v.str("name") ?: v.str("title") ?: "Episode $ep",
                 overview = v.str("overview") ?: v.str("description"),
                 stillUrl = v.str("thumbnail"),
+                released = v.str("released") ?: v.str("firstAired"),
             )
         }
         Details(

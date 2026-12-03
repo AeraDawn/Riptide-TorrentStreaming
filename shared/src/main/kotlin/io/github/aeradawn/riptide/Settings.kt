@@ -73,6 +73,8 @@ data class AppSettings(
     val showRatings: Boolean = true,
     /** Show pages with several seasons: LIST (season cards) or TABS (chips above the episodes). */
     val seasonStyle: String = "LIST",
+    /** Show pages list the episodes and seasons no torrent has, and ones still to air, greyed out. */
+    val showMissingEpisodes: Boolean = true,
     /** The player's look (ui/Looks.kt PlayerLook as JSON; empty = Modern). */
     val playerLook: String = "",
     /** The home screen's look (ui/Looks.kt HomeLook as JSON; empty = from the older poster settings). */
@@ -290,7 +292,7 @@ data class AppSettings(
         put("searchDisabled", searchDisabled); put("searchVideoOnly", searchVideoOnly); put("searchMinSeeders", searchMinSeeders)
         put("searchSites", searchSites)
         put("gridSize", gridSize); put("showContinueWatching", showContinueWatching)
-        put("showRatings", showRatings); put("seasonStyle", seasonStyle)
+        put("showRatings", showRatings); put("seasonStyle", seasonStyle); put("showMissingEpisodes", showMissingEpisodes)
         put("playerLook", playerLook); put("homeLook", homeLook)
         put("partialPieces", partialPieces); put("rememberPeers", rememberPeers); put("prepareAhead", prepareAhead); put("prepareCount", prepareCount)
         put("combinedLibrary", combinedLibrary)
@@ -363,6 +365,7 @@ data class AppSettings(
                 showContinueWatching = j.optBoolean("showContinueWatching", d.showContinueWatching),
                 showRatings = j.optBoolean("showRatings", d.showRatings),
                 seasonStyle = j.optString("seasonStyle", d.seasonStyle),
+                showMissingEpisodes = j.optBoolean("showMissingEpisodes", d.showMissingEpisodes),
                 playerLook = j.optString("playerLook", d.playerLook),
                 partialPieces = j.optBoolean("partialPieces", d.partialPieces),
                 rememberPeers = j.optBoolean("rememberPeers", d.rememberPeers),

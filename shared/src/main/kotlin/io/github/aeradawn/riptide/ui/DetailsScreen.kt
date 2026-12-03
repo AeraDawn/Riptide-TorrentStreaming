@@ -5,6 +5,8 @@ import io.github.aeradawn.riptide.Platform
 
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Schedule
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -127,7 +129,33 @@ fun DetailsScreen(
     // Press and hold an episode or season to select; see SelectionBar.
     val selection = rememberSelection<String>()
     fun selectedVideos() = videos.filter { it.key in selection }
-    val seasons = episodes.mapNotNull { it.season }.distinct().sorted()
+    // Episodes no torrent has (and ones still to air), from the show's listing, greyed out.
+    val showMissing = io.github.aeradawn.riptide.Settings.current.showMissingEpisodes
+    var guide by remember(mediaId) { mutableStateOf<List<io.github.aeradawn.riptide.EpisodeGuide.Entry>>(emptyList()) }
+    LaunchedEffect(m.imdbId, m.kind, showMissing) { guide = if (showMissing) io.github.aeradawn.riptide.EpisodeGuide.forMedia(m) else emptyList() }
+    val missing = remember(guide, episodes) {
+        val have = episodes.map { (it.season ?: 1) to it.episode }.toSet()
+        guide.filter { (it.season to it.episode) !in have }
+    }
+    fun missingIn(s: Int?) = missing.filter { it.season == s }
+    /** Open the torrent search for these missing episodes (the ones already aired). */
+    fun findMissing(list: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>) {
+        val aired = list.filter { it.aired }
+        if (aired.isEmpty()) return
+        val t = io.github.aeradawn.riptide.search.EpisodeFinder.Target(
+            titles = listOf(m.title, m.detectedTitle).filter { it.isNotBlank() }.distinct(),
+            wanted = aired.map { it.season to it.episode },
+            absolute = guide.associate { (it.season to it.episode) to it.absolute },
+            anime = m.anime,
+            seasonSizes = guide.groupingBy { it.season }.eachCount(),
+        )
+        onFind(io.github.aeradawn.riptide.search.EpisodeFinder.prepare(t))
+    }
+    fun seasonKeys(sn: Int) = episodes.filter { it.season == sn }.map { it.key } + missingIn(sn).map { it.key }
+    val seasons = (episodes.mapNotNull { it.season } + missing.map { it.season }).distinct().sorted()
+    /** One season's episodes, the ones you have and the missing ones, in order. */
+    fun seasonItems(sn: Int?): List<Any> =
+        (episodes.filter { it.season == sn } + missingIn(sn)).sortedBy { if (it is VideoEntity) it.episode ?: 0 else (it as io.github.aeradawn.riptide.EpisodeGuide.Entry).episode }
     var season by rememberSaveable(mediaId) { mutableStateOf<Int?>(null) }
     // Season list (default) vs tabs; in list mode, which season's episodes are open.
     val seasonList = io.github.aeradawn.riptide.Settings.current.seasonStyle != "TABS"
@@ -136,6 +164,30 @@ fun DetailsScreen(
     BackHandler(enabled = seasonList && openSeason != null) { openSeason = null }
     val upNext = remember(videos) { pickUpNext(m, videos) }
     LaunchedEffect(seasons, upNext) { if (season == null || season !in seasons) season = upNext?.season ?: seasons.firstOrNull() }
+
+    /** One row of a season: an episode you have, or a missing / upcoming one (greyed). */
+    val episodeItem: @Composable (Int, Any) -> Unit = { i, x ->
+        when (x) {
+            is VideoEntity -> EpisodeRow(
+                x, m,
+                preparing = preparing == "${x.infoHash}:${x.fileIndex}",
+                modifier = Modifier.entrance(i),
+                selecting = selection.active,
+                selected = x.key in selection,
+                onLongClick = { selection.toggle(x.key) },
+                onToggleWatched = { scope.launch { Library.setWatched(x, !x.watched) } },
+            ) { selection.click(x.key) { Playback.play(x) } }
+            is io.github.aeradawn.riptide.EpisodeGuide.Entry -> MissingEpisodeRow(
+                x, m,
+                modifier = Modifier.entrance(i),
+                selecting = selection.active,
+                selected = x.key in selection,
+                onLongClick = { selection.toggle(x.key) },
+                onFind = { findMissing(listOf(x)) },
+            ) { selection.click(x.key) { findMissing(listOf(x)) } }
+            else -> {}
+        }
+    }
 
     val listState = rememberLazyListState()
     val heroScroll by remember { derivedStateOf { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 2000 } }
@@ -181,6 +233,7 @@ fun DetailsScreen(
                         Text("“$it”", style = MaterialTheme.typography.titleMedium, fontStyle = FontStyle.Italic, color = Palette.TextDim)
                     }
                     m.overview?.let { ExpandableText(it) }
+                    if (missing.isNotEmpty()) MissingSummary(missing) { findMissing(missing) }
                 }
             }
 
@@ -202,6 +255,8 @@ fun DetailsScreen(
                                     SeasonCard(
                                         season = sn,
                                         episodes = episodes.filter { it.season == sn }.sortedBy { it.episode },
+                                        missing = missingIn(sn),
+                                        onFind = { findMissing(missingIn(sn)) },
                                         media = m,
                                         isUpNext = upNext?.season == sn,
                                         modifier = Modifier.entrance(i),
@@ -209,10 +264,10 @@ fun DetailsScreen(
                                             if (all) scope.launch { Library.setSeasonWatched(m.id, sn, true) } else seasonToClear = sn
                                         },
                                         selecting = selection.active,
-                                        selected = episodes.filter { it.season == sn }.let { l -> l.isNotEmpty() && l.all { it.key in selection } },
-                                        onLongClick = { selection.toggleAll(episodes.filter { it.season == sn }.map { it.key }) },
+                                        selected = seasonKeys(sn).let { l -> l.isNotEmpty() && l.all { it in selection } },
+                                        onLongClick = { selection.toggleAll(seasonKeys(sn)) },
                                     ) {
-                                        if (selection.active) selection.toggleAll(episodes.filter { it.season == sn }.map { it.key }) else openSeason = sn
+                                        if (selection.active) selection.toggleAll(seasonKeys(sn)) else openSeason = sn
                                     }
                                 }
                             }
@@ -223,21 +278,15 @@ fun DetailsScreen(
                                     Spacer(Modifier.width(12.dp))
                                     val list = episodes.filter { it.season == open }
                                     Text("Season $open", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                                    Text("${list.count { it.watched }}/${list.size} watched", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
+                                    if (list.isNotEmpty()) Text("${list.count { it.watched }}/${list.size} watched", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
                                 }
-                                SeasonWatchedButton(episodes.filter { it.season == open }) { all -> scope.launch { Library.setSeasonWatched(m.id, open, all) } }
-                                DownloadGroupButton(episodes.filter { it.season == open }, "season")
-                                EpisodeGrid(episodes.filter { it.season == open }.sortedBy { it.episode }) { i, v ->
-                                    EpisodeRow(
-                                        v, m,
-                                        preparing = preparing == "${v.infoHash}:${v.fileIndex}",
-                                        modifier = Modifier.entrance(i),
-                                        selecting = selection.active,
-                                        selected = v.key in selection,
-                                        onLongClick = { selection.toggle(v.key) },
-                                        onToggleWatched = { scope.launch { Library.setWatched(v, !v.watched) } },
-                                    ) { selection.click(v.key) { Playback.play(v) } }
+                                val owned = episodes.filter { it.season == open }
+                                if (owned.isNotEmpty()) {
+                                    SeasonWatchedButton(owned) { all -> scope.launch { Library.setSeasonWatched(m.id, open, all) } }
+                                    DownloadGroupButton(owned, "season")
                                 }
+                                if (missingIn(open).any { it.aired }) FindMissingButton(missingIn(open)) { findMissing(missingIn(open)) }
+                                EpisodeGrid(seasonItems(open)) { i, x -> episodeItem(i, x) }
                             }
                         }
                     }
@@ -250,7 +299,7 @@ fun DetailsScreen(
                             items(seasons) { s ->
                                 val list = episodes.filter { it.season == s }
                                 val watched = list.count { it.watched }
-                                Chip("Season $s · $watched/${list.size}", selected = s == season) { season = s }
+                                Chip(if (list.isEmpty()) "Season $s · none yet" else "Season $s · $watched/${list.size}", selected = s == season) { season = s }
                             }
                         }
                     }
@@ -271,17 +320,8 @@ fun DetailsScreen(
                                 SeasonWatchedButton(seasonList) { all -> scope.launch { Library.setSeasonWatched(m.id, s, all) } }
                                 DownloadGroupButton(seasonList, "season")
                             }
-                            EpisodeGrid(episodes.filter { it.season == s }.sortedBy { it.episode }) { i, v ->
-                                EpisodeRow(
-                                    v, m,
-                                    preparing = preparing == "${v.infoHash}:${v.fileIndex}",
-                                    modifier = Modifier.entrance(i),
-                                    selecting = selection.active,
-                                    selected = v.key in selection,
-                                    onLongClick = { selection.toggle(v.key) },
-                                    onToggleWatched = { scope.launch { Library.setWatched(v, !v.watched) } },
-                                ) { selection.click(v.key) { Playback.play(v) } }
-                            }
+                            if (missingIn(s).any { it.aired }) FindMissingButton(missingIn(s)) { findMissing(missingIn(s)) }
+                            EpisodeGrid(seasonItems(s)) { i, x -> episodeItem(i, x) }
                         }
                     }
                 }
@@ -399,6 +439,11 @@ fun DetailsScreen(
         SelectionBar(
             selection,
             listOf(
+                *(if (selection.items.any { it.startsWith("missing:") }) arrayOf(SelectionAction("Find torrents") {
+                    val keys = selection.items.toSet()
+                    findMissing(missing.filter { it.key in keys })
+                    selection.clear()
+                }) else emptyArray<SelectionAction>()),
                 SelectionAction("Mark watched") { val v = selectedVideos(); scope.launch { Library.setWatched(v, true) } },
                 SelectionAction("Mark unwatched") { val v = selectedVideos(); scope.launch { Library.setWatched(v, false) } },
                 SelectionAction("Download") { val v = selectedVideos(); scope.launch { io.github.aeradawn.riptide.DownloadPins.download(v) } },
@@ -407,7 +452,7 @@ fun DetailsScreen(
                     confirm = "Removes the selected episodes from your library (and their downloads, when nothing else uses the torrent).",
                 ) { val v = selectedVideos(); scope.launch { Library.removeVideos(v) } },
             ) + io.github.aeradawn.riptide.selftest.selfTestActions({ selectedVideos() }, m.title),
-            onSelectAll = { selection.toggleAll(videos.map { it.key }) },
+            onSelectAll = { selection.toggleAll(videos.map { it.key } + missing.map { it.key }) },
         )
     }
 
@@ -479,7 +524,7 @@ private val edge get() = if (Platform.isDesktop) 32.dp else 20.dp
 
 /** Episodes as a list, or two columns when the window is wide. */
 @Composable
-private fun EpisodeGrid(list: List<VideoEntity>, row: @Composable (Int, VideoEntity) -> Unit) {
+private fun <T> EpisodeGrid(list: List<T>, row: @Composable (Int, T) -> Unit) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth < 860.dp) {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { list.forEachIndexed { i, v -> row(i, v) } }
@@ -746,6 +791,8 @@ private fun SeasonWatchedButton(episodes: List<VideoEntity>, onSet: (Boolean) ->
 private fun SeasonCard(
     season: Int,
     episodes: List<VideoEntity>,
+    missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry> = emptyList(),
+    onFind: () -> Unit = {},
     media: MediaEntity,
     isUpNext: Boolean,
     modifier: Modifier = Modifier,
@@ -756,9 +803,12 @@ private fun SeasonCard(
     onClick: () -> Unit,
 ) {
     val watched = episodes.count { it.watched }
-    val thumb = (episodes.firstOrNull { !it.watched } ?: episodes.firstOrNull())?.stillUrl
+    val thumb = (episodes.firstOrNull { !it.watched } ?: episodes.firstOrNull())?.stillUrl ?: missing.firstOrNull()?.stillUrl
+    // A season none of your torrents have: greyed out.
+    val absent = episodes.isEmpty()
     Row(
         modifier
+            .graphicsLayer { alpha = if (absent && !selected) 0.55f else 1f }
             .fillMaxWidth()
             .clip(RoundedCornerShape(r(18)))
             .background(Palette.Night)
@@ -795,9 +845,16 @@ private fun SeasonCard(
                     }
                 }
             }
+            val gone = missing.count { it.aired }
+            val upcoming = missing.size - gone
             Text(
-                "${episodes.size} episode${if (episodes.size == 1) "" else "s"}" +
-                    if (watched == episodes.size && watched > 0) " · all watched" else if (watched > 0) " · $watched watched" else "",
+                if (absent) listOfNotNull(
+                    gone.takeIf { it > 0 }?.let { "$it episode${if (it == 1) "" else "s"} · not in your torrents" },
+                    upcoming.takeIf { it > 0 }?.let { "$it to air" + (missing.firstOrNull { !it.aired }?.airDate?.let { d -> " from $d" } ?: "") },
+                ).joinToString(" · ")
+                else "${episodes.size} episode${if (episodes.size == 1) "" else "s"}" +
+                    (if (watched == episodes.size && watched > 0) " · all watched" else if (watched > 0) " · $watched watched" else "") +
+                    (if (gone > 0) " · $gone missing" else "") + (if (upcoming > 0) " · $upcoming to air" else ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = Palette.TextDim,
             )
@@ -814,6 +871,14 @@ private fun SeasonCard(
                 }
             }
         }
+        if (missing.any { it.aired } && !selecting) {
+            Icon(
+                Icons.Rounded.TravelExplore,
+                "Find torrents for this season",
+                tint = Palette.Coral,
+                modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable(onClick = onFind),
+            )
+        }
         if (onToggleWatched != null && episodes.isNotEmpty()) {
             val all = episodes.all { it.watched }
             Icon(
@@ -824,5 +889,86 @@ private fun SeasonCard(
             )
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextFaint, modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+
+/** "12 episodes not in your torrents · next: S03E04 airs Mar 3, 2027", with a button to find them. */
+@Composable
+private fun MissingSummary(missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>, onFind: () -> Unit) {
+    val gone = missing.filter { it.aired }
+    val next = missing.filter { !it.aired && it.airsAt != null }.minByOrNull { it.airsAt!! }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            listOfNotNull(
+                gone.size.takeIf { it > 0 }?.let { "$it episode${if (it == 1) "" else "s"} not in your torrents" },
+                next?.let { "next: S%02dE%02d airs %s".format(it.season, it.episode, it.airDate) },
+            ).joinToString(" · ").replaceFirstChar { it.uppercase() },
+            style = MaterialTheme.typography.bodySmall,
+            color = Palette.TextDim,
+        )
+        if (gone.isNotEmpty()) FindMissingButton(gone, onFind)
+    }
+}
+
+@Composable
+private fun FindMissingButton(missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>, onFind: () -> Unit) {
+    val n = missing.count { it.aired }
+    Chip("Find torrents for $n missing episode${if (n == 1) "" else "s"}", selected = false, icon = Icons.Rounded.TravelExplore, onClick = onFind)
+}
+
+/** An episode no torrent has (or one still to air): greyed, with a button to find it. */
+@Composable
+private fun MissingEpisodeRow(
+    e: io.github.aeradawn.riptide.EpisodeGuide.Entry,
+    m: MediaEntity,
+    modifier: Modifier = Modifier,
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    onFind: () -> Unit,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier.fillMaxWidth().bouncyClickable(pressedScale = 0.97f, onLongClick = onLongClick, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(148.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(r(12)))
+                .selectedOutline(selected)
+        ) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.35f }) {
+                PosterImage(m, Modifier.fillMaxSize(), textSize = 11)
+                NetImage(e.stillUrl ?: m.backdropUrl, Modifier.fillMaxSize())
+            }
+            Box(Modifier.fillMaxSize().background(Palette.Scrim.copy(alpha = 0.35f)))
+            Icon(
+                if (e.aired) Icons.Rounded.TravelExplore else Icons.Rounded.Schedule, null,
+                tint = Color.White.copy(alpha = 0.7f),
+                modifier = Modifier.align(Alignment.Center).size(22.dp),
+            )
+            SelectionMark(selecting, selected, Modifier.align(Alignment.TopEnd).padding(6.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f).graphicsLayer { alpha = 0.6f }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("EPISODE ${e.episode}", style = CaptionStyle, color = Palette.TextFaint)
+            Text(e.title, style = MaterialTheme.typography.titleSmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (e.aired) "Not in your torrents" + (e.airDate?.let { " · aired $it" } ?: "") else "Airs ${e.airDate}",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (e.aired) Palette.TextFaint else Palette.Amber,
+            )
+        }
+        if (e.aired && !selecting) {
+            Icon(
+                Icons.Rounded.TravelExplore,
+                "Find torrents for this episode",
+                tint = Palette.Coral,
+                modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable(onClick = onFind),
+            )
+        }
     }
 }

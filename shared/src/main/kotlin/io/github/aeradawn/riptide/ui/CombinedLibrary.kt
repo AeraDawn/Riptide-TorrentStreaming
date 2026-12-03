@@ -8,6 +8,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -27,7 +28,10 @@ internal fun CombinedLibrary(
     onFind: (String) -> Unit,
     bottomInset: androidx.compose.ui.unit.Dp,
 ) {
-    val pages = listOf(LibraryMode.SHOWS to "Shows", LibraryMode.MOVIES to "Movies", LibraryMode.ANIME to "Anime")
+    // Anime gets its own section only with "Anime as its own category" on; otherwise it stays
+    // in Shows and Movies like everything else.
+    val anime = io.github.aeradawn.riptide.Settings.flow.collectAsState().value.animeCategory
+    val pages = listOfNotNull(LibraryMode.SHOWS to "Shows", LibraryMode.MOVIES to "Movies", if (anime) LibraryMode.ANIME to "Anime" else null)
     val pager = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
     HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
