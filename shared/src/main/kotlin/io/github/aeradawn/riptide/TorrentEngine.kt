@@ -224,16 +224,32 @@ object TorrentEngine {
     private fun connectRemembered(th: TorrentHandle, hash: String) {
         val list = PeerMemory.best(hash)
         if (list.isEmpty()) return
-        val ctor = runCatching { Class.forName("org.libtorrent4j.TcpEndpoint").getConstructor(String::class.java, Int::class.javaPrimitiveType) }.getOrNull()
-        val connect = th.javaClass.methods.firstOrNull { it.name == "connectPeer" && it.parameterCount == 1 }
-        if (ctor == null || connect == null) { log("STREAM", "Can't connect remembered peers (libtorrent4j has no connectPeer)"); return }
+        // libtorrent4j's wrapper has no connectPeer in this version; libtorrent's own
+        // torrent_handle.connect_peer is reached through the wrapper's swig() object.
+        val connect: ((String, Int) -> Unit)? = runCatching {
+            val swig = th.javaClass.getMethod("swig").invoke(th)
+            val addrCls = Class.forName("org.libtorrent4j.swig.address")
+            val ecCls = Class.forName("org.libtorrent4j.swig.error_code")
+            val epCls = Class.forName("org.libtorrent4j.swig.tcp_endpoint")
+            val fromString = addrCls.methods.first { it.name == "from_string" && it.parameterCount == 2 }
+            val epCtor = epCls.getConstructor(addrCls, Int::class.javaPrimitiveType)
+            val m = swig.javaClass.methods.filter { it.name == "connect_peer" }.minByOrNull { it.parameterCount } ?: error("no connect_peer")
+            val f: (String, Int) -> Unit = { host, port ->
+                val ec = ecCls.getConstructor().newInstance()
+                val addr = fromString.invoke(null, host, ec)
+                val ep = epCtor.newInstance(addr, port)
+                val extra = m.parameterTypes.drop(1).map { t -> t.getConstructor().newInstance() } // default flags
+                m.invoke(swig, ep, *extra.toTypedArray())
+            }
+            f
+        }.onFailure { log("STREAM", "Can't connect remembered peers: $it") }.getOrNull()
+        if (connect == null) return
         var n = 0
+        var err: Throwable? = null
         for (ep in list) runCatching {
-            val host = ep.substringBeforeLast(':').removePrefix("[").removeSuffix("]")
-            val port = ep.substringAfterLast(':').toInt()
-            connect.invoke(th, ctor.newInstance(host, port)); n++
-        }
-        log("STREAM", "Connecting to $n remembered fast peer${if (n == 1) "" else "s"} for ${hash.take(8)}")
+            connect(ep.substringBeforeLast(':').removePrefix("[").removeSuffix("]"), ep.substringAfterLast(':').toInt()); n++
+        }.onFailure { err = it }
+        log("STREAM", "Connecting to $n remembered fast peer${if (n == 1) "" else "s"} for ${hash.take(8)}" + (err?.let { " (some failed: $it)" } ?: ""))
     }
 
     /** Every few seconds with Verbose log on: what the session and the current stream are doing. */

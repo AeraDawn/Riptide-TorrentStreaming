@@ -255,7 +255,8 @@ fun ProgressLine(progress: Float, modifier: Modifier = Modifier, height: Dp = 3.
 
 @Composable
 fun SectionCaption(text: String, modifier: Modifier = Modifier) {
-    Text(text.uppercase(), style = CaptionStyle, color = Palette.TextFaint, modifier = modifier)
+    // TextDim, not TextFaint: section headings ("Favourites", "Continue watching"…) were hard to read.
+    Text(text.uppercase(), style = CaptionStyle, color = Palette.TextDim, modifier = modifier)
 }
 
 /** Card container used across settings and info blocks. */

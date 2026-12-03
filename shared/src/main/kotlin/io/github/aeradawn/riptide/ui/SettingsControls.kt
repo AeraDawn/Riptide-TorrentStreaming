@@ -1,5 +1,6 @@
 package io.github.aeradawn.riptide.ui
 
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.layout.layout
 
@@ -103,6 +104,35 @@ internal fun Toggle(title: String, subtitle: String?, checked: Boolean, enabled:
                 uncheckedBorderColor = Palette.Haze,
             ),
         )
+        }
+    }
+}
+
+/** A setting with many options: the chosen one on a row, the rest in a dropdown. */
+@Composable
+internal fun Dropdown(title: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(r(14)))
+                .background(Palette.glass(0.05f))
+                .bouncyClickable(pressedScale = 0.98f) { open = true }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(options.firstOrNull { it.first == selected }?.second ?: selected, style = MaterialTheme.typography.bodyLarge, color = Palette.Coral)
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.ArrowDropDown, null, tint = Palette.TextDim)
+        }
+        androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.Dusk) {
+            options.forEach { (key, label) ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(label, color = if (key == selected) Palette.Coral else Palette.Text) },
+                    onClick = { open = false; onSelect(key) },
+                )
+            }
         }
     }
 }

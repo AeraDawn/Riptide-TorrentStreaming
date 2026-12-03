@@ -102,14 +102,18 @@ internal fun AppearanceSettings(d: SettingsDraft) {
         Toggle("Reduce motion", "Turns off drifting backgrounds, slow zooms and fly-in animations.", s.reduceMotion) { preview(s.copy(reduceMotion = it)) }
         Toggle("Animated background", "Moving backdrop behind the screens, in the theme's colours.", s.auroraGlow) { preview(s.copy(auroraGlow = it)) }
         if (s.auroraGlow) {
-            Label("Background")
-            Choice(
+            // The theme's own background shows as "Match theme" (and picking it stores AUTO, so
+            // it follows the theme when the theme changes).
+            val own = Presets[s.themeMode]?.backdrop?.name ?: "AURORA"
+            Dropdown(
+                "Background",
                 listOf(
                     "AUTO" to "Match theme", "AURORA" to "Glow", "AERO" to "Aero sky", "VAPOR" to "Retro grid",
-                    "BOREALIS" to "Northern lights", "ABYSS" to "Deep sea", "MONSOON" to "Rain", "LAVA" to "Lava lamp", "TROPICAL" to "Tropical island", "GALAXY" to "Galaxy",
+                    "BOREALIS" to "Northern lights", "ABYSS" to "Deep sea", "MONSOON" to "Rain", "LAVA" to "Lava lamp",
+                    "TROPICAL" to "Tropical island", "GALAXY" to "Galaxy",
                 ),
-                s.backgroundStyle,
-            ) { preview(s.copy(backgroundStyle = it)) }
+                if (s.backgroundStyle == own) "AUTO" else s.backgroundStyle,
+            ) { preview(s.copy(backgroundStyle = if (it == own) "AUTO" else it)) }
         }
         if (!Platform.isDesktop) Toggle("App icon follows the theme", "The home-screen icon takes the theme's colours after you leave the app. Some launchers move or remove a home-screen shortcut when it changes.", s.iconFollowsTheme) { s = s.copy(iconFollowsTheme = it) }
         Toggle("Opaque buttons", "Solid backgrounds for buttons, chips and search bars, so busy or bright themes don't show through and clash.", s.opaqueButtons) { preview(s.copy(opaqueButtons = it)) }

@@ -875,9 +875,9 @@ private object VerbosePlayerLog : androidx.media3.exoplayer.analytics.AnalyticsL
     override fun onIsPlayingChanged(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, isPlaying: Boolean) = d("playing=$isPlaying ${at(t)}")
     override fun onIsLoadingChanged(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, isLoading: Boolean) = d("loading=$isLoading ${at(t)} buffered=${t.totalBufferedDurationMs}ms")
     override fun onLoadError(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) =
-        d("load error ${at(t)}: $error (canceled=$wasCanceled)")
+        d("load error ${at(t)}: $error (canceled=$wasCanceled)" + traceOf(error))
     override fun onPlayerError(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, error: androidx.media3.common.PlaybackException) =
-        d("player error ${at(t)}: ${error.errorCodeName} ${error.message} cause=${error.cause}")
+        d("player error ${at(t)}: ${error.errorCodeName} ${error.message} cause=${error.cause}" + traceOf(error))
     override fun onVideoDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) =
         d("video decoder $decoderName (${initializationDurationMs}ms)")
     override fun onAudioDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) =
@@ -890,4 +890,12 @@ private object VerbosePlayerLog : androidx.media3.exoplayer.analytics.AnalyticsL
     override fun onAudioUnderrun(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) = d("audio underrun ${at(t)}")
     override fun onPositionDiscontinuity(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) =
         d("jump ${oldPosition.positionMs}→${newPosition.positionMs}ms reason=$reason")
+
+    /** Where an error came from: the innermost cause's first frames (the log had only its name). */
+    private fun traceOf(e: Throwable?): String {
+        var c = e ?: return ""
+        while (c.cause != null && c.cause !== c) c = c.cause!!
+        val frames = c.stackTrace.take(12).joinToString("\n    at ") { it.toString() }
+        return if (frames.isEmpty()) "" else "\n  innermost: $c\n    at $frames"
+    }
 }

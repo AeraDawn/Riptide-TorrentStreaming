@@ -55,7 +55,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TravelExplore
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Settings as CogIcon
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -74,7 +74,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -246,9 +245,33 @@ private fun LibraryScreenContent(
                     if (settings.showDiagnostics) {
                         CircleIconButton(Icons.Rounded.BugReport, "Diagnostics", onClick = onDiagnostics)
                     }
+                    // This page's own view (grid or list, poster size), kept per page, behind a cog.
+                    if (pageView) {
+                        if (settings.showDiagnostics) Spacer(Modifier.width(8.dp))
+                        Box {
+                            var open by remember { mutableStateOf(false) }
+                            CircleIconButton(Icons.Rounded.CogIcon, "View options") { open = true }
+                            androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.Dusk) {
+                                fun keep(key: String, v: String) = viewPrefs.edit().putString("${mode.name}.$key", v).apply()
+                                Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Layout", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        ViewChip("Grid", home.layout != "LIST") { pageLayout = "GRID"; keep("layout", "GRID") }
+                                        ViewChip("List", home.layout == "LIST") { pageLayout = "LIST"; keep("layout", "LIST") }
+                                    }
+                                    Text("Poster size", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf("SMALL" to "S", "MEDIUM" to "M", "LARGE" to "L").forEach { (v, label) ->
+                                            ViewChip(label, home.posterSize == v) { pageSize = v; keep("size", v) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            if (home.header || mode == LibraryMode.SEARCH || sections != null || pageView) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (home.header || mode == LibraryMode.SEARCH || sections != null) item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     if (sections != null) sections() else Text(
                         when (mode) {
@@ -279,21 +302,11 @@ private fun LibraryScreenContent(
                         style = MaterialTheme.typography.bodyMedium,
                         color = Palette.TextDim,
                     )
-                    // This page's own view: grid or list, and poster size (kept per page).
-                    if (pageView) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        fun keep(key: String, v: String) = viewPrefs.edit().putString("${mode.name}.$key", v).apply()
-                        ViewChip("Grid", home.layout != "LIST") { pageLayout = "GRID"; keep("layout", "GRID") }
-                        ViewChip("List", home.layout == "LIST") { pageLayout = "LIST"; keep("layout", "LIST") }
-                        Spacer(Modifier.width(10.dp))
-                        listOf("SMALL" to "S", "MEDIUM" to "M", "LARGE" to "L").forEach { (v, label) ->
-                            ViewChip(label, home.posterSize == v) { pageSize = v; keep("size", v) }
-                        }
-                    }
                 }
             }
             if (mode == LibraryMode.HOME && home.hero && query.isBlank()) hero?.let { h ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    HeroBanner(h, continueWatching.firstOrNull()?.takeIf { it.second.id == h.id }?.first, bleed = if (Platform.isDesktop) 36.dp else 16.dp) { onOpen(h.id) }
+                    HeroBanner(h, continueWatching.firstOrNull()?.takeIf { it.second.id == h.id }?.first) { onOpen(h.id) }
                 }
             }
             if (all.isNotEmpty() && (home.search || mode == LibraryMode.SEARCH)) {
@@ -701,17 +714,13 @@ private fun ListTile(
 
 /** The featured banner: the title you watched last (or added last), wide, with its backdrop. */
 @Composable
-private fun HeroBanner(media: MediaEntity, resume: VideoEntity?, bleed: androidx.compose.ui.unit.Dp, onOpen: () -> Unit) {
-    // A showcase banner runs edge to edge, past the grid's side padding, whatever the layout.
+private fun HeroBanner(media: MediaEntity, resume: VideoEntity?, onOpen: () -> Unit) {
+    // A row of its own, inside the screen's margins, with the app's corner rounding.
     Box(
         Modifier
-            .layout { m, c ->
-                val extra = bleed.roundToPx()
-                val w = c.maxWidth + extra * 2
-                val p = m.measure(c.copy(minWidth = w, maxWidth = w))
-                layout(c.maxWidth, p.height) { p.place(-extra, 0) }
-            }
+            .fillMaxWidth()
             .aspectRatio(if (Platform.isDesktop) 3f else 4f / 3f)
+            .clip(RoundedCornerShape(r(20)))
             .bouncyClickable(pressedScale = 0.98f, onClick = onOpen)
     ) {
         NetImage(media.backdropUrl ?: media.posterUrl, Modifier.fillMaxSize())

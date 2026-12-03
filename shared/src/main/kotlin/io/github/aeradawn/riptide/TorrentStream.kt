@@ -384,9 +384,31 @@ class TorrentStream(
                     val idx = (call(pp, "pieceIndex", "piece_index", "index") as? Number)?.toInt() ?: return@mapNotNull null
                     val raw = call(pp, "blocks")
                     val list: List<Any?> = when (raw) { is Array<*> -> raw.toList(); is Iterable<*> -> raw.toList(); else -> return@mapNotNull null }
-                    idx to BooleanArray(list.size) { b -> list[b]?.let { call(it, "state", "getState") }?.toString()?.contains("FINISHED", true) == true }
-                }.toMap()
+                    idx to BooleanArray(list.size) { b -> finished(list[b]?.let { call(it, "state", "getState", "blockState") }) }
+                }.toMap().also { describe(it, q) }
             } catch (e: Throwable) { fail(e.toString()); null }
+        }
+
+        /** A block's state: an enum or name ("FINISHED") or libtorrent's number (3 = finished). */
+        private fun finished(state: Any?): Boolean = when (state) {
+            null -> false
+            is Number -> state.toInt() == 3
+            else -> state.toString().contains("FINISHED", true) || state.toString() == "3" ||
+                ((runCatching { state.javaClass.getMethod("swig").invoke(state) }.getOrNull() as? Number)?.toInt() == 3)
+        }
+
+        @Volatile private var described = 0
+
+        /** The first few times: what the queue holds, so a log shows whether early reads can work. */
+        private fun describe(map: Map<Int, BooleanArray>, raw: Iterable<*>) {
+            if (described >= 3 || map.isEmpty()) return
+            described++
+            val sample = raw.firstOrNull()?.let { pp -> (call(pp, "blocks") as? Array<*>)?.firstOrNull() ?: (call(pp, "blocks") as? Iterable<*>)?.firstOrNull() }
+            val state = sample?.let { call(it, "state", "getState", "blockState") }
+            TorrentEngine.debug("STREAM") {
+                "download queue: ${map.size} pieces, " + map.entries.take(4).joinToString { (p, b) -> "#$p ${b.count { it }}/${b.size} on disk" } +
+                    " (a block's state reads as ${state?.javaClass?.simpleName}=$state)"
+            }
         }
 
         private fun fail(why: String) {

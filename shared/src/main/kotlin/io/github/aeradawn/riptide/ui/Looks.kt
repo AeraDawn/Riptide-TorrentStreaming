@@ -29,7 +29,8 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
@@ -330,11 +331,8 @@ fun HomeLookPreview(look: HomeLook, modifier: Modifier = Modifier, wide: Boolean
         val corner = u * 2 * look.posterCorners
         Column(Modifier.fillMaxSize().padding(u * 5), verticalArrangement = Arrangement.spacedBy(u * 3)) {
             if (look.header) Box(Modifier.width(u * 45).height(u * 5).clip(RoundedCornerShape(u)).background(Palette.Text.copy(alpha = 0.7f)))
-            // Edge to edge, as in the app (past the side padding).
-            if (look.hero) Box(Modifier.layout { m, c ->
-                val extra = (u * 5).roundToPx(); val w = c.maxWidth + extra * 2
-                val p = m.measure(c.copy(minWidth = w, maxWidth = w)); layout(c.maxWidth, p.height) { p.place(-extra, 0) }
-            }.aspectRatio(if (wide) 3f else 4f / 3f).background(Brush.linearGradient(listOf(Palette.Coral, Palette.Sky)))) {
+            // Its own row, inside the margins, rounded like the app's corners.
+            if (look.hero) Box(Modifier.fillMaxWidth().aspectRatio(if (wide) 3f else 4f / 3f).clip(RoundedCornerShape(r(10) * 0.6f)).background(Brush.linearGradient(listOf(Palette.Coral, Palette.Sky)))) {
                 Box(Modifier.align(Alignment.BottomStart).padding(u * 3).width(u * 30).height(u * 3).clip(RoundedCornerShape(u)).background(Color.White.copy(alpha = 0.85f)))
             }
             if (look.search) Box(Modifier.fillMaxWidth().height(u * 6).clip(RoundedCornerShape(u * 2)).background(dim))
@@ -346,8 +344,10 @@ fun HomeLookPreview(look: HomeLook, modifier: Modifier = Modifier, wide: Boolean
                 Box(Modifier.size(u * 5).clip(CircleShape).background(dim)); Box(Modifier.size(u * 5).clip(CircleShape).background(dim))
             }
             if (look.genres) Row(horizontalArrangement = Arrangement.spacedBy(u * 1.5f)) { repeat(4) { Box(Modifier.width(u * 14).height(u * 3.5f).clip(CircleShape).background(dim)) } }
+            // Clipped: a row given less height than its posters need (near the bottom of the
+            // preview) drew them over the row above.
             val tile: @Composable (Modifier) -> Unit = { m ->
-                Column(m, verticalArrangement = Arrangement.spacedBy(u)) {
+                Column(m.clipToBounds(), verticalArrangement = Arrangement.spacedBy(u)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(corner)).background(poster)) {
                         if (look.badges) Box(Modifier.padding(u).width(u * 6).height(u * 2.5f).clip(RoundedCornerShape(u * 0.6f)).background(Color.Black.copy(alpha = 0.5f)))
                     }
@@ -356,7 +356,7 @@ fun HomeLookPreview(look: HomeLook, modifier: Modifier = Modifier, wide: Boolean
             }
             when (look.layout) {
                 "LIST" -> repeat(6) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u * 3)) {
+                    Row(Modifier.clipToBounds(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u * 3)) {
                         Box(Modifier.width(u * 12).aspectRatio(2f / 3f).clip(RoundedCornerShape(corner)).background(poster))
                         Column(verticalArrangement = Arrangement.spacedBy(u * 1.5f)) {
                             Box(Modifier.width(u * 45).height(u * 2.5f).clip(RoundedCornerShape(u)).background(Palette.Text.copy(alpha = 0.6f)))
@@ -365,13 +365,19 @@ fun HomeLookPreview(look: HomeLook, modifier: Modifier = Modifier, wide: Boolean
                     }
                 }
                 "SHELVES" -> repeat(3) {
-                    Column(verticalArrangement = Arrangement.spacedBy(u * 1.5f)) {
+                    Column(Modifier.clipToBounds(), verticalArrangement = Arrangement.spacedBy(u * 1.5f)) {
                         Box(Modifier.width(u * 22).height(u * 2.5f).clip(RoundedCornerShape(u)).background(Palette.Text.copy(alpha = 0.5f)))
-                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) { repeat(cols + 1) { tile(Modifier.width((full - u * 10) / cols - gap)) } }
+                        // A sideways row: the last poster runs off the edge, cut there.
+                        val w = (full - u * 10 - gap * (cols - 1)) / (cols + 0.4f)
+                        Box(Modifier.fillMaxWidth().clipToBounds()) {
+                            Row(Modifier.wrapContentWidth(Alignment.Start, unbounded = true), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                repeat(cols + 1) { tile(Modifier.width(w)) }
+                            }
+                        }
                     }
                 }
                 else -> repeat(3) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) { repeat(cols) { tile(Modifier.weight(1f)) } }
+                    Row(Modifier.clipToBounds(), horizontalArrangement = Arrangement.spacedBy(gap)) { repeat(cols) { tile(Modifier.weight(1f)) } }
                 }
             }
         }
