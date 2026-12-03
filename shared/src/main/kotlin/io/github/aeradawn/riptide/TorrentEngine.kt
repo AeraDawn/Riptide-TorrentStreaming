@@ -793,7 +793,7 @@ object TorrentEngine {
         if (handle.status().numPeers() < 6) return
         for ((ep, n) in stalled) {
             val host = ep.substringBeforeLast(':').removePrefix("[").removeSuffix("]")
-            if (host.isEmpty() || host in stalledBans || stalledBans.size >= 4) continue
+            if (host.isEmpty() || stalledBans.containsKey(host) || stalledBans.size >= 4) continue
             if (setIpBlocked(host, true)) {
                 stalledBans[host] = System.currentTimeMillis() + 120_000
                 log("STREAM", "Dropped a peer holding $n requested blocks of piece $piece without sending any (${maskIps(host)}); kept away for 2 minutes")
