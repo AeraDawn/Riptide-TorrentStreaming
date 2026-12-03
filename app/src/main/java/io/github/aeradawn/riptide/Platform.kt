@@ -36,6 +36,15 @@ object Platform {
     val dataDir: File get() = context.filesDir
 
     /**
+     * Encrypts a small private file's contents with a key in the Android Keystore (it can't be
+     * copied off the phone); null if the Keystore won't, so the caller doesn't write it out.
+     */
+    fun seal(plain: ByteArray): ByteArray? = KeystoreSeal.seal(plain)
+
+    /** Decrypts what [seal] made; null if it can't be (key reset, damaged file). */
+    fun open(sealed: ByteArray): ByteArray? = KeystoreSeal.open(sealed)
+
+    /**
      * App-private internal storage: libtorrent 2.x memory-maps files while writing, and mmap on
      * Android's shared/external storage (FUSE) can crash the app with SIGBUS.
      */

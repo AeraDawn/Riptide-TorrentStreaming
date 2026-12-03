@@ -121,46 +121,7 @@ fun AddSheet(onDismiss: () -> Unit, onFind: () -> Unit = {}, onOpenTitle: (Long)
                                 Text(s.message, style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        GradientButton("Choose a .torrent file", Modifier.fillMaxWidth(), icon = Icons.Rounded.Description) {
-                            pickTorrents()
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
-                            Text("  or a magnet link  ", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
-                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
-                        }
-                        OutlinedTextField(
-                            value = magnet,
-                            onValueChange = { magnet = it },
-                            placeholder = { Text("magnet:?xt=urn:btih:…") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(r(16)),
-                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze),
-                            trailingIcon = {
-                                Icon(
-                                    Icons.Rounded.ContentPaste, "Paste",
-                                    Modifier.bouncyClickable { clipboard.getText()?.text?.let { magnet = it.trim() } },
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        GhostButton("Add magnet link", Icons.Rounded.Link, Modifier.fillMaxWidth()) {
-                            AddController.addMagnet(magnet)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
-                            Text("  or  ", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
-                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
-                        }
-                        GhostButton("Find new torrents", Icons.Rounded.TravelExplore, Modifier.fillMaxWidth()) {
-                            AddController.reset()
-                            onFind()
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
-                            Text("  or a show or film by name  ", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
-                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
-                        }
+                        Text("A show or film by name", style = MaterialTheme.typography.titleSmall)
                         Text(
                             "It's added with every season and episode greyed out, and torrents are searched for straight away.",
                             style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
@@ -212,6 +173,46 @@ fun AddSheet(onDismiss: () -> Unit, onFind: () -> Unit = {}, onOpenTitle: (Long)
                                     if (adding == hit.id) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), color = Palette.Coral, strokeWidth = 2.dp)
                                 }
                             }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
+                            Text("  or  ", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
+                        }
+                        GhostButton("Find new torrents", Icons.Rounded.TravelExplore, Modifier.fillMaxWidth()) {
+                            AddController.reset()
+                            onFind()
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
+                            Text("  or a .torrent file or magnet link  ", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
+                        }
+                        GradientButton("Choose a .torrent file", Modifier.fillMaxWidth(), icon = Icons.Rounded.Description) {
+                            pickTorrents()
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
+                            Text("  or a magnet link  ", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+                            HorizontalDivider(Modifier.weight(1f), color = Palette.Haze)
+                        }
+                        OutlinedTextField(
+                            value = magnet,
+                            onValueChange = { magnet = it },
+                            placeholder = { Text("magnet:?xt=urn:btih:…") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(r(16)),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze),
+                            trailingIcon = {
+                                Icon(
+                                    Icons.Rounded.ContentPaste, "Paste",
+                                    Modifier.bouncyClickable { clipboard.getText()?.text?.let { magnet = it.trim() } },
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        GhostButton("Add magnet link", Icons.Rounded.Link, Modifier.fillMaxWidth()) {
+                            AddController.addMagnet(magnet)
                         }
                         Spacer(Modifier.height(4.dp))
                     }
