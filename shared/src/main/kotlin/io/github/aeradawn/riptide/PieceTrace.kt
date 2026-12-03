@@ -122,6 +122,18 @@ internal object PieceTrace {
     /** A piece that failed its check: the blocks read early from it were wrong; forget them. */
     fun failed(hash: String, piece: Int) { pieces["$hash:$piece"]?.let { synchronized(it) { it.blocks.clear() } } }
 
+    /**
+     * Forget everything about [hash]'s pieces: its downloaded data was deleted (or the torrent
+     * is being added afresh). A half-downloaded piece's record otherwise outlived its data for
+     * up to 2 minutes, and early reads served the deleted blocks' places on disk (zeros) as
+     * if they were there: a self-test "starting cold" right after playing the same episode
+     * fed the player garbage instead of the file's header.
+     */
+    fun forget(hash: String) { pieces.keys.removeIf { it.startsWith("$hash:") } }
+
+    /** Forget every torrent's pieces (all downloads deleted). */
+    fun forgetAll() = pieces.clear()
+
     /** What's known about a piece still downloading, for "still waiting" lines. */
     fun describe(hash: String, piece: Int): String? {
         val p = pieces["$hash:$piece"] ?: return "no blocks requested yet"

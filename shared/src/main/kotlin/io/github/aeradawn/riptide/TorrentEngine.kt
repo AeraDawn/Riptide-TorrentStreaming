@@ -293,7 +293,9 @@ object TorrentEngine {
                     PieceTrace.sweep()?.let { log("TRAFFIC", it) }
                     log("HEARTBEAT", "session down=${call(session, "downloadRate")}B/s up=${call(session, "uploadRate")}B/s dhtNodes=${ss.dhtNodes()} torrents=${managed.size}")
                     for ((hash, th) in managedTorrents()) {
-                        val st = th.status()
+                        // A torrent being removed right now answers with no status: skip it
+                        // (it ended the whole heartbeat with a NullPointerException).
+                        val st: org.libtorrent4j.TorrentStatus = runCatching { th.status() }.getOrNull() ?: continue
                         log("HEARTBEAT", "${hash.take(8)} state=${st.state()} paused=${flag(st, "PAUSED")} auto=${flag(st, "AUTO_MANAGED")} seq=${flag(st, "SEQUENTIAL_DOWNLOAD")} " +
                             "progress=${"%.4f".format(st.progress())} " +
                             "down=${st.downloadRate()} up=${st.uploadRate()} peers=${st.numPeers()} seeds=${st.numSeeds()} connects=${call(st, "numConnections")} " +
@@ -447,6 +449,8 @@ object TorrentEngine {
         var handle = session.find(ti.infoHash())
         val isNew = handle == null || !handle.isValid
         if (handle == null || !handle.isValid) {
+            // Nothing known about its blocks carries over from an earlier time it was loaded.
+            PieceTrace.forget(hash)
             // With resume data libtorrent trusts the files already on disk instead of checking
             // every piece again (minutes for a cached season pack), and reconnects to the peers
             // it had last time.
@@ -1232,6 +1236,7 @@ object TorrentEngine {
         val all = managed.values.toList().also { managed.clear(); trackersByHash.clear() }
         all.filter { it.isValid }.forEach { session.remove(it, SessionHandle.DELETE_FILES) }
         runCatching { resumeDir.listFiles()?.forEach { it.delete() } }
+        PieceTrace.forgetAll()
         TorrentStore.clearSeedingState()
         saveDir.listFiles()?.forEach { deleteWhenReleased(it) }
     }
@@ -1282,6 +1287,7 @@ object TorrentEngine {
         val path = runCatching { (th?.torrentFile() ?: TorrentStore.load(hash)?.info)?.files()?.filePath(fileIndex) }.getOrNull()
         th?.let { runCatching { session.remove(it) } }
         forgetResumeData(hash)
+        PieceTrace.forget(hash)
         val f = path?.let { File(torrentDir(hash), it) }
         val gone = f?.let { !it.exists() || it.delete() } ?: false
         // Your downloads from the same torrent carry on.
@@ -1309,6 +1315,7 @@ object TorrentEngine {
         if (currentStream?.infoHash == hash) clearCurrentStream()
         managed.remove(hash)?.takeIf { it.isValid }?.let { session.remove(it, SessionHandle.DELETE_FILES) }
         forgetResumeData(hash)
+        PieceTrace.forget(hash)
         trackersByHash.remove(hash)
         TorrentStore.forgetSeeding(hash)
         DownloadPins.forgetTorrent(hash)
