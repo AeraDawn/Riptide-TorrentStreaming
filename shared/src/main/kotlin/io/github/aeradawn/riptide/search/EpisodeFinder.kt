@@ -51,6 +51,7 @@ object EpisodeFinder {
         /** "S03E07", "Season 3", "Seasons 2–4", "12 episodes". */
         val label: String
             get() {
+                if (byNumber) return numbersLabel(wanted)
                 val seasons = wanted.map { it.first }.distinct().sorted()
                 return when {
                     wanted.size == 1 -> "S%02dE%02d".format(wanted[0].first, wanted[0].second)
@@ -61,6 +62,26 @@ object EpisodeFinder {
             }
 
         fun wholeSeason(s: Int) = seasonSizes[s]?.let { n -> wanted.count { it.first == s } >= n } ?: false
+
+        /**
+         * Anime: searched, matched and labelled by its episode number counted straight through
+         * ("One Piece - 087"), never by season, which is how its releases are named.
+         */
+        val byNumber: Boolean get() = anime && absolute.isNotEmpty()
+
+        /** Episode by its number straight through. */
+        val byAbsolute: Map<Int, Pair<Int, Int>> by lazy { absolute.entries.associate { (k, v) -> v to k } }
+
+        /** "Episode 87", "Episodes 1–61", "Episodes 1–61, 70" style, by number straight through. */
+        fun numbersLabel(eps: Collection<Pair<Int, Int>>): String {
+            val n = eps.mapNotNull { absolute[it] }.distinct().sorted()
+            if (n.isEmpty()) return "${eps.size} episodes"
+            if (n.size == 1) return "Episode ${n[0]}"
+            val runs = mutableListOf<IntRange>()
+            for (x in n) if (runs.isNotEmpty() && runs.last().last == x - 1) runs[runs.size - 1] = runs.last().first..x else runs += x..x
+            if (runs.size > 3) return "${n.size} episodes (${n.first()}–${n.last()})"
+            return "Episodes " + runs.joinToString(", ") { if (it.first == it.last) "${it.first}" else "${it.first}–${it.last}" }
+        }
     }
 
     /** What kind of release a result is. */
@@ -73,6 +94,7 @@ object EpisodeFinder {
     fun queries(t: Target): List<String> {
         val q = LinkedHashSet<String>()
         val show = t.searchName
+        if (t.byNumber) return animeQueries(t, show)
         val bySeason = t.wanted.groupBy({ it.first }, { it.second })
         if (bySeason.size >= 3) q += "$show complete"
         for ((s, eps) in bySeason.entries.sortedBy { it.key }) {
@@ -87,6 +109,34 @@ object EpisodeFinder {
         // Anime batches are usually named by the episode range, not a season.
         if (t.anime && t.wanted.size > 1) q += "$show batch"
         return q.take(6)
+    }
+
+    /**
+     * Anime searches use episode numbers the way its releases write them: "- 05" under a
+     * hundred episodes, "- 087" or "- 0087" in long shows (both are searched, since groups
+     * differ). Few episodes: each one. Many: batches, the complete series and the newest
+     * singles (the show's name alone), from which [plan] fills the gaps.
+     */
+    private fun animeQueries(t: Target, show: String): List<String> {
+        val q = LinkedHashSet<String>()
+        val nums = t.wanted.mapNotNull { t.absolute[it] }.distinct().sorted()
+        val most = t.absolute.values.maxOrNull() ?: 0
+        fun forms(n: Int): List<String> = buildList {
+            add(if (n < 10) "0$n" else "$n")
+            if (most >= 100 && n < 100) add("%03d".format(n))
+            if (most >= 1000 && n < 1000) add("%04d".format(n))
+        }.distinct()
+        if (nums.size <= 3) {
+            for (n in nums) forms(n).forEach { q += "$show $it" }
+            if (nums.size > 1) q += "$show batch"
+        } else {
+            q += "$show batch"
+            q += "$show ${forms(nums.first()).last()}-${forms(nums.last()).last()}"
+            q += "$show complete"
+            q += show
+            nums.take(2).forEach { q += "$show ${forms(it).first()}" }
+        }
+        return q.take(6).toList()
     }
 
     /**
@@ -176,6 +226,7 @@ object EpisodeFinder {
         if (year == null && t.isRemake) return null
         if (year != null && t.year == null && t.rivals.any { kotlin.math.abs(it - year) <= 1 }) return null
         val wanted = t.wanted.toSet()
+        if (t.byNumber) return matchByNumber(t, title, p, wanted)
 
         // Several seasons: "S01-S05", "Season 1-3".
         seasonRange.find(title)?.let { m ->
@@ -205,6 +256,37 @@ object EpisodeFinder {
             p.episode?.let { e -> byAbs[e]?.takeIf { it in wanted }?.let { return Match(1, "Episode $e (S%02dE%02d)".format(it.first, it.second), Pack.EPISODE, setOf(it)) } }
         }
         if (complete.containsMatchIn(title) && p.episode == null) return Match(wanted.size, "Complete series · ${count(wanted.size)}", Pack.BATCH, wanted)
+        return null
+    }
+
+    /** Anime: what [title] holds, read and labelled by episode numbers counted straight through. */
+    private fun matchByNumber(t: Target, title: String, p: NameParser.Parsed, wanted: Set<Pair<Int, Int>>): Match? {
+        fun of(eps: Set<Pair<Int, Int>>, pack: Pack, what: String = t.numbersLabel(eps)) =
+            if (eps.isEmpty()) null else Match(eps.size, if (pack == Pack.EPISODE) what else "$what · ${count(eps.size)}", pack, eps)
+        // A range of numbers ("001-100"): a batch.
+        episodeRange.find(title.replace(leadingTag, ""))?.let { m ->
+            val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toInt()
+            // Not "S2 - 05" or "2nd Season - 05" (a season, then an episode), nor years.
+            val before = title.replace(leadingTag, "").substring(0, m.range.first)
+            val seasonFirst = Regex("""(?i)(\bs|season)\s*$""").containsMatchIn(before)
+            val years = a in 1900..2099 && b in 1900..2099
+            if (b > a && b - a < 3000 && !seasonFirst && !years) return of((a..b).mapNotNull { t.byAbsolute[it] }.filter { it in wanted }.toSet(), Pack.BATCH, "Episodes $a–$b")
+        }
+        // Several seasons named ("S01-S03"): the episodes those seasons hold.
+        seasonRange.find(title)?.let { m ->
+            val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toInt()
+            if (b > a) return of(wanted.filter { it.first in a..b }.toSet(), Pack.BATCH)
+        }
+        val e = p.episode
+        val s = p.season
+        if (e != null) {
+            // "S02E05" or "2nd Season - 05" when that's an episode the guide has; otherwise
+            // (and with no season) the number is counted straight through.
+            val se = s?.let { it to e }?.takeIf { it in t.absolute } ?: t.byAbsolute[e]?.takeIf { s == null || s == 1 }
+            return se?.takeIf { it in wanted }?.let { of(setOf(it), Pack.EPISODE) }
+        }
+        if (s != null) return of(wanted.filter { it.first == s }.toSet(), Pack.SEASON)
+        if (complete.containsMatchIn(title)) return of(wanted, Pack.BATCH, "Complete series")
         return null
     }
 

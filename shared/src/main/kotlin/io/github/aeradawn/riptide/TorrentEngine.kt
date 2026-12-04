@@ -446,10 +446,23 @@ object TorrentEngine {
     }
 
     /** Add [ti] if it isn't in the session yet, with only [wanted] files enabled. */
+    /**
+     * Torrents being removed: hash → when. libtorrent removes in the background, and a torrent
+     * added again straight away (a self-test "starting cold", playing again after deleting) was
+     * found half-removed and treated as already there: no fresh announce, so a private-tracker
+     * torrent had no peers for half a minute.
+     */
+    private val removing = ConcurrentHashMap<String, Long>()
+
     private suspend fun addOrFind(t: LoadedTorrent, wanted: Map<Int, Priority>): TorrentHandle {
         ensureStarted()
         val ti = t.info
         val hash = TorrentStore.hashOf(ti)
+        removing[hash]?.let { since ->
+            // Wait for the removal to finish (a few hundred ms), then add it afresh.
+            while (System.currentTimeMillis() - since < 5_000 && session.find(ti.infoHash())?.isValid == true) delay(100)
+            removing.remove(hash)
+        }
         var handle = session.find(ti.infoHash())
         val isNew = handle == null || !handle.isValid
         if (handle == null || !handle.isValid) {
@@ -1122,7 +1135,12 @@ object TorrentEngine {
         while (!handle.havePiece(piece)) {
             if (ready != null && ready()) return
             val now = System.currentTimeMillis()
-            if (now - stallCheck >= 1000) { stallCheck = now; runCatching { dropStalledPeers(handle, piece) }; requestBlocks(handle, piece, fromBlock) }
+            if (now - stallCheck >= 1000) {
+                stallCheck = now
+                runCatching { dropStalledPeers(handle, piece) }
+                requestBlocks(handle, piece, fromBlock)
+                runCatching { askAgainIfAlone(handle, now - since) }
+            }
             if (report(now)) {
                 val st = runCatching { handle.status() }.getOrNull()
                 val dl = (call(handle, "pieceAvailability") as? IntArray)?.getOrNull(piece)
@@ -1225,6 +1243,30 @@ object TorrentEngine {
     /** 256 KB from where the player reads, from up to 3 peers each (whichever answers first). */
     private const val BLOCK_REQUEST_COUNT = 16
     private const val BLOCK_REQUEST_PEERS = 3
+
+    /** When each torrent was last re-announced because it had no peers while the player waited. */
+    private val lonelyAnnounce = ConcurrentHashMap<String, Long>()
+
+    /**
+     * The player has waited [waitedMs] and the torrent has no peers at all: ask its trackers
+     * (and the DHT, for public torrents) again, at most once every 45 s per torrent. A first
+     * announce that failed (a tracker briefly unreachable) otherwise waits for the next
+     * scheduled one, minutes away, while the video sits at 0 peers.
+     */
+    private fun askAgainIfAlone(handle: TorrentHandle, waitedMs: Long) {
+        if (waitedMs < 6_000) return
+        val st = handle.status() ?: return
+        if (st.numPeers() > 0) return
+        val hash = handle.infoHash().toHex()
+        val now = System.currentTimeMillis()
+        if (now - (lonelyAnnounce[hash] ?: 0L) < 45_000) return
+        lonelyAnnounce[hash] = now
+        log("STREAM", "No peers for ${hash.take(8)} after ${waitedMs / 1000}s: asking its trackers again")
+        runCatching { handle.resume() }
+        runCatching { handle.forceReannounce() }
+        val restricted = trackersByHash[hash]?.let { tr -> runCatching { handle.torrentFile() }.getOrNull()?.let { shouldRestrict(it, tr, Settings.current) } } ?: false
+        if (!restricted) runCatching { handle.javaClass.methods.firstOrNull { it.name == "forceDHTAnnounce" && it.parameterCount == 0 }?.invoke(handle) }
+    }
 
     /** Peers blocked for stalling a piece the player waits on: host → when to let them back. */
     private val stalledBans = ConcurrentHashMap<String, Long>()
@@ -1333,7 +1375,7 @@ object TorrentEngine {
         if (currentStream?.infoHash == hash) clearCurrentStream()
         val th = managed.remove(hash)?.takeIf { it.isValid }
         val path = runCatching { (th?.torrentFile() ?: TorrentStore.load(hash)?.info)?.files()?.filePath(fileIndex) }.getOrNull()
-        th?.let { runCatching { session.remove(it) } }
+        th?.let { removing[hash] = System.currentTimeMillis(); runCatching { session.remove(it) } }
         forgetResumeData(hash)
         PieceTrace.forget(hash)
         val f = path?.let { File(torrentDir(hash), it) }
@@ -1361,7 +1403,7 @@ object TorrentEngine {
 
     fun deleteData(hash: String) {
         if (currentStream?.infoHash == hash) clearCurrentStream()
-        managed.remove(hash)?.takeIf { it.isValid }?.let { session.remove(it, SessionHandle.DELETE_FILES) }
+        managed.remove(hash)?.takeIf { it.isValid }?.let { removing[hash] = System.currentTimeMillis(); session.remove(it, SessionHandle.DELETE_FILES) }
         forgetResumeData(hash)
         PieceTrace.forget(hash)
         trackersByHash.remove(hash)

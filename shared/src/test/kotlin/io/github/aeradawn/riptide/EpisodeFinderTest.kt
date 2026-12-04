@@ -69,4 +69,18 @@ class EpisodeFinderTest {
         assertEquals(1080, q.resolution); assertEquals("BLURAY", q.source); assertEquals("x265", q.codec)
         assertTrue(ReleaseInfo.of("Movie 2026 HDCAM").quality(1080) < 0.1)
     }
+
+    @Test fun animeGoesByEpisodeNumber() {
+        val one = anime.copy(wanted = listOf(2 to 9)) // episode 70 straight through
+        val qs = EpisodeFinder.queries(one)
+        assertTrue(qs.none { Regex("""(?i)\bS\d\d""").containsMatchIn(it) || "Season" in it }, qs.toString())
+        assertEquals("One Piece 70", qs.first())
+        assertEquals("Episode 70", one.label)
+        assertEquals("Episode 70", EpisodeFinder.match(one, "[SubsPlease] One Piece - 70 (1080p)")?.label)
+        assertEquals("Episode 70", EpisodeFinder.match(one, "One Piece S01E70 1080p")?.label)
+        assertEquals("Episode 70", EpisodeFinder.match(one, "One Piece S02E09 1080p")?.label)
+        assertEquals("Episodes 1–81", anime.label)
+        assertTrue(EpisodeFinder.queries(anime).none { Regex("""(?i)\bS\d\d""").containsMatchIn(it) })
+        assertEquals(Pack.EPISODE, EpisodeFinder.match(anime, "[Group] One Piece S2 - 05 [1080p]")?.pack)
+    }
 }
