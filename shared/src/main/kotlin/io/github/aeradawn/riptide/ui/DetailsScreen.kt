@@ -141,7 +141,18 @@ fun DetailsScreen(
     var guide by remember(currentId) { mutableStateOf<List<io.github.aeradawn.riptide.EpisodeGuide.Entry>>(emptyList()) }
     // Also for anime shown in groups of episodes: the listing numbers them straight through.
     val needGuide = showMissing || (m.anime && io.github.aeradawn.riptide.Settings.current.animeEpisodeGroups)
-    LaunchedEffect(m.imdbId, m.kind, needGuide) { guide = if (needGuide) io.github.aeradawn.riptide.EpisodeGuide.forMedia(m) else emptyList() }
+    // Keyed by the page's id too: adding a previewed title gives it a new id (and a fresh,
+    // empty guide) while its IMDb id stays the same. A long listing that doesn't come (One
+    // Piece's is over a thousand episodes) is asked for again a few times.
+    LaunchedEffect(currentId, m.imdbId, m.kind, needGuide) {
+        if (!needGuide) { guide = emptyList(); return@LaunchedEffect }
+        for (attempt in 0 until 4) {
+            val g = io.github.aeradawn.riptide.EpisodeGuide.forMedia(m)
+            if (g.isNotEmpty()) { guide = g; return@LaunchedEffect }
+            if (m.kind != Kind.SHOW || m.imdbId == null) return@LaunchedEffect
+            kotlinx.coroutines.delay(5_000L * (attempt + 1))
+        }
+    }
     val missing = remember(guide, episodes, showMissing) {
         if (!showMissing) return@remember emptyList()
         val have = episodes.map { (it.season ?: 1) to it.episode }.toSet()
