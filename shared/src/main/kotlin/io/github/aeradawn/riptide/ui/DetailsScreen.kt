@@ -317,7 +317,7 @@ fun DetailsScreen(
                         Text("“$it”", style = MaterialTheme.typography.titleMedium, fontStyle = FontStyle.Italic, color = Palette.TextDim)
                     }
                     m.overview?.let { ExpandableText(it) }
-                    if (missing.isNotEmpty() && !preview) MissingSummary(missing) { findDialog = true }
+                    if (missing.isNotEmpty() && !preview) MissingSummary(missing, m.anime) { findDialog = true }
                 }
             }
 
@@ -1076,14 +1076,14 @@ private fun SeasonCard(
 
 /** "12 episodes not in your torrents · next: S03E04 airs Mar 3, 2027", with a button to find them. */
 @Composable
-private fun MissingSummary(missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>, onFind: () -> Unit) {
+private fun MissingSummary(missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>, anime: Boolean, onFind: () -> Unit) {
     val gone = missing.filter { it.aired }
     val next = missing.filter { !it.aired && it.airsAt != null }.minByOrNull { it.airsAt!! }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             listOfNotNull(
                 gone.size.takeIf { it > 0 }?.let { "$it episode${if (it == 1) "" else "s"} not in your torrents" },
-                next?.let { if (m.anime) "next: episode ${it.absolute} airs ${it.airDate}" else "next: S%02dE%02d airs %s".format(it.season, it.episode, it.airDate) },
+                next?.let { if (anime) "next: episode ${it.absolute} airs ${it.airDate}" else "next: S%02dE%02d airs %s".format(it.season, it.episode, it.airDate) },
             ).joinToString(" · ").replaceFirstChar { it.uppercase() },
             style = MaterialTheme.typography.bodySmall,
             color = Palette.TextDim,
