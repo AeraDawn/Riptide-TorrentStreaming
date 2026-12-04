@@ -780,7 +780,7 @@ private fun HeroBanner(media: MediaEntity, resume: VideoEntity?, onOpen: () -> U
             Text(if (resume != null) "Continue watching" else "Recently added", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
             Text(media.title, style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             resume?.let { v ->
-                Text(v.label, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
+                Text(io.github.aeradawn.riptide.EpisodeGuide.label(v, media), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
                 ProgressLine(v.progress, Modifier.fillMaxWidth(0.4f))
             }
         }
@@ -829,7 +829,7 @@ private fun ContinueCard(video: VideoEntity, media: MediaEntity, modifier: Modif
                 Text(media.title, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (media.kind == Kind.SHOW) {
                     Text(
-                        listOfNotNull(video.label, video.episodeTitle).joinToString(" · "),
+                        listOfNotNull(io.github.aeradawn.riptide.EpisodeGuide.label(video, media), video.episodeTitle).joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.8f),
                         maxLines = 1,

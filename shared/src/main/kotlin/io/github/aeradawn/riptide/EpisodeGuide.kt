@@ -48,6 +48,50 @@ object EpisodeGuide {
                     e.released?.take(10)?.let { d -> runCatching { iso.get()!!.parse(d)?.time }.getOrNull() }, i + 1)
             }
         cache[id] = System.currentTimeMillis() to list
+        if (m.anime) rememberSizes(id, list)
         return list
     }
+
+    // Anime is shown numbered straight through ("Episode 70", not "S2 · E9") everywhere, even
+    // before its page has been opened this run: each anime's season sizes are kept on disk.
+    private val sizesFile get() = java.io.File(Platform.dataDir, "anime-seasons.json")
+    private val sizes: ConcurrentHashMap<String, Map<Int, Int>> by lazy {
+        val map = ConcurrentHashMap<String, Map<Int, Int>>()
+        runCatching {
+            val j = org.json.JSONObject(SafeFiles.readable(sizesFile)?.readText() ?: return@runCatching)
+            for (id in j.keys()) {
+                val o = j.getJSONObject(id)
+                map[id] = o.keys().asSequence().associate { it.toInt() to o.getInt(it) }
+            }
+        }
+        map
+    }
+
+    private fun rememberSizes(id: String, list: List<Entry>) {
+        val s = list.groupingBy { it.season }.eachCount()
+        if (s.isEmpty() || sizes[id] == s) return
+        sizes[id] = s
+        runCatching {
+            val j = org.json.JSONObject()
+            for ((k, v) in sizes) j.put(k, org.json.JSONObject().apply { v.forEach { (sn, n) -> put(sn.toString(), n) } })
+            SafeFiles.write(sizesFile, j.toString())
+        }
+    }
+
+    /** An anime episode's number counted straight through its seasons, when known. */
+    fun absolute(m: MediaEntity?, season: Int?, episode: Int?): Int? {
+        if (m == null || !m.anime || m.kind != Kind.SHOW || episode == null) return null
+        val id = m.imdbId ?: return null
+        val sn = season ?: 1
+        cache[id]?.second?.firstOrNull { it.season == sn && it.episode == episode }?.let { return it.absolute }
+        val s = sizes[id] ?: return null
+        if (sn !in s) return null
+        return s.filterKeys { it in 1 until sn }.values.sum() + episode
+    }
+
+    /** How an episode is named: "Episode 70" for anime (straight through), else "S2 · E9". */
+    fun label(v: VideoEntity, m: MediaEntity?): String = absolute(m, v.season, v.episode)?.let { "Episode $it" } ?: v.label
+
+    /** The number shown on an episode's row: straight through for anime. */
+    fun number(v: VideoEntity, m: MediaEntity?): Int? = absolute(m, v.season, v.episode) ?: v.episode
 }

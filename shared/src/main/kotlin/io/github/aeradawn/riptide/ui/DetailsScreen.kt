@@ -288,7 +288,7 @@ fun DetailsScreen(
                         val label = when {
                             v == null -> "No video"
                             v.positionMs > 0 -> "Resume ${if (m.kind == Kind.SHOW) v.label + " · " else ""}${formatDuration(v.positionMs)}"
-                            m.kind == Kind.SHOW -> "Play ${v.label}"
+                            m.kind == Kind.SHOW -> "Play ${io.github.aeradawn.riptide.EpisodeGuide.label(v, m)}"
                             else -> "Play"
                         }
                         GradientButton(
@@ -819,7 +819,7 @@ private fun EpisodeRow(
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("EPISODE ${v.episode}", style = CaptionStyle, color = Palette.Coral)
+            Text("EPISODE ${io.github.aeradawn.riptide.EpisodeGuide.number(v, m)}", style = CaptionStyle, color = Palette.Coral)
             Text(v.episodeTitle ?: v.fileName, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             v.episodeOverview?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1083,7 +1083,7 @@ private fun MissingSummary(missing: List<io.github.aeradawn.riptide.EpisodeGuide
         Text(
             listOfNotNull(
                 gone.size.takeIf { it > 0 }?.let { "$it episode${if (it == 1) "" else "s"} not in your torrents" },
-                next?.let { "next: S%02dE%02d airs %s".format(it.season, it.episode, it.airDate) },
+                next?.let { if (m.anime) "next: episode ${it.absolute} airs ${it.airDate}" else "next: S%02dE%02d airs %s".format(it.season, it.episode, it.airDate) },
             ).joinToString(" · ").replaceFirstChar { it.uppercase() },
             style = MaterialTheme.typography.bodySmall,
             color = Palette.TextDim,
@@ -1135,7 +1135,7 @@ private fun MissingEpisodeRow(
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f).graphicsLayer { alpha = 0.6f }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("EPISODE ${e.episode}", style = CaptionStyle, color = Palette.TextFaint)
+            Text("EPISODE ${if (m.anime) e.absolute else e.episode}", style = CaptionStyle, color = Palette.TextFaint)
             Text(e.title, style = MaterialTheme.typography.titleSmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
                 if (e.aired) "Not in your torrents" + (e.airDate?.let { " · aired $it" } ?: "") else "Airs ${e.airDate}",

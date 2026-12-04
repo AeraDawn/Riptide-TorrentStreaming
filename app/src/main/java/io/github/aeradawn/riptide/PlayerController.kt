@@ -156,7 +156,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             video = v
             media = m
             title = m?.title ?: s.fileName
-            subtitle = v?.takeIf { it.episode != null }?.let { listOfNotNull(it.label, it.episodeTitle).joinToString("  ·  ") }
+            subtitle = v?.takeIf { it.episode != null }?.let { listOfNotNull(EpisodeGuide.label(it, m), it.episodeTitle).joinToString("  ·  ") }
             next = v?.let { Library.nextAfter(it) }
         }
     }

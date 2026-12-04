@@ -193,8 +193,8 @@ internal fun BottomBar(
             }
             Spacer(Modifier.weight(1f))
             c.next?.let { n ->
-                if (look.buttonStyle == "ICONS") CircleIconButton(Icons.Rounded.SkipNext, "Next · ${n.label}", onClick = onNext)
-                else PillButton("Next · ${n.label}", Icons.Rounded.SkipNext, highlight = true, onClick = onNext)
+                if (look.buttonStyle == "ICONS") CircleIconButton(Icons.Rounded.SkipNext, "Next · ${io.github.aeradawn.riptide.EpisodeGuide.label(n, c.media)}", onClick = onNext)
+                else PillButton("Next · ${io.github.aeradawn.riptide.EpisodeGuide.label(n, c.media)}", Icons.Rounded.SkipNext, highlight = true, onClick = onNext)
             }
         }
     }
