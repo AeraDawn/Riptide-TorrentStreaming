@@ -228,8 +228,8 @@ object EpisodeFinder {
         val wanted = t.wanted.toSet()
         if (t.byNumber) return matchByNumber(t, title, p, wanted)
 
-        // Several seasons: "S01-S05", "Season 1-3".
-        seasonRange.find(title)?.let { m ->
+        // Several seasons: "S01-S05", "Season 1-3" (not "S2 - 05", a season then an episode).
+        seasonRange.find(title)?.takeIf { p.episode == null }?.let { m ->
             val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toInt()
             if (b > a) {
                 val eps = wanted.filter { it.first in a..b }.toSet()
@@ -273,7 +273,7 @@ object EpisodeFinder {
             if (b > a && b - a < 3000 && !seasonFirst && !years) return of((a..b).mapNotNull { t.byAbsolute[it] }.filter { it in wanted }.toSet(), Pack.BATCH, "Episodes $a–$b")
         }
         // Several seasons named ("S01-S03"): the episodes those seasons hold.
-        seasonRange.find(title)?.let { m ->
+        seasonRange.find(title)?.takeIf { p.episode == null }?.let { m ->
             val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toInt()
             if (b > a) return of(wanted.filter { it.first in a..b }.toSet(), Pack.BATCH)
         }
