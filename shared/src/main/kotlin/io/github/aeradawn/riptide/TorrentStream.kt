@@ -441,8 +441,12 @@ class TorrentStream(
                     handle.setPieceDeadline(piece, 0)
                 }
                 // A paused torrent (e.g. seeding was stopped) would never deliver it.
+                // Route resumes through the engine so Wi-Fi-only and user-pause policies win.
                 val now = System.currentTimeMillis()
-                if (now - lastResume > 5_000) { lastResume = now; runCatching { handle.resume() } }
+                if (now - lastResume > 5_000) {
+                    lastResume = now
+                    TorrentEngine.resumeStreamIfAllowed(infoHash, handle)
+                }
                 // Blocks already on disk can be read before the whole piece is in: with big
                 // pieces (16 MB in the self-test's Breaking Bad) the player otherwise waited for
                 // all of one to read its first few KB (21 s to start, 20 s to seek).
