@@ -1078,12 +1078,30 @@ object TorrentEngine {
         }
     }
 
+    /**
+     * Resume a stream only when the network policy still permits transfers. The stream reader
+     * must not undo a Wi-Fi-only pause while it waits for a missing piece.
+     */
+    fun resumeStreamIfAllowed(hash: String, handle: TorrentHandle) {
+        if (networkPaused || Transfers.isUserPaused(hash)) return
+        if (currentStream?.infoHash != hash || managed[hash] !== handle || !handle.isValid) return
+        runCatching { handle.resume() }
+    }
+
     /** Pause everything (Wi-Fi only, off Wi-Fi) or resume torrents that still have work to do. */
     fun setNetworkPaused(paused: Boolean) {
+        if (networkPaused == paused) return
         networkPaused = paused
+        log("NETWORK", if (paused) "Wi-Fi-only policy paused torrent activity" else "Wi-Fi-only policy allows torrent activity")
         managed.forEach { (hash, th) ->
             if (!th.isValid) return@forEach
-            if (paused) th.pause() else if (!TorrentStore.isDone(hash) || Settings.current.passiveSeeding) th.resume()
+            if (paused) {
+                th.pause()
+            } else if (hash !in heldForStart && !Transfers.isUserPaused(hash) &&
+                (!TorrentStore.isDone(hash) || Settings.current.passiveSeeding)
+            ) {
+                th.resume()
+            }
         }
         // Magnets opened for their file list aren't in [managed] but use the network too.
         for (hash in prefetched.keys) prefetchedHandle(hash)?.let { if (paused) it.pause() else it.resume() }

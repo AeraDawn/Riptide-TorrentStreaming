@@ -32,7 +32,8 @@ class SeedService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private val lastSessionUpload = mutableMapOf<String, Long>()
-    private var networkPaused = false
+    // Null until the first poll, so a recreated service reapplies the engine's network policy.
+    private var networkPaused: Boolean? = null
     private var passiveTick = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -101,10 +102,18 @@ class SeedService : Service() {
             // Passive seeding: pick up anything newly cached every few minutes.
             if (s.passiveSeeding && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
 
-            // Wi-Fi only: pause on mobile data, pick up again on Wi-Fi.
-            val blocked = s.wifiOnly && !TorrentEngine.onUnmeteredNetwork()
+            // Wi-Fi only: pause on mobile data, pick up again on Wi-Fi. Apply the policy
+            // on the first poll too: the service may have been recreated while the engine lives on.
+            val unmetered = TorrentEngine.onUnmeteredNetwork()
+            val blocked = s.wifiOnly && !unmetered
             if (blocked != networkPaused) {
                 networkPaused = blocked
+                val policy = when {
+                    !s.wifiOnly -> "disabled"
+                    blocked -> "paused (network is metered or unavailable)"
+                    else -> "allowed (unmetered network)"
+                }
+                TorrentEngine.note("NETWORK", "Wi-Fi-only policy: $policy")
                 TorrentEngine.setNetworkPaused(blocked)
             }
 
