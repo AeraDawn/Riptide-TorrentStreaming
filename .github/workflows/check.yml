@@ -1,7 +1,7 @@
 name: Check
 
-# The check-over on any other branch and on pull requests (main and Riptide-Beta run it as part
-# of their builds).
+# Pull requests and non-release branches get changed-file-aware checks.
+# Riptide-Beta and main validate through their build workflows.
 on:
   push:
     branches-ignore: [main, Riptide-Beta, site-check]
@@ -12,9 +12,58 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - id: diff
+        name: Detect changed files
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            before="${{ github.event.pull_request.base.sha }}"
+            after="${{ github.event.pull_request.head.sha }}"
+          else
+            before="${{ github.event.before }}"
+            after="${{ github.sha }}"
+          fi
+          if [ -z "$before" ] || [ "$before" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
+            files=$(git ls-files)
+          else
+            files=$(git diff --name-only "$before" "$after")
+          fi
+          echo "Changed files:"
+          echo "$files"
+          gradle=false
+          android_compile=false
+          echo "$files" | grep -qE '^(app/|desktop/|shared/|scripts/|gradle/|.*\.gradle\.kts$|gradle\.properties$|gradlew$|VERSION$|\.github/workflows/)' && gradle=true
+          echo "$files" | grep -qE '^(app/|shared/)' && android_compile=true
+          echo "gradle=$gradle" >> "$GITHUB_OUTPUT"
+          echo "android_compile=$android_compile" >> "$GITHUB_OUTPUT"
+          { echo "changed<<EOF"; echo "$files"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+
+      # Quick repository/code hygiene checks run for every change, including docs-only PRs.
+      - name: Quick checks
+        env:
+          CHANGED: ${{ steps.diff.outputs.changed }}
+        run: bash scripts/check.sh --quick
+
       - uses: actions/setup-java@v5
+        if: steps.diff.outputs.gradle == 'true'
         with:
           distribution: temurin
           java-version: 17
+
       - uses: gradle/actions/setup-gradle@v4
-      - run: bash scripts/check.sh
+        if: steps.diff.outputs.gradle == 'true'
+
+      # Tests and lint are selected by scripts/check.sh from the changed-file list.
+      - name: Changed-code checks
+        if: steps.diff.outputs.gradle == 'true'
+        env:
+          CHANGED: ${{ steps.diff.outputs.changed }}
+        run: bash scripts/check.sh --ci
+
+      # The --ci mode leaves Android compilation to the platform build; PRs have no such build.
+      - name: Android compile
+        if: steps.diff.outputs.android_compile == 'true'
+        run: ./gradlew :app:compileReleaseKotlin --console=plain -q

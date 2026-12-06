@@ -76,7 +76,7 @@ This is the master roadmap. Keep individual implementation sessions focused by c
 - [ ] Rewrite README to foreground differentiators: fast stream startup, modified libtorrent4j branch, and core torrent-streaming capabilities.
 - [ ] Improve AI-assisted development/commit workflow to reduce repeated context loading and token use.
 - [ ] Maintain source-file maps and task-specific context documents; prefer reading only files relevant to the active task.
-- [ ] Review build process for unnecessary file scanning and reduce build time where safely possible.
+- [ ] Review build process for unnecessary file scanning and reduce build time where safely possible. Change-aware CI batching is implemented in `ai/ci-build-batching`; verify workflow behavior before marking complete.
 - [ ] Reduce redundant files/code only where a measured maintenance benefit exists.
 
 ## Research only — approval required before implementation

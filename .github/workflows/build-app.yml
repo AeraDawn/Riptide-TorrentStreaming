@@ -24,6 +24,7 @@ jobs:
       files: ${{ steps.v.outputs.files }}
       android: ${{ steps.c.outputs.android }}
       windows: ${{ steps.c.outputs.windows }}
+      checks: ${{ steps.c.outputs.checks }}
       changed: ${{ steps.c.outputs.changed }}
     steps:
       - uses: actions/checkout@v5
@@ -42,18 +43,21 @@ jobs:
           if [ "${{ inputs.channel }}" != beta ] || [ -z "$before" ] || [ "$before" = 0000000000000000000000000000000000000000 ] \
              || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
             files=$(git ls-files)
-            android=true; windows=true
+            android=true; windows=true; checks=true
           else
             files=$(git diff --name-only "$before" "${{ github.sha }}")
             echo "Changed since $before:"; echo "$files"
-            android=false; windows=false
+            android=false; windows=false; checks=false
             echo "$files" | grep -qE '^(app/|shared/src/(main|beta|stable)/|build\.gradle|settings\.gradle|gradle|VERSION|\.github/workflows/build-app)' && android=true
             echo "$files" | grep -qE '^(desktop/(src/main|build|icons|resources|settings|gradle)|shared/src/(main|beta|stable)/|gradle|VERSION|\.github/workflows/build-app)' && windows=true
+            # Docs-only changes still get quick checks, but do not start a JVM or Gradle.
+            echo "$files" | grep -qE '^(app/|desktop/|shared/|scripts/|gradle/|.*\.gradle(\.kts)?$|gradle\.properties$|gradlew$|VERSION$|\.github/workflows/)' && checks=true
           fi
           echo "android=$android" >> "$GITHUB_OUTPUT"
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
           { echo "changed<<EOF"; echo "$files"; echo "EOF"; } >> "$GITHUB_OUTPUT"
-          echo "Build Android: $android, Windows: $windows"
+          echo "Build Android: $android, Windows: $windows, Gradle checks: $checks"
       - id: v
         env:
           GH_TOKEN: ${{ github.token }}
@@ -73,6 +77,17 @@ jobs:
           echo "Beta version $v"
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "files=$v-Riptide-Beta" >> "$GITHUB_OUTPUT"
+
+  # Fast checks have no Java/Gradle setup and run even for documentation-only pushes.
+  quick:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Repository and static checks
+        env:
+          CHANGED: ${{ needs.meta.outputs.changed }}
+        run: bash scripts/check.sh --quick
 
   build:
     needs: meta
@@ -142,9 +157,10 @@ jobs:
           target_commitish: ${{ github.sha }}
           files: ${{ env.FILES }}.apk
 
-  # The check-over (scripts/check.sh): repo hygiene, code checks, unit tests, both apps compile.
+  # Gradle tests/lint run only for changes that can affect application or build behavior.
   test:
-    needs: meta
+    needs: [meta, quick]
+    if: ${{ needs.meta.outputs.checks == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
