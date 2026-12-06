@@ -51,7 +51,7 @@ jobs:
             echo "$files" | grep -qE '^(app/|shared/src/(main|beta|stable)/|build\.gradle|settings\.gradle|gradle|VERSION|\.github/workflows/build-app)' && android=true
             echo "$files" | grep -qE '^(desktop/(src/main|build|icons|resources|settings|gradle)|shared/src/(main|beta|stable)/|gradle|VERSION|\.github/workflows/build-app)' && windows=true
             # Docs-only changes still get quick checks, but do not start a JVM or Gradle.
-            echo "$files" | grep -qE '^(app/|desktop/|shared/|scripts/|gradle/|.*\.gradle\.kts$|gradle\.properties$|gradlew$|VERSION$|\.github/workflows/)' && checks=true
+            echo "$files" | grep -qE '^(app/|desktop/|shared/|scripts/|gradle/|.*\.gradle(\.kts)?$|gradle\.properties$|gradlew$|VERSION$|\.github/workflows/)' && checks=true
           fi
           echo "android=$android" >> "$GITHUB_OUTPUT"
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
