@@ -15,6 +15,13 @@
 3. Check Android and desktop consumers.
 4. Inspect focused tests and the custom libtorrent4j API/version actually resolved by each platform.
 
+## Current investigation: Wi-Fi-only pause/resume coordination
+- Android `SeedService` polls `wifiOnly && !TorrentEngine.onUnmeteredNetwork()` every five seconds and applies the result through `TorrentEngine.setNetworkPaused`.
+- `TorrentEngine` pauses all managed torrents under that policy, but `TorrentStream.awaitData` previously called `handle.resume()` directly when a requested piece was missing. That could undo a policy pause while the reader waited.
+- The service-local policy state previously started as `false` on every service instance, so a recreated service could fail to reapply a still-blocked engine state.
+- Policy recovery previously resumed all eligible managed torrents without checking the Transfers screen's explicit user-pause set.
+- Candidate fix routes stream resumes through an engine guard, reapplies policy on the first service poll, preserves user-paused/held torrents on policy recovery, and logs policy transitions. PR/device validation required; this is not yet confirmed as the cause of the reported stutter.
+
 ## Risk checklist
 - Stream startup latency and buffering.
 - Seeking and read-ahead correctness.
