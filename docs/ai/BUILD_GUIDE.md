@@ -9,24 +9,24 @@
 - Gradle wrapper: repository root and/or platform-specific wrapper configuration; verify which wrapper each workflow uses.
 
 ## Existing checks
-- `scripts/check.sh` — repository's local pre-commit/check entry point. Inspect its contents before running. Initial audit indicated it supports changed-file checks and selects relevant tests/lint based on affected areas.
+- `scripts/check.sh --quick` — repository hygiene, workflow/YAML validation, and static source checks; no Gradle setup or build.
+- `scripts/check.sh --ci` — changed-file-aware checks; shared/Windows tests and Android lint run only when matching paths change. Android compilation is handled separately by the applicable workflow.
+- `scripts/check.sh` — broader local check including Android compilation; inspect the script before running.
 - `scripts/install-hooks.sh` — inspect before use; do not install hooks without user approval.
+
+## CI change selection
+- Beta builds compare changes with the last successful beta build, so failed/cancelled build changes are not accidentally skipped.
+- Android APK and Windows packages are built independently when their platform paths change; shared source affects both.
+- The beta workflow always runs the quick check. It starts the Gradle check job only for app, desktop, shared, scripts, Gradle/configuration, version, or workflow changes.
+- Pull requests and non-release branches run quick checks for every change. Changed-code checks are selected by path; Android compile is added for app/shared changes.
+- Documentation-only changes should therefore avoid Gradle setup and platform builds while still receiving repository/static validation.
+- Stable builds on `main` continue to build both platforms and run full checks.
 
 ## Typical Gradle task discovery
 Use the wrapper and inspect available tasks before choosing a build:
 - Android: `./gradlew :app:tasks`
 - Desktop: inspect `desktop/settings.gradle.kts`, then use the wrapper/configuration expected by that project to list tasks.
 - Tests: identify module/source-set test tasks from Gradle task output before assuming task names.
-
-## CI
-GitHub Actions are under `.github/workflows/`. Check the current workflow definitions for:
-- Trigger branches and paths.
-- JDK/Gradle versions.
-- Dependency caching.
-- Android and Windows build matrix.
-- Tests/lint/checks.
-- Artifact and release publication.
-- How the last successful build is selected for change comparison.
 
 ## Verification expectations
 1. Start with static review and focused tests for the changed subsystem.
