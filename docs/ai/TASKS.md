@@ -1,6 +1,6 @@
 # Development Task Tracker
 
-This is the master roadmap. Keep individual implementation sessions focused by copying one task and its acceptance criteria into `CURRENT_TASK.md`. Status values: `planned`, `in progress`, `blocked`, `done`, `deferred`. No task is marked done until verified.
+This is the master roadmap. Keep individual implementation sessions focused by copying one task and its acceptance criteria into `docs/ai/CURRENT_TASK.md`. Status values: `planned`, `in progress`, `blocked`, `done`, `deferred`. No task is marked done until verified.
 
 ## Bugs and fixes
 

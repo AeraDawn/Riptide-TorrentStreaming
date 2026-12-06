@@ -1,6 +1,6 @@
 # AI Task Context Index
 
-Read only the context map relevant to the active task, in addition to `AI_INSTRUCTIONS.md`, `CURRENT_TASK.md` and the relevant `PROJECT_MAP.md` section.
+Read only the context map relevant to the active task, in addition to `../AI_INSTRUCTIONS.md`, `../CURRENT_TASK.md` and the relevant `../PROJECT_MAP.md` section.
 
 | Task area | Context map |
 |---|---|

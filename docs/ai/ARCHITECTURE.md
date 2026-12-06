@@ -1,5 +1,7 @@
 # Architecture Overview
 
+> Maintained with the AI development workflow in `docs/ai/AI_INSTRUCTIONS.md`.
+
 > First-pass architectural notes from the `Riptide-Beta` branch. Validate details against current code before making design decisions.
 
 ## Application structure

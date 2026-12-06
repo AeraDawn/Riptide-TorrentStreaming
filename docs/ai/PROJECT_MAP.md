@@ -1,5 +1,7 @@
 # Project Map
 
+> AI development documentation lives under `docs/ai/`; see `docs/ai/AI_INSTRUCTIONS.md` for the workflow and `docs/ai/tasks/index.md` for task context maps.
+
 > Initial map based on a first-pass inspection of the `Riptide-Beta` branch. Verify exact paths and symbols against the checked-out revision before editing; this is a navigation aid, not a substitute for source inspection.
 
 ## Repository layout

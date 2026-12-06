@@ -33,3 +33,9 @@ Record durable architectural and workflow decisions here. Add the date, context,
 - Confirm preferred merge strategy for the infrastructure branch.
 - Determine whether a dedicated Gradle convention/build module would provide measurable value; do not restructure build logic without profiling.
 - Determine whether any oversized source files should be split after dependency and change-frequency analysis.
+
+
+### D-006 — Beta-first development and documentation maintenance
+- **Decision:** Implement and verify new work on `Riptide-Beta` or a short-lived branch based on it before considering promotion to `main`.
+- **Context:** Beta is the active development line; main is reserved for stable releases.
+- **Consequence:** Do not commit feature work directly to main. Promotion from beta to main requires completed review, verification and explicit project-owner approval. Keep the AI task tracker, current-task handoff, known issues, changelog, project map, architecture overview and relevant task maps updated as part of each implementation task.
