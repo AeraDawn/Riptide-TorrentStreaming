@@ -15,7 +15,7 @@ This is the master roadmap. Keep individual implementation sessions focused by c
 - [ ] Fix Cloudflare verification on Windows by completing the check in an in-app browser.
 
 ### Player and interface
-- [ ] Investigate intermittent playback stutter, including fully downloaded episodes; network throughput is not the likely cause. Candidate Wi-Fi-only pause/resume race fix proposed in PR; verify on-device before marking resolved.
+- [ ] Investigate intermittent playback stutter, including fully downloaded episodes; network throughput is not the likely cause. Candidate Wi-Fi-only pause/resume race fix proposed in PR; latest beta self-test passed core playback, but explicit metered/unmetered transition verification remains outstanding.
 - [ ] Investigate 4K playback stutter.
 - [ ] Investigate playback framerate issues using the supplied log.
 - [ ] Preserve subtitle selection/settings when switching apps and across player exits/re-entry.
