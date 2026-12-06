@@ -10,7 +10,7 @@ This file tracks reported issues, not confirmed root causes. Do not mark an issu
 | KI-004 | Anime resume | Resume button shows season/episode details unexpectedly. | User report | Reported |
 | KI-005 | Windows UI | Layout previews are broken. | User report | Reported |
 | KI-006 | Windows verification | Cloudflare check fails; proposed in-app browser flow. | User report | Reported |
-| KI-007 | Playback | Intermittent stutter remains on fully downloaded content. | User report; earlier torrent log showed repeated pause/resume events; latest beta player-test paste supplied but contents not yet reviewed | Investigating |
+| KI-007 | Playback | Intermittent stutter remains on fully downloaded content. | User report; earlier torrent log showed repeated pause/resume events; latest beta self-test passed core playback checks but did not exercise/log network-policy transitions | Investigating |
 | KI-008 | 4K playback | Stuttering reported on 4K videos. | User report | Reported |
 | KI-009 | Framerate | Playback framerate problems require investigation. | Log to be supplied | Awaiting evidence |
 | KI-010 | Subtitles | Selection/settings are lost after app switching or player exit. | User report | Reported |
