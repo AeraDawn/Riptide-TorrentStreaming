@@ -10,7 +10,7 @@ This file tracks reported issues, not confirmed root causes. Do not mark an issu
 | KI-004 | Anime resume | Resume button shows season/episode details unexpectedly. | User report | Reported |
 | KI-005 | Windows UI | Layout previews are broken. | User report | Reported |
 | KI-006 | Windows verification | Cloudflare check fails; proposed in-app browser flow. | User report | Reported |
-| KI-007 | Playback | Intermittent stutter remains on fully downloaded content. | User report; torrent log showed repeated pause/resume events | Investigating |
+| KI-007 | Playback | Intermittent stutter remains on fully downloaded content. | User report; earlier torrent log showed repeated pause/resume events; latest beta player-test paste supplied but contents not yet reviewed | Investigating |
 | KI-008 | 4K playback | Stuttering reported on 4K videos. | User report | Reported |
 | KI-009 | Framerate | Playback framerate problems require investigation. | Log to be supplied | Awaiting evidence |
 | KI-010 | Subtitles | Selection/settings are lost after app switching or player exit. | User report | Reported |
@@ -18,9 +18,9 @@ This file tracks reported issues, not confirmed root causes. Do not mark an issu
 | KI-012 | Player controls | Play buttons misalign beside seek bar. | Screenshot reference | Reported |
 | KI-013 | Dropdowns | Dropdown opens on wrong side of associated option. | Screenshot reference | Reported |
 | KI-014 | Metadata scores | Tomatometer/Metacritic alignment is wrong with OMDb key enabled. | Screenshot reference | Reported |
-| KI-015 | Wave seek bar | Underlying seek bar shows behind played wave section. | User report | Reported |
+| KI-015 | Wave seek bar | Underlying seek bar shows behind played wave section. | Screenshot reference | Reported |
 | KI-016 | Storage limit | Unexpected content queued for download when nothing is explicitly pinned/downloaded; max-limit cleanup needs revision. | Screenshot reference | Reported |
-| KI-017 | Wi-Fi-only torrent policy | Stream read loop could resume a torrent after the network policy paused it; service recreation could leave engine policy stale; policy recovery could resume user-paused torrents. | Source trace; candidate fix in PR, requires device verification | Fix proposed; unverified |
+| KI-017 | Wi-Fi-only torrent policy | Stream read loop could resume a torrent after the network policy paused it; service recreation could leave engine policy stale; policy recovery could resume user-paused torrents. | Source trace; candidate fix in PR, latest beta test log supplied but not yet accessible for review | Fix proposed; device verification pending |
 
 ## Investigation protocol
 For each issue, record:
