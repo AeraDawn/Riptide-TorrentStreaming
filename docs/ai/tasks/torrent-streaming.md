@@ -21,9 +21,16 @@
 - The service-local policy state previously started as `false` on every service instance, so a recreated service could fail to reapply a still-blocked engine state.
 - Policy recovery previously resumed all eligible managed torrents without checking the Transfers screen's explicit user-pause set.
 - Candidate fix routes stream resumes through an engine guard, reapplies policy on the first service poll, preserves user-paused/held torrents on policy recovery, and logs policy transitions.
-- Latest beta device test: user supplied https://api.pastes.dev/y2uqGpo8O5 for review. The paste content was not accessible from the review environment. Treat device outcome as unverified until the raw log is available and reviewed; do not infer success or failure from the link alone.
+- Latest beta device self-test (2026-12-06) was reviewed from the raw log supplied in chat. Both 1080p titles passed torrent discovery, player startup, playback, subtitles, seeking, watched-state checks and cleanup. TV conversion passed for both. Ordinary cast controls and converted subtitle casting passed for *Night of the Living Dead*; the *Charade* converted subtitle-cast attempt timed out waiting for the self-test TV.
+- The excerpt shows active streaming piece reads/completions, 9 peers and 9 seeds, and multi-MB/s throughput. It does not show `TORRENT_PAUSED`/`TORRENT_RESUMED` or network-policy transition events. Treat this as positive general streaming regression evidence, not a direct Wi-Fi-only policy-transition verification.
 
-## Log review checklist for the supplied player test
+## Findings from latest beta self-test
+- Core player and torrent-streaming test coverage passed for two 1080p titles.
+- One converted subtitle-cast check failed only because the self-test TV did not respond within the five-second timeout. The converter had started, received first audio/video frames, and produced a segment. Investigate cast target reachability/response separately; do not attribute this to torrent starvation based on this excerpt.
+- The captured heartbeat reported 9 peers/9 seeds and approximately 5–6 MB/s session download throughput; requested pieces were completing. No explicit decoder dropped-frame counters were included.
+- No Wi-Fi-only policy transition or torrent pause/resume events are visible in this excerpt. A test that explicitly changes between unmetered and metered networks is still required to verify the policy fix.
+
+## Log review checklist for future policy-transition tests
 - Correlate playback stalls/buffering with `TORRENT_PAUSED`, `TORRENT_RESUMED`, and network-policy transition messages.
 - Check whether the active stream torrent is paused while the player is requesting data.
 - Check network classification (Wi-Fi/unmetered/metered/unavailable) around transitions.
