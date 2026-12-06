@@ -1,6 +1,6 @@
 # Current Task
 
-**Status:** Candidate fix is in beta testing; latest player-test log supplied, but its contents could not be retrieved for review yet.
+**Status:** Candidate fix has encouraging beta player-test evidence; Wi-Fi-policy transition coverage remains unverified.
 
 ## Active work
 Investigate intermittent Android playback stutter associated in time with enabling Wi-Fi-only. Earlier torrent diagnostics showed repeated pause/resume events. Source inspection identified a policy conflict: the stream reader could resume a torrent that the network policy had paused.
@@ -20,15 +20,16 @@ Investigate intermittent Android playback stutter associated in time with enabli
 ## Verification
 - Static source review performed against `Riptide-Beta`.
 - `scripts/check.sh` was inspected; it runs repository checks, shared/Windows tests, Android compilation and lint depending on mode.
-- User reports testing a latest beta containing the Wi-Fi-only changes and supplied a player-test log: https://api.pastes.dev/y2uqGpo8O5
-- The paste endpoint was inaccessible from the review environment, so no claims are made about playback outcome, log contents, or whether the fix worked. Request the raw log text or an alternate accessible paste before drawing conclusions.
-- Device verification remains pending review of the supplied evidence, including Wi-Fi and metered-network transitions.
+- Reviewed the user-supplied latest-beta self-test log (2026-12-06). Core playback, torrent discovery, subtitle display, seeking, watched-state detection, TV conversion, ordinary cast controls, converted subtitle casting on the first title, and cleanup passed for the two test films.
+- One converted subtitle-cast check for *Charade* failed after five seconds because the self-test TV did not respond. The converter initialized, received audio/video frames, and produced a segment before the cast target timeout; this points to the cast target/network response path, not an observed torrent starvation failure. It is isolated from the Wi-Fi-only policy fix unless further evidence links them.
+- During the captured log window, the torrent heartbeat showed 9 peers/9 seeds and multi-MB/s download throughput; requested pieces completed. No `TORRENT_PAUSED`/`TORRENT_RESUMED` or network-policy transition events appear in the supplied excerpt. Therefore this is encouraging playback regression evidence, but it does not directly verify behavior across metered/unmetered transitions or prove the Wi-Fi-only race is fixed.
+- No decoder dropped-frame metrics or explicit playback-stutter/buffering report is present. Device verification of the policy transition itself remains pending.
 
 ## Remaining investigation
-- Review the latest beta player-test log for policy transitions, torrent pause/resume, buffering, decoder dropped frames and playback timing.
-- Confirm whether the device was classified as metered/unavailable during any reported pauses.
-- Re-test stutter on fully downloaded content and while streaming incomplete content.
+- Re-test with Wi-Fi-only enabled while deliberately switching between unmetered Wi-Fi and a metered network; capture policy classification and pause/resume transitions.
+- Confirm active-stream continuity and explicit user-pause preservation during those transitions.
+- Re-test stutter on fully downloaded content and while streaming incomplete content; collect ExoPlayer/MediaCodec dropped-frame and buffering metrics.
 - Continue separate investigation of the SIGABRT native crash during app switching; no crash-specific code change is included in this PR.
 
 ## Session handoff
-Branch: `ai/fix-wifi-only-stream-pause-race` (based on `Riptide-Beta`). Application changes: `TorrentEngine.kt`, `TorrentStream.kt`, `SeedService.kt`. Documentation updated alongside source. Latest beta player-test evidence has been supplied but is not yet reviewed because the paste content could not be fetched. Next: obtain the raw log, inspect it, then update this status with evidence-based findings. Do not merge to `main`; beta-first workflow applies.
+Branch: `ai/fix-wifi-only-stream-pause-race` (based on `Riptide-Beta`). Application changes: `TorrentEngine.kt`, `TorrentStream.kt`, `SeedService.kt`. Documentation updated alongside source. Latest beta self-test log reviewed: core player/streaming checks passed; one Charade converted-cast test timed out waiting for the simulated TV. The excerpt contains no network-policy transition evidence, so directly test Wi-Fi-only behavior across network changes next. Do not merge to `main`; beta-first workflow applies.
