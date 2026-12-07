@@ -28,6 +28,7 @@
 | Windows playback | `desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt`, `player/Vlc.kt` | VLC/vlcj-based playback path. |
 | Subtitles | `app/src/main/java/io/github/aeradawn/riptide/SubtitleSearch.kt`, shared `ExternalSubtitles.kt` | Verify platform ownership and subtitle flow before changes. |
 | Casting/serving | Shared `CastManager.kt`, `StreamServer.kt` | Casting and local stream serving. |
+| Diagnostics and crash reporting | `shared/.../ui/DiagnosticsScreen.kt`, `shared/.../VerboseLog.kt`, Android `CrashLog.kt`, `DiagnosticBundle.kt` | Live event snapshot, verbose log files, crash capture and Android ZIP export. See `docs/ai/tasks/diagnostics.md`. |
 | Settings UI | Shared `SettingsScreen.kt`, `SettingsSections.kt` | Settings screen and sections. |
 | Storage UI | Shared `StorageScreen.kt`, `TorrentStore.kt`, `DownloadPins.kt` | Storage presentation and download pinning; verify ownership. |
 | Large detail/library UI | Shared `DetailsScreen.kt`, `LibraryScreen.kt` | Large UI files; use focused symbol/range reads. |
