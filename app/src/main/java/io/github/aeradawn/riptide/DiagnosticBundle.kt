@@ -56,11 +56,14 @@ object DiagnosticBundle {
             """.trimIndent())
 
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            @Suppress("DEPRECATION")
+            val legacyVersionCode = info.versionCode.toLong()
+            val versionCode = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else legacyVersionCode
             addText(zip, "summary.txt", buildString {
                 appendLine("Generated: ${Instant.now()}")
                 appendLine("App: ${BuildChannel.APP_NAME}")
                 appendLine("App version: ${Platform.appVersion}")
-                appendLine("Version code: ${if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()}")
+                appendLine("Version code: $versionCode")
                 appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
                 appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
                 appendLine("Supported ABIs: ${Build.SUPPORTED_ABIS.joinToString()}")
