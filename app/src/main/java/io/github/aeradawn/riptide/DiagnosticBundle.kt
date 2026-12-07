@@ -29,7 +29,7 @@ object DiagnosticBundle {
     private val torrentHash = Regex("""(?i)(Torrent\s+)[0-9a-f]{6,}(:)""")
     private val trackerHosts = Regex("""trackers=\[[^]]*]""")
     private val trackerMessage = Regex("""Last tracker message:.*""")
-    private val trackerLogLine = Regex("""^(\\S+\\s+TRACKER_[A-Z_]+:).*""")
+    private val trackerLogLine = Regex("""^(\S+\s+TRACKER_[A-Z_]+:).*""")
 
     fun create(context: Context): File? = runCatching {
         VerboseLog.flushAndWait()
