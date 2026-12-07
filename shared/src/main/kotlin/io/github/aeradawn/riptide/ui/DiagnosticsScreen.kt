@@ -93,33 +93,38 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
                     uploading = true
                     uploadLink = null
                     exportMessage = null
-                    val result = withContext(Dispatchers.IO) {
-                        VerboseLog.flushAndWait()
-                        PublicLogUploader.upload(
-                            "diagnostics",
-                            { links ->
-                                buildString {
-                                    appendLine("Riptide diagnostics — ${AppVersion.name}")
-                                    appendLine("Generated: ${java.util.Date()}")
-                                    appendLine()
-                                    appendLine(links["peers"]?.let { "peers.log: $it" } ?: "peers.log: not available")
-                                    appendLine(links["torrent"]?.let { "torrent.log: $it" } ?: "torrent.log: not available")
-                                    appendLine()
-                                    append(TorrentEngine.diagnostics())
-                                    links["app"]?.let { appendLine("app.log: $it") }
-                                }
-                            },
-                            mapOf(
-                                "app" to VerboseLog.readPart("app"),
-                                "peers" to VerboseLog.readPart("peers"),
-                                "torrent" to VerboseLog.readPart("torrent"),
-                            ),
-                        )
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            VerboseLog.flushAndWait()
+                            PublicLogUploader.upload(
+                                "diagnostics",
+                                { links ->
+                                    buildString {
+                                        appendLine("Riptide diagnostics — ${AppVersion.name}")
+                                        appendLine("Generated: ${java.util.Date()}")
+                                        appendLine()
+                                        appendLine(links["peers"]?.let { "peers.log: $it" } ?: "peers.log: not available")
+                                        appendLine(links["torrent"]?.let { "torrent.log: $it" } ?: "torrent.log: not available")
+                                        appendLine()
+                                        append(TorrentEngine.diagnostics())
+                                        links["app"]?.let { appendLine("app.log: $it") }
+                                    }
+                                },
+                                mapOf(
+                                    "app" to VerboseLog.readPart("app"),
+                                    "peers" to VerboseLog.readPart("peers"),
+                                    "torrent" to VerboseLog.readPart("torrent"),
+                                ),
+                            )
+                        }
+                        uploadLink = result.url
+                        exportMessage = if (result.url != null) "Public log link ready." else
+                            "Couldn't upload the log. ${result.errors.joinToString("; ")}"
+                    } catch (e: Throwable) {
+                        exportMessage = "Couldn't upload the log: ${e.message ?: "unexpected error"}"
+                    } finally {
+                        uploading = false
                     }
-                    uploadLink = result.url
-                    exportMessage = if (result.url != null) "Public log link ready." else
-                        "Couldn't upload the log. ${result.errors.joinToString("; ")}"
-                    uploading = false
                 }
             }
         }
@@ -129,7 +134,7 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
             GhostButton("Copy public link") { Platform.copy(link) }
         }
         Text(
-            "The share bundle redacts tracker URLs, passkeys, API tokens, IP addresses and torrent hashes. It may still contain media/file names; review it before sharing.",
+            "Exports redact tracker URLs, passkeys, API tokens, IP addresses and torrent hashes. Public links can be viewed by anyone who has the URL; media/file names may remain. Review before sharing.",
             style = MaterialTheme.typography.bodySmall,
             color = Palette.TextDim,
         )
