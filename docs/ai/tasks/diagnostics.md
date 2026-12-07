@@ -3,9 +3,9 @@
 ## User workflow
 1. Open Settings → Advanced → Troubleshooting → Open diagnostics (or the Diagnostics shortcut on the library).
 2. Reproduce the issue first. For detailed playback/torrent traces, enable Settings → Advanced → Verbose log before opening the affected video.
-3. Return to Diagnostics and tap **Share bundle**.
-4. Choose the chat, email or file destination. The ZIP can be uploaded directly to ChatGPT; no paste service is required.
-5. Review the archive before posting it publicly. Event logs may still contain media/file names or contextual details.
+3. Return to Diagnostics and choose **Share bundle** for a ZIP, or **Upload log (public link)** to publish the current snapshot and available split logs.
+4. Choose a destination for the ZIP, or copy the generated paste URL. Public URLs can be viewed by anyone who obtains them.
+5. Review the ZIP or paste content before public sharing; media/file names and contextual details may remain.
 
 ## Android implementation
 - app/src/main/java/io/github/aeradawn/riptide/DiagnosticBundle.kt builds a ZIP in the app-private files/logs/ directory.
@@ -27,11 +27,14 @@ The archive does not include torrent payloads, downloads, library databases, acc
 The export redacts tracker URLs and tracker-tagged log details, tracker hosts in the diagnostic snapshot, magnet links, passkeys/API keys/tokens, long hexadecimal identifiers, labelled short torrent hashes, and IPv4/IPv6 addresses. The live Diagnostics screen already receives passkey/IP-filtered engine events. The ZIP and public paste may still include media/file names and contextual details; the ZIP also includes stack frames and device model details. Users are told to review content before public sharing. Do not add raw settings, credentials, tracker lists, magnet links or unfiltered identifiers to the bundle.
 
 ## Validation status
-- Latest PR revision passed GitHub Actions quick checks, changed-code checks and Android compilation.
+- The earlier ZIP-only revision passed quick checks, changed-code checks and Android compilation. The shared public-uploader changes are undergoing a fresh PR validation run.
 - Device validation is still required: verify export with verbose logging both off and on, crash-report retention, ZIP contents/redaction, and Android chooser/FileProvider access.
 
 ## Device validation checklist
-- Confirm the Diagnostics screen shows Share bundle even when verbose logging is off.
+- Confirm the Diagnostics screen shows Share bundle and Upload log (public link) even when verbose logging is off.
+- Upload with verbose logging off: the current snapshot should still produce a main paste, with split-log links omitted.
+- Upload with verbose logging on: app, peers and torrent parts should upload and the main paste should preserve their generated links.
+- Inspect public pastes for passkeys, API tokens, tracker URLs/hosts, IP addresses and torrent hashes; verify that only the generated part URLs are preserved.
 - Export with verbose logging off: summary and recent-events files should still be present; verbose logs are optional.
 - Export after enabling verbose logging: current and split logs should be included and flushed.
 - Trigger/capture a crash, relaunch, and confirm crash-report.txt survives after dismissing the startup crash dialog.
@@ -49,5 +52,5 @@ The export redacts tracker URLs and tracker-tagged log details, tracker hosts in
 - PublicLogUploader in shared VerboseLog.kt owns the single uploader implementation used by both SelfTest and DiagnosticsScreen.
 - It tries pastes.dev first, then paste.rs, then dpaste.com; it uploads app/peer/torrent parts separately and links them from the main report.
 - Upload is always user-initiated. The returned URL is public to anyone who obtains it; the UI offers a copy-link action.
-- Sanitization is applied immediately before every upload. This is separate from the ZIP export, which retains its own filtering and includes the optional crash report/device metadata.
+- Sanitization is applied immediately before every public upload. This is separate from the ZIP export, which retains its own filtering and includes the optional crash report/device metadata.
 - The public paste contains the live diagnostic snapshot and available verbose log parts; it does not currently include the retained crash report or full device metadata. Use Share bundle when those are needed.
