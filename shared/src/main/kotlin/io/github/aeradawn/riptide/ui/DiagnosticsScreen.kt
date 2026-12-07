@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +41,7 @@ import io.github.aeradawn.riptide.VerboseLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 /** Live view of what libtorrent is doing, with a Copy button for sharing. */
 @Composable
@@ -47,6 +49,9 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
     var text by remember { mutableStateOf("Loading…") }
     var shown by remember { mutableStateOf("Loading…") }
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    var exporting by remember { mutableStateOf(false) }
+    var exportMessage by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         while (true) {
             text = withContext(Dispatchers.IO) { runCatching { TorrentEngine.diagnostics() }.getOrElse { it.toString() } }
@@ -63,14 +68,30 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
             BackButton(onClick = onClose)
             Spacer(Modifier.width(12.dp))
             Text("Diagnostics", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            if (TorrentEngine.verbose) GhostButton(if (Platform.isDesktop) "Log folder" else "Log file") {
+            GradientButton("Copy", icon = Icons.Rounded.ContentCopy) { clipboard.setText(AnnotatedString(text)) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (TorrentEngine.verbose) GhostButton(if (Platform.isDesktop) "Log folder" else "Log files") {
                 VerboseLog.flush()
                 VerboseLog.file?.takeIf { it.exists() }?.let { Platform.shareLog(it) }
             }
-            Spacer(Modifier.width(8.dp))
-            GradientButton("Copy", icon = Icons.Rounded.ContentCopy) { clipboard.setText(AnnotatedString(text)) }
+            if (!Platform.isDesktop) GhostButton(if (exporting) "Preparing…" else "Share bundle") {
+                if (!exporting) scope.launch {
+                    exporting = true
+                    exportMessage = null
+                    val bundle = withContext(Dispatchers.IO) { Platform.createDiagnosticsBundle() }
+                    if (bundle != null) Platform.shareDiagnosticsBundle(bundle)
+                    else exportMessage = "Couldn't create the diagnostic bundle. Try again."
+                    exporting = false
+                }
+            }
         }
-        Text("Passkeys are removed from this log, so it's safe to paste.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+        exportMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
+        Text(
+            "The share bundle redacts tracker URLs, passkeys, API tokens, IP addresses and torrent hashes. It may still contain media/file names; review it before sharing.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Palette.TextDim,
+        )
         SelectionContainer(
             Modifier
                 .weight(1f)
