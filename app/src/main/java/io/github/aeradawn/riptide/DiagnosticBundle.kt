@@ -29,6 +29,7 @@ object DiagnosticBundle {
     private val torrentHash = Regex("""(?i)(Torrent\s+)[0-9a-f]{6,}(:)""")
     private val trackerHosts = Regex("""trackers=\[[^]]*]""")
     private val trackerMessage = Regex("""Last tracker message:.*""")
+    private val trackerLogLine = Regex("""^(\\S+\\s+TRACKER_[A-Z_]+:).*""")
 
     fun create(context: Context): File? = runCatching {
         VerboseLog.flushAndWait()
@@ -79,6 +80,8 @@ object DiagnosticBundle {
                 }
             }
         }
+        logs.listFiles()?.filter { it.name.startsWith("riptide-diagnostics-") && it.name.endsWith(".zip") }
+            ?.sortedByDescending { it.lastModified() }?.drop(3)?.forEach { it.delete() }
         archive.takeIf { it.isFile && it.length() > 0 }
     }.getOrNull()
 
@@ -107,6 +110,7 @@ object DiagnosticBundle {
             line = trackerMessage.replace(line, "Last tracker message: [redacted]")
             line = torrentHash.replace(line, "$1[hash]$2")
         }
+        line = trackerLogLine.replace(line, "$1 [tracker details redacted]")
         line = secretValue.replace(line, "$1=[redacted]")
         line = bearer.replace(line, "$1[redacted]")
         line = url.replace(line, "[URL redacted]")
