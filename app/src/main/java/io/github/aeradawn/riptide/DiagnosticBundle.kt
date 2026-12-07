@@ -6,9 +6,9 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStreamReader
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.TimeZone
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -33,14 +33,13 @@ object DiagnosticBundle {
     fun create(context: Context): File? = runCatching {
         VerboseLog.flushAndWait()
         val logs = File(context.filesDir, "logs").apply { mkdirs() }
-        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
-            .withZone(ZoneId.systemDefault()).format(Instant.now())
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val version = Platform.appVersion.replace(Regex("[^A-Za-z0-9._-]"), "_").take(24).ifBlank { "unknown" }
         val archive = File(logs, "riptide-diagnostics-$version-$stamp.zip")
         ZipOutputStream(archive.outputStream().buffered()).use { zip ->
             addText(zip, "README.txt", """
                 Riptide diagnostic bundle
-                Generated: ${Instant.now()}
+                Generated: ${Date()}
 
                 Contents:
                 - summary.txt: app, Android and device version details
@@ -60,7 +59,7 @@ object DiagnosticBundle {
             val legacyVersionCode = info.versionCode.toLong()
             val versionCode = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else legacyVersionCode
             addText(zip, "summary.txt", buildString {
-                appendLine("Generated: ${Instant.now()}")
+                appendLine("Generated: ${Date()}")
                 appendLine("App: ${BuildChannel.APP_NAME}")
                 appendLine("App version: ${Platform.appVersion}")
                 appendLine("Version code: $versionCode")
@@ -68,7 +67,7 @@ object DiagnosticBundle {
                 appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
                 appendLine("Supported ABIs: ${Build.SUPPORTED_ABIS.joinToString()}")
                 appendLine("Locale: ${Locale.getDefault().toLanguageTag()}")
-                appendLine("Time zone: ${ZoneId.systemDefault()}")
+                appendLine("Time zone: ${TimeZone.getDefault().id}")
             })
             addText(zip, "recent-events.txt", sanitize(TorrentEngine.diagnostics(), diagnostics = true))
             File(logs, "last_crash_report.txt").takeIf { it.isFile }?.let {
