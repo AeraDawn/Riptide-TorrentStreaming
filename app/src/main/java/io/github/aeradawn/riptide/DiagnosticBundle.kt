@@ -26,6 +26,8 @@ object DiagnosticBundle {
     private val ipv4 = Regex("""(?<![\w.])\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\w.])""")
     private val ipv6 = Regex("""\[(?:[0-9a-fA-F]{1,4}:){2,}[0-9a-fA-F:]*]""")
     private val longHex = Regex("""(?i)\b[0-9a-f]{24,}\b""")
+    private val hashLabel = Regex("""(?i)\b(?:torrent|infohash|hash)(?:\s+|=|:)\s*[0-9a-f]{6,40}\b""")
+    private val magnet = Regex("""(?i)\bmagnet:\?[^\s"'<>]+""")
     private val torrentHash = Regex("""(?i)(Torrent\s+)[0-9a-f]{6,}(:)""")
     private val trackerHosts = Regex("""trackers=\[[^]]*]""")
     private val trackerMessage = Regex("""Last tracker message:.*""")
@@ -111,6 +113,8 @@ object DiagnosticBundle {
             line = torrentHash.replace(line, "$1[hash]$2")
         }
         line = trackerLogLine.replace(line, "$1 [tracker details redacted]")
+        line = magnet.replace(line, "[magnet link redacted]")
+        line = hashLabel.replace(line, "torrent [hash redacted]")
         line = secretValue.replace(line, "$1=[redacted]")
         line = bearer.replace(line, "$1[redacted]")
         line = url.replace(line, "[URL redacted]")
