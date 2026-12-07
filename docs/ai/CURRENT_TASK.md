@@ -11,7 +11,7 @@ Extend diagnostics sharing with both a privacy-filtered ZIP and the same public 
 - Include app/device/version metadata, recent player/torrent events, available verbose logs and the latest retained crash report.
 - Redact tracker URLs/hosts, passkeys, API tokens, long torrent hashes and IP addresses.
 - Exclude torrent payloads, downloads, library databases, account data and settings.
-- Keep Windows compatible; ZIP and public-paste upload actions are Android-only, while Windows retains its existing log-folder workflow.
+- Keep Windows compatible; public-paste upload is available on both platforms, while ZIP bundle export is Android-only and Windows retains its existing log-folder workflow.
 - Centralize the public uploader so self-test and normal Diagnostics cannot drift apart; sanitize every public upload immediately before sending.
 - Do not merge to main; beta-first workflow applies.
 
