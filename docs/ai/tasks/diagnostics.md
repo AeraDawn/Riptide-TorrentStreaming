@@ -21,7 +21,7 @@
 - crash-report.txt: most recently captured Java/native/ANR report, if one exists.
 - logs/verbose.log, previous.log, app.log, peers.log, torrent.log: only files that exist and are non-empty.
 
-The archive does not include torrent payloads, downloads, library databases, account data or settings files.
+The archive does not include torrent payloads, downloads, library databases, account data or settings files. Only the three most recent exported ZIPs are retained in app-private storage.
 
 ## Privacy handling
 The export redacts tracker URLs, tracker hosts in the diagnostic snapshot, passkeys/API keys/tokens, long hexadecimal identifiers, torrent hashes in the snapshot, and IPv4/IPv6 addresses. The live Diagnostics screen already receives passkey/IP-filtered engine events. The archive can still include media/file names, stack frames and device model details; users are told to review it before public sharing. Do not add raw settings, credentials, tracker lists, magnet links or unfiltered identifiers to the bundle.
