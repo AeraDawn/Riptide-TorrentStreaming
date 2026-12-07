@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.aeradawn.riptide.Platform
+import io.github.aeradawn.riptide.PublicLogUploader
 import io.github.aeradawn.riptide.TorrentEngine
 import io.github.aeradawn.riptide.VerboseLog
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +53,8 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var exporting by remember { mutableStateOf(false) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
+    var uploading by remember { mutableStateOf(false) }
+    var uploadLink by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         while (true) {
             text = withContext(Dispatchers.IO) { runCatching { TorrentEngine.diagnostics() }.getOrElse { it.toString() } }
@@ -85,8 +88,46 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
                     exporting = false
                 }
             }
+            if (!Platform.isDesktop) GhostButton(if (uploading) "Uploading…" else "Upload log (public link)") {
+                if (!uploading) scope.launch {
+                    uploading = true
+                    uploadLink = null
+                    exportMessage = null
+                    val result = withContext(Dispatchers.IO) {
+                        VerboseLog.flushAndWait()
+                        PublicLogUploader.upload(
+                            "diagnostics",
+                            { links ->
+                                buildString {
+                                    appendLine("Riptide diagnostics — ${AppVersion.name}")
+                                    appendLine("Generated: ${java.util.Date()}")
+                                    appendLine()
+                                    appendLine(links["peers"]?.let { "peers.log: $it" } ?: "peers.log: not available")
+                                    appendLine(links["torrent"]?.let { "torrent.log: $it" } ?: "torrent.log: not available")
+                                    appendLine()
+                                    append(TorrentEngine.diagnostics())
+                                    links["app"]?.let { appendLine("\\napp.log: $it") }
+                                }
+                            },
+                            mapOf(
+                                "app" to VerboseLog.readPart("app"),
+                                "peers" to VerboseLog.readPart("peers"),
+                                "torrent" to VerboseLog.readPart("torrent"),
+                            ),
+                        )
+                    }
+                    uploadLink = result.url
+                    exportMessage = if (result.url != null) "Public log link ready." else
+                        "Couldn't upload the log. ${result.errors.joinToString("; ")}"
+                    uploading = false
+                }
+            }
         }
         exportMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
+        uploadLink?.let { link ->
+            Text(link, style = MaterialTheme.typography.bodySmall, color = Palette.Coral)
+            GhostButton("Copy public link") { Platform.copy(link) }
+        }
         Text(
             "The share bundle redacts tracker URLs, passkeys, API tokens, IP addresses and torrent hashes. It may still contain media/file names; review it before sharing.",
             style = MaterialTheme.typography.bodySmall,
