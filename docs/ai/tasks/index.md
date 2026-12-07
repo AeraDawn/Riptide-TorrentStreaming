@@ -11,6 +11,7 @@ Read only the context map relevant to the active task, in addition to `../AI_INS
 | Storage and watch history | [storage-history.md](storage-history.md) |
 | Settings and UI | [settings-ui.md](settings-ui.md) |
 | Search and network | [search-network.md](search-network.md) |
+| Diagnostics and crash reporting | [diagnostics.md](diagnostics.md) |
 | Build, tests and CI | [build-ci.md](build-ci.md) |
 
 These maps are navigation aids, not authoritative descriptions of current implementation. Verify source before editing and update the relevant map when a durable architecture detail changes.

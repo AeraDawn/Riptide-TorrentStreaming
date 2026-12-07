@@ -70,7 +70,12 @@ object CrashLog {
                 }
             }
         }
-        return sb.toString().takeIf { it.isNotBlank() }
+        val report = sb.toString().takeIf { it.isNotBlank() }
+        if (report != null) runCatching {
+            val logs = File(context.filesDir, "logs").apply { mkdirs() }
+            File(logs, "last_crash_report.txt").writeText(report)
+        }
+        return report
     }
 }
 

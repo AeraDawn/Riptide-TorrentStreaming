@@ -69,6 +69,11 @@ object Platform {
     /** Shows a log file in Explorer. */
     fun shareLog(file: File) = openFolder(file.parentFile ?: file)
 
+    /** Diagnostic ZIP export is currently Android-only; keep the shared UI contract available. */
+    fun createDiagnosticsBundle(): File? = null
+
+    fun shareDiagnosticsBundle(file: File) = openFolder(file.parentFile ?: file)
+
     fun copy(text: String) {
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
         Toasts.show("Copied")

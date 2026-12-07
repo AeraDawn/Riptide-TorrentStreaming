@@ -17,6 +17,7 @@ This is the master roadmap. Keep individual implementation sessions focused by c
 ### Player and interface
 - [ ] Investigate intermittent playback stutter, including fully downloaded episodes; network throughput is not the likely cause. Candidate Wi-Fi-only pause/resume race fix proposed in PR; verify on-device before marking resolved.
 - [ ] Investigate 4K playback stutter.
+- [ ] Investigate SIGABRT native crash when returning to Riptide during active playback; collect a diagnostic bundle from the affected device.
 - [ ] Investigate playback framerate issues using the supplied log.
 - [ ] Preserve subtitle selection/settings when switching apps and across player exits/re-entry.
 - [ ] Investigate incorrect credits/next-episode detection (reported on Game of Thrones S01E03), especially after the player remains backgrounded; screenshot reference exists.
@@ -73,6 +74,7 @@ This is the master roadmap. Keep individual implementation sessions focused by c
 - [ ] Replace the app name font and improve the logo; visual direction will be supplied by the project owner.
 
 ## Documentation and development workflow
+- [ ] Validate Android diagnostics exports on-device: ZIP bundle (metadata, recent events, verbose logs, retained crash report) and public paste link (shared uploader with player self-test); verify redaction and sharing. Implementation is in beta; device validation remains.
 - [ ] Rewrite README to foreground differentiators: fast stream startup, modified libtorrent4j branch, and core torrent-streaming capabilities.
 - [ ] Improve AI-assisted development/commit workflow to reduce repeated context loading and token use.
 - [ ] Maintain source-file maps and task-specific context documents; prefer reading only files relevant to the active task.

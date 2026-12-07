@@ -12,7 +12,7 @@ This file tracks reported issues, not confirmed root causes. Do not mark an issu
 | KI-006 | Windows verification | Cloudflare check fails; proposed in-app browser flow. | User report | Reported |
 | KI-007 | Playback | Intermittent stutter remains on fully downloaded content. | User report; torrent log showed repeated pause/resume events | Investigating |
 | KI-008 | 4K playback | Stuttering reported on 4K videos. | User report | Reported |
-| KI-009 | Framerate | Playback framerate problems require investigation. | Log to be supplied | Awaiting evidence |
+| KI-009 | Framerate | Playback framerate problems require investigation. | Diagnostic bundle export is now available in the beta feature branch; device log capture still needed | Awaiting diagnostic bundle |
 | KI-010 | Subtitles | Selection/settings are lost after app switching or player exit. | User report | Reported |
 | KI-011 | Credits detection | Next-episode prompt appeared during credits on GoT S01E03; background time tracking may be involved. | Screenshot reference | Reported |
 | KI-012 | Player controls | Play buttons misalign beside seek bar. | Screenshot reference | Reported |
@@ -20,6 +20,7 @@ This file tracks reported issues, not confirmed root causes. Do not mark an issu
 | KI-014 | Metadata scores | Tomatometer/Metacritic alignment is wrong with OMDb key enabled. | Screenshot reference | Reported |
 | KI-015 | Wave seek bar | Underlying seek bar shows behind played wave section. | User report | Reported |
 | KI-016 | Storage limit | Unexpected content queued for download when nothing is explicitly pinned/downloaded; max-limit cleanup needs revision. | Screenshot reference | Reported |
+| KI-018 | Native crash | SIGABRT reported when returning to Riptide while playback was active. | Incomplete user-provided native trace; diagnostic bundle export added on beta feature branch | Investigating |
 | KI-017 | Wi-Fi-only torrent policy | Stream read loop could resume a torrent after the network policy paused it; service recreation could leave engine policy stale; policy recovery could resume user-paused torrents. | Source trace; candidate fix in PR, requires device verification | Fix proposed; unverified |
 
 ## Investigation protocol

@@ -475,64 +475,23 @@ object SelfTest {
     val uploaded = MutableStateFlow<String?>(null)
     val uploading = MutableStateFlow(false)
 
-    /**
-     * Upload the report to a public paste site (paste.rs, or dpaste.com if that fails) and keep
-     * the link: short enough to read out or paste in a message. The log is public there; it has
-     * IP addresses masked and passkeys removed, like every Riptide log.
-     */
+    /** Upload the self-test results and split diagnostic logs through the shared public uploader. */
     fun upload() {
         if (uploading.value) return
         uploading.value = true
         scope.launch {
             try {
-                val errors = mutableListOf<String>()
-                // The log goes up split by subject (VerboseLog): peers and torrent first, then the
-                // main paste with the results, links to those two, and app.log. Each stays small
-                // enough to read on its own.
                 val logs = io.github.aeradawn.riptide.VerboseLog
-                val peers = logs.readPart("peers")?.let { paste("peers.log", it, errors) }
-                val torrent = logs.readPart("torrent")?.let { paste("torrent.log", it, errors) }
-                val link = paste("self-test", mainReport(peers, torrent), errors)
-                uploaded.value = link
-                note(if (link != null) "Self-test log uploaded: $link" else "Couldn't upload the self-test log: ${errors.joinToString("; ")}")
+                val result = io.github.aeradawn.riptide.PublicLogUploader.upload(
+                    "self-test",
+                    { links -> mainReport(links["peers"], links["torrent"]) },
+                    mapOf("peers" to logs.readPart("peers"), "torrent" to logs.readPart("torrent")),
+                )
+                uploaded.value = result.url
+                note(if (result.url != null) "Self-test log uploaded: ${result.url}" else
+                    "Couldn't upload the self-test log: ${result.errors.joinToString("; ")}")
             } finally { uploading.value = false }
         }
-    }
-
-    /** Uploads [text] to the first paste site that takes it (smaller copies if needed). */
-    private fun paste(name: String, text: String, errors: MutableList<String>): String? {
-        val full = if (name == "self-test") text else "Riptide self-test ${io.github.aeradawn.riptide.ui.AppVersion.name} — $name\n\n$text"
-        // pastes.dev takes gzip uploads, so even a long log fits; the others are fallbacks.
-        val sites: List<Pair<String, (String) -> String>> = listOf(
-            "pastes.dev" to { t ->
-                val key = JSONObjectCompat.key(post("https://api.pastes.dev/post", gzip(t), "text/plain; charset=utf-8", gzip = true))
-                "https://api.pastes.dev/$key"
-            },
-            "paste.rs" to { t -> post("https://paste.rs/", t.toByteArray(), "text/plain; charset=utf-8").trim() },
-            "dpaste.com" to { t ->
-                val form = "content=" + java.net.URLEncoder.encode(t, "UTF-8") + "&syntax=text&expiry_days=30"
-                post("https://dpaste.com/api/v2/", form.toByteArray(), "application/x-www-form-urlencoded").trim()
-            },
-        )
-        for ((site, send) in sites) for (size in listOf(Int.MAX_VALUE, 8_000_000, 900_000, 400_000)) {
-            if (size != Int.MAX_VALUE && full.length <= size) continue
-            val t = if (full.length <= size) full else full.take(20_000) + "\n…(log trimmed to fit)…\n" + full.takeLast(size - 20_100)
-            val r = runCatching { send(t) }
-            val url = r.getOrNull()?.takeIf { it.startsWith("http") }
-            if (url != null) return url
-            errors += "$name to $site (${minOf(size, full.length) / 1000} KB): ${r.exceptionOrNull()?.message ?: r.getOrNull()?.take(80)}"
-        }
-        return null
-    }
-
-    private object JSONObjectCompat {
-        fun key(json: String): String = org.json.JSONObject(json).getString("key")
-    }
-
-    private fun gzip(t: String): ByteArray {
-        val b = java.io.ByteArrayOutputStream()
-        java.util.zip.GZIPOutputStream(b).use { it.write(t.toByteArray()) }
-        return b.toByteArray()
     }
 
     /** The results, links to the other parts of the log, then app.log (or the whole log). */

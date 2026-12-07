@@ -27,6 +27,7 @@
 | Android playback | `app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt`, `TorrentDataSource.kt` | Media3/ExoPlayer path and torrent data source. |
 | Windows playback | `desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt`, `player/Vlc.kt` | VLC/vlcj-based playback path. |
 | Subtitles | `app/src/main/java/io/github/aeradawn/riptide/SubtitleSearch.kt`, shared `ExternalSubtitles.kt` | Verify platform ownership and subtitle flow before changes. |
+| Diagnostics and log sharing | `shared/.../VerboseLog.kt`, `shared/.../ui/DiagnosticsScreen.kt`, Android `DiagnosticBundle.kt` | Shared public paste uploader plus Android ZIP bundle export. See `docs/ai/tasks/diagnostics.md`. |
 | Casting/serving | Shared `CastManager.kt`, `StreamServer.kt` | Casting and local stream serving. |
 | Settings UI | Shared `SettingsScreen.kt`, `SettingsSections.kt` | Settings screen and sections. |
 | Storage UI | Shared `StorageScreen.kt`, `TorrentStore.kt`, `DownloadPins.kt` | Storage presentation and download pinning; verify ownership. |
