@@ -74,7 +74,7 @@ This is the master roadmap. Keep individual implementation sessions focused by c
 - [ ] Replace the app name font and improve the logo; visual direction will be supplied by the project owner.
 
 ## Documentation and development workflow
-- [ ] Add one-tap diagnostic bundle export with app/device/version metadata, recent player/torrent events, verbose logs and retained crash reports; redact tracker URLs, passkeys, API tokens, torrent hashes and IP addresses. Android implementation is in beta and requires device validation.
+- [ ] Validate Android diagnostics exports on-device: ZIP bundle (metadata, recent events, verbose logs, retained crash report) and public paste link (shared uploader with player self-test); verify redaction and sharing. Implementation is in beta; device validation remains.
 - [ ] Rewrite README to foreground differentiators: fast stream startup, modified libtorrent4j branch, and core torrent-streaming capabilities.
 - [ ] Improve AI-assisted development/commit workflow to reduce repeated context loading and token use.
 - [ ] Maintain source-file maps and task-specific context documents; prefer reading only files relevant to the active task.
