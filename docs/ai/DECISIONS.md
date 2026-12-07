@@ -29,6 +29,11 @@ Record durable architectural and workflow decisions here. Add the date, context,
 - **Context:** Large files and multi-platform code make broad rereads costly.
 - **Consequence:** Keep maps concise, update them when verified architecture changes, and never treat documentation as more authoritative than current source.
 
+### D-007 — Explicit, privacy-filtered diagnostic export
+- **Decision:** Prefer a user-initiated diagnostic ZIP over relying on paste-site retrieval. Include only app/device metadata, current diagnostic events, retained crash details and known log files; exclude torrent data, account data and settings.
+- **Context:** External paste services can block automated retrieval, while Riptide already has live diagnostics, verbose log files and Android crash capture.
+- **Consequence:** Redact tracker URLs/hosts, passkeys, API tokens, long torrent hashes and IP addresses; warn that media/file names and device details may remain. Export only after the user taps Share bundle. Android is the initial target; Windows retains its current log-folder workflow.
+
 ## Pending decisions
 - Confirm preferred merge strategy for the infrastructure branch.
 - Determine whether a dedicated Gradle convention/build module would provide measurable value; do not restructure build logic without profiling.
