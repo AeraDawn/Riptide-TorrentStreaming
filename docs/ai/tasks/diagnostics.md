@@ -24,7 +24,7 @@
 The archive does not include torrent payloads, downloads, library databases, account data or settings files. Only the three most recent exported ZIPs are retained in app-private storage.
 
 ## Privacy handling
-The export redacts tracker URLs, tracker hosts in the diagnostic snapshot, passkeys/API keys/tokens, long hexadecimal identifiers, torrent hashes in the snapshot, and IPv4/IPv6 addresses. The live Diagnostics screen already receives passkey/IP-filtered engine events. The archive can still include media/file names, stack frames and device model details; users are told to review it before public sharing. Do not add raw settings, credentials, tracker lists, magnet links or unfiltered identifiers to the bundle.
+The export redacts tracker URLs and tracker-tagged log details, tracker hosts in the diagnostic snapshot, magnet links, passkeys/API keys/tokens, long hexadecimal identifiers, labelled short torrent hashes, and IPv4/IPv6 addresses. The live Diagnostics screen already receives passkey/IP-filtered engine events. The archive can still include media/file names, stack frames and device model details; users are told to review it before public sharing. Do not add raw settings, credentials, tracker lists, magnet links or unfiltered identifiers to the bundle.
 
 ## Validation checklist
 - Build Android beta and confirm the Diagnostics screen shows Share bundle even when verbose logging is off.
