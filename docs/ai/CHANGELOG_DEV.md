@@ -3,7 +3,7 @@
 A concise record of meaningful development work. This is not a replacement for Git history.
 
 ## Unreleased
-- Added Android one-tap diagnostic ZIP export from the Diagnostics screen. Bundles app/device metadata, recent engine/player events, available verbose logs and the latest retained crash report; filters tracker URLs/hosts, credentials, long torrent hashes and IP addresses. Latest PR revision passed quick checks, changed-code checks and Android compilation; device validation remains pending.
+- Added Android diagnostic ZIP export and a public-link log upload action to the Diagnostics screen. The shared PublicLogUploader now powers both normal diagnostics and the beta player self-test, using pastes.dev with paste.rs/dpaste.com fallbacks, split log parts and centralized redaction of tracker details, credentials, hashes and IP addresses. The ZIP additionally includes app/device metadata and the retained crash report. New uploader/UI changes await GitHub Actions validation and device testing.
 - Updated CI path selection: every change receives quick repository checks, while docs-only beta pushes skip Gradle setup; PR checks select Gradle checks and Android compilation from changed paths. Workflow validation is pending.
 - Proposed a Wi-Fi-only pause/resume coordination fix: stream reads now defer to the engine network policy, SeedService reapplies policy after recreation, user-paused torrents remain paused on policy recovery, and network-policy transitions are logged. Device verification is still required.
 - Added initial AI development documentation and task-navigation structure on `ai/development-infrastructure`.
