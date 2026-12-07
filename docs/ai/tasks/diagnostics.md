@@ -12,7 +12,7 @@
 - app/src/main/java/io/github/aeradawn/riptide/Platform.kt creates the bundle and shares it through the existing FileProvider.
 - app/src/main/java/io/github/aeradawn/riptide/CrashLog.kt retains the latest crash report at files/logs/last_crash_report.txt after the one-time startup dialog consumes it.
 - shared/src/main/kotlin/io/github/aeradawn/riptide/VerboseLog.kt exposes a synchronous flush and the shared PublicLogUploader used by both the beta self-test and regular Diagnostics screen.
-- shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DiagnosticsScreen.kt exposes both Share bundle and Upload log (public link) actions on Android. Windows retains its existing log-folder workflow; ZIP export is not implemented there.
+- shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DiagnosticsScreen.kt exposes Upload log (public link) on Android and Windows, plus Share bundle on Android. Windows retains its existing log-folder workflow; ZIP export is not implemented there.
 
 ## Bundle contents
 - README.txt: contents, privacy notes and capture instructions.
