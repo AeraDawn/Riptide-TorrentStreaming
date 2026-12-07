@@ -20,7 +20,8 @@ This file tracks reported issues, not confirmed root causes. Do not mark an issu
 | KI-014 | Metadata scores | Tomatometer/Metacritic alignment is wrong with OMDb key enabled. | Screenshot reference | Reported |
 | KI-015 | Wave seek bar | Underlying seek bar shows behind played wave section. | User report | Reported |
 | KI-016 | Storage limit | Unexpected content queued for download when nothing is explicitly pinned/downloaded; max-limit cleanup needs revision. | Screenshot reference | Reported |
-| KI-018 | Native crash | SIGABRT reported when returning to Riptide while playback was active. | Incomplete user-provided native trace; diagnostic bundle export added on beta feature branch | Investigating |\n| KI-017 | Wi-Fi-only torrent policy | Stream read loop could resume a torrent after the network policy paused it; service recreation could leave engine policy stale; policy recovery could resume user-paused torrents. | Source trace; candidate fix in PR, requires device verification | Fix proposed; unverified |
+| KI-018 | Native crash | SIGABRT reported when returning to Riptide while playback was active. | Incomplete user-provided native trace; diagnostic bundle export added on beta feature branch | Investigating |
+| KI-017 | Wi-Fi-only torrent policy | Stream read loop could resume a torrent after the network policy paused it; service recreation could leave engine policy stale; policy recovery could resume user-paused torrents. | Source trace; candidate fix in PR, requires device verification | Fix proposed; unverified |
 
 ## Investigation protocol
 For each issue, record:
