@@ -1,6 +1,6 @@
 # Current Task
 
-**Status:** Android diagnostic bundle export implemented; latest GitHub Actions checks and Android compilation passed. Device validation remains pending.
+**Status:** ZIP and public-link diagnostics exports implemented on the feature branch; GitHub Actions validation for the latest shared-uploader changes is in progress. Device validation remains pending.
 
 ## Active work
 Extend diagnostics sharing with both a privacy-filtered ZIP and the same public paste-link workflow already used by the player self-test.
@@ -29,7 +29,7 @@ Extend diagnostics sharing with both a privacy-filtered ZIP and the same public 
 
 ## Verification
 - Source paths and existing Android crash/logging/diagnostics architecture inspected on Riptide-Beta before implementation.
-- Latest PR revision passed GitHub Actions quick checks, changed-code checks, and Android compilation.
+- The earlier ZIP-only revision passed quick checks, changed-code checks and Android compilation. The latest shared-uploader revision has passed quick checks; changed-code checks and Android compilation are still running.
 - No device test has been run. Still verify FileProvider sharing, public paste upload and generated part links, redaction against representative secrets/IPs/hashes, export with verbose logging both off and on, crash-report retention and ZIP contents on an Android device.
 - Android minimum SDK is 24; implementation uses SimpleDateFormat rather than java.time to avoid requiring API 26+ desugaring.
 
