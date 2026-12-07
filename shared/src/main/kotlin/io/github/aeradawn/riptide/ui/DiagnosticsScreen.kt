@@ -106,7 +106,7 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
                                     appendLine(links["torrent"]?.let { "torrent.log: $it" } ?: "torrent.log: not available")
                                     appendLine()
                                     append(TorrentEngine.diagnostics())
-                                    links["app"]?.let { appendLine("\\napp.log: $it") }
+                                    links["app"]?.let { appendLine("app.log: $it") }
                                 }
                             },
                             mapOf(
