@@ -39,6 +39,11 @@ Riptide has Android (`app/`) and Windows desktop (`desktop/`) applications, with
 - The settings UI currently uses an editable draft/preview/commit flow. Automatic-save plus revert behavior should preserve a clear original-value snapshot and handle validation and dependent settings.
 - Shared Compose UI is used for substantial parts of the interface; platform-specific capabilities still need explicit handling.
 
+### Diagnostics and log sharing
+- `VerboseLog.kt` writes the full verbose log and app/peer/torrent split logs. `PublicLogUploader` in the same shared source owns the explicit public-paste upload flow used by the beta player self-test and Android Diagnostics screen.
+- Android `DiagnosticBundle.kt` creates a separate privacy-filtered ZIP with app/device metadata, current events, available verbose logs and the retained crash report. The ZIP is shared via Android FileProvider; public paste upload does not include the crash report or full device metadata.
+- Public uploads are user-initiated and must pass through `PublicLogUploader` sanitization. A paste URL is public to anyone who obtains it; media/file names and contextual details may remain.
+
 ### Casting and local serving
 - Shared casting and stream-server components exist. The Windows and Android playback/serving paths should be checked independently when changing stream behavior.
 
