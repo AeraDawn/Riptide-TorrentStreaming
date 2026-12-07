@@ -1,0 +1,41 @@
+# Task Context: Diagnostic Bundle Export
+
+## User workflow
+1. Open Settings → Advanced → Troubleshooting → Open diagnostics (or the Diagnostics shortcut on the library).
+2. Reproduce the issue first. For detailed playback/torrent traces, enable Settings → Advanced → Verbose log before opening the affected video.
+3. Return to Diagnostics and tap **Share bundle**.
+4. Choose the chat, email or file destination. The ZIP can be uploaded directly to ChatGPT; no paste service is required.
+5. Review the archive before posting it publicly. Event logs may still contain media/file names or contextual details.
+
+## Android implementation
+- app/src/main/java/io/github/aeradawn/riptide/DiagnosticBundle.kt builds a ZIP in the app-private files/logs/ directory.
+- app/src/main/java/io/github/aeradawn/riptide/Platform.kt creates the bundle and shares it through the existing FileProvider.
+- app/src/main/java/io/github/aeradawn/riptide/CrashLog.kt retains the latest crash report at files/logs/last_crash_report.txt after the one-time startup dialog consumes it.
+- shared/src/main/kotlin/io/github/aeradawn/riptide/VerboseLog.kt exposes a synchronous flush so queued writes are present before the ZIP is assembled.
+- shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DiagnosticsScreen.kt exposes the Share bundle action on Android. Windows retains its existing log-folder workflow; ZIP export is not implemented there.
+
+## Bundle contents
+- README.txt: contents, privacy notes and capture instructions.
+- summary.txt: app version/build code, Android version/API level, device model/manufacturer, supported ABIs, locale and time zone.
+- recent-events.txt: a point-in-time TorrentEngine.diagnostics() snapshot.
+- crash-report.txt: most recently captured Java/native/ANR report, if one exists.
+- logs/verbose.log, previous.log, app.log, peers.log, torrent.log: only files that exist and are non-empty.
+
+The archive does not include torrent payloads, downloads, library databases, account data or settings files.
+
+## Privacy handling
+The export redacts tracker URLs, tracker hosts in the diagnostic snapshot, passkeys/API keys/tokens, long hexadecimal identifiers, torrent hashes in the snapshot, and IPv4/IPv6 addresses. The live Diagnostics screen already receives passkey/IP-filtered engine events. The archive can still include media/file names, stack frames and device model details; users are told to review it before public sharing. Do not add raw settings, credentials, tracker lists, magnet links or unfiltered identifiers to the bundle.
+
+## Validation checklist
+- Build Android beta and confirm the Diagnostics screen shows Share bundle even when verbose logging is off.
+- Export with verbose logging off: summary and recent-events files should still be present; verbose logs are optional.
+- Export after enabling verbose logging: current and split logs should be included and flushed.
+- Trigger/capture a crash, relaunch, and confirm crash-report.txt survives after dismissing the startup crash dialog.
+- Inspect a generated ZIP: expected entries only; no tracker URLs, passkeys, API tokens, torrent hashes or IP addresses; media/file-name disclosure warning present.
+- Verify sharing via Android chooser/FileProvider and that the receiving app can read the ZIP.
+- Windows compilation must still succeed because the DiagnosticsScreen calls the platform-neutral Platform contract; Windows export itself is intentionally not part of this change.
+
+## Risks / caveats
+- A crash report is retained until a later crash replaces it; it is app-private and only included when the user explicitly exports a bundle.
+- Verbose logs are bounded by the existing 50 MB rollover behavior; export may take time and produce a sizeable ZIP.
+- A native crash that prevents Riptide from relaunching cannot be exported until the next successful launch.
