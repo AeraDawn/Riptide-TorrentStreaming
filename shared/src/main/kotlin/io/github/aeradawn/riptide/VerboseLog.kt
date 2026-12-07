@@ -93,6 +93,9 @@ object VerboseLog {
     /** Push buffered lines to disk (called every few seconds while verbose). */
     fun flush() { writer.execute { runCatching { out?.flush() }; parts.values.forEach { runCatching { it.flush() } } } }
 
+    /** Wait until all queued log writes and buffers have reached disk before exporting. */
+    fun flushAndWait() { flushNow() }
+
     /** Stack of a thread, for reports of a stuck UI thread. */
     fun stackOf(t: Thread, max: Int = 40): String =
         t.stackTrace.take(max).joinToString("\n    at ", prefix = "    at ")
