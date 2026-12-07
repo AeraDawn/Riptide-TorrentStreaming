@@ -26,8 +26,12 @@ The archive does not include torrent payloads, downloads, library databases, acc
 ## Privacy handling
 The export redacts tracker URLs and tracker-tagged log details, tracker hosts in the diagnostic snapshot, magnet links, passkeys/API keys/tokens, long hexadecimal identifiers, labelled short torrent hashes, and IPv4/IPv6 addresses. The live Diagnostics screen already receives passkey/IP-filtered engine events. The archive can still include media/file names, stack frames and device model details; users are told to review it before public sharing. Do not add raw settings, credentials, tracker lists, magnet links or unfiltered identifiers to the bundle.
 
-## Validation checklist
-- Build Android beta and confirm the Diagnostics screen shows Share bundle even when verbose logging is off.
+## Validation status
+- Latest PR revision passed GitHub Actions quick checks, changed-code checks and Android compilation.
+- Device validation is still required: verify export with verbose logging both off and on, crash-report retention, ZIP contents/redaction, and Android chooser/FileProvider access.
+
+## Device validation checklist
+- Confirm the Diagnostics screen shows Share bundle even when verbose logging is off.
 - Export with verbose logging off: summary and recent-events files should still be present; verbose logs are optional.
 - Export after enabling verbose logging: current and split logs should be included and flushed.
 - Trigger/capture a crash, relaunch, and confirm crash-report.txt survives after dismissing the startup crash dialog.
