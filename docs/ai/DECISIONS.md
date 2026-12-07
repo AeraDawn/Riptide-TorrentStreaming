@@ -30,9 +30,9 @@ Record durable architectural and workflow decisions here. Add the date, context,
 - **Consequence:** Keep maps concise, update them when verified architecture changes, and never treat documentation as more authoritative than current source.
 
 ### D-007 — Explicit, privacy-filtered diagnostic export
-- **Decision:** Prefer a user-initiated diagnostic ZIP over relying on paste-site retrieval. Include only app/device metadata, current diagnostic events, retained crash details and known log files; exclude torrent data, account data and settings.
+- **Decision:** Provide two explicit Android diagnostic exports: a filtered ZIP shared through Android's chooser, and a filtered public paste link for quick log review. Both exclude torrent payloads, account data and settings; the ZIP additionally carries app/device metadata and retained crash details.
 - **Context:** External paste services can block automated retrieval, while Riptide already has live diagnostics, verbose log files and Android crash capture.
-- **Consequence:** Redact tracker URLs/hosts, passkeys, API tokens, long torrent hashes and IP addresses; warn that media/file names and device details may remain. Export only after the user taps Share bundle. Android is the initial target; Windows retains its current log-folder workflow.
+- **Consequence:** Redact tracker URLs/hosts, passkeys, API tokens, long torrent hashes and IP addresses; warn that media/file names and device details may remain. Both exports are user-initiated; public paste URLs are accessible to anyone who obtains them. The player self-test and normal Diagnostics screen share one uploader. Android is the initial target; Windows retains its current log-folder workflow.
 
 ## Pending decisions
 - Confirm preferred merge strategy for the infrastructure branch.
