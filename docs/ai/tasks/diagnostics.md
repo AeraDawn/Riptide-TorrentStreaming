@@ -11,8 +11,8 @@
 - app/src/main/java/io/github/aeradawn/riptide/DiagnosticBundle.kt builds a ZIP in the app-private files/logs/ directory.
 - app/src/main/java/io/github/aeradawn/riptide/Platform.kt creates the bundle and shares it through the existing FileProvider.
 - app/src/main/java/io/github/aeradawn/riptide/CrashLog.kt retains the latest crash report at files/logs/last_crash_report.txt after the one-time startup dialog consumes it.
-- shared/src/main/kotlin/io/github/aeradawn/riptide/VerboseLog.kt exposes a synchronous flush so queued writes are present before the ZIP is assembled.
-- shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DiagnosticsScreen.kt exposes the Share bundle action on Android. Windows retains its existing log-folder workflow; ZIP export is not implemented there.
+- shared/src/main/kotlin/io/github/aeradawn/riptide/VerboseLog.kt exposes a synchronous flush and the shared PublicLogUploader used by both the beta self-test and regular Diagnostics screen.
+- shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DiagnosticsScreen.kt exposes both Share bundle and Upload log (public link) actions on Android. Windows retains its existing log-folder workflow; ZIP export is not implemented there.
 
 ## Bundle contents
 - README.txt: contents, privacy notes and capture instructions.
@@ -24,7 +24,7 @@
 The archive does not include torrent payloads, downloads, library databases, account data or settings files. Only the three most recent exported ZIPs are retained in app-private storage.
 
 ## Privacy handling
-The export redacts tracker URLs and tracker-tagged log details, tracker hosts in the diagnostic snapshot, magnet links, passkeys/API keys/tokens, long hexadecimal identifiers, labelled short torrent hashes, and IPv4/IPv6 addresses. The live Diagnostics screen already receives passkey/IP-filtered engine events. The archive can still include media/file names, stack frames and device model details; users are told to review it before public sharing. Do not add raw settings, credentials, tracker lists, magnet links or unfiltered identifiers to the bundle.
+The export redacts tracker URLs and tracker-tagged log details, tracker hosts in the diagnostic snapshot, magnet links, passkeys/API keys/tokens, long hexadecimal identifiers, labelled short torrent hashes, and IPv4/IPv6 addresses. The live Diagnostics screen already receives passkey/IP-filtered engine events. The ZIP and public paste may still include media/file names and contextual details; the ZIP also includes stack frames and device model details. Users are told to review content before public sharing. Do not add raw settings, credentials, tracker lists, magnet links or unfiltered identifiers to the bundle.
 
 ## Validation status
 - Latest PR revision passed GitHub Actions quick checks, changed-code checks and Android compilation.
@@ -43,3 +43,11 @@ The export redacts tracker URLs and tracker-tagged log details, tracker hosts in
 - A crash report is retained until a later crash replaces it; it is app-private and only included when the user explicitly exports a bundle.
 - Verbose logs are bounded by the existing 50 MB rollover behavior; export may take time and produce a sizeable ZIP.
 - A native crash that prevents Riptide from relaunching cannot be exported until the next successful launch.
+
+
+## Public paste upload
+- PublicLogUploader in shared VerboseLog.kt owns the single uploader implementation used by both SelfTest and DiagnosticsScreen.
+- It tries pastes.dev first, then paste.rs, then dpaste.com; it uploads app/peer/torrent parts separately and links them from the main report.
+- Upload is always user-initiated. The returned URL is public to anyone who obtains it; the UI offers a copy-link action.
+- Sanitization is applied immediately before every upload. This is separate from the ZIP export, which retains its own filtering and includes the optional crash report/device metadata.
+- The public paste contains the live diagnostic snapshot and available verbose log parts; it does not currently include the retained crash report or full device metadata. Use Share bundle when those are needed.
