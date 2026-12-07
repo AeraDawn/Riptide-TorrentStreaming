@@ -47,14 +47,6 @@ Riptide has Android (`app/`) and Windows desktop (`desktop/`) applications, with
 ### Casting and local serving
 - Shared casting and stream-server components exist. The Windows and Android playback/serving paths should be checked independently when changing stream behavior.
 
-### Diagnostics and crash reporting
-- Shared `DiagnosticsScreen.kt` displays the current `TorrentEngine.diagnostics()` snapshot and can copy it.
-- `VerboseLog.kt` writes verbose app/torrent/peer logs under the platform data directory; the Android app stores these in its private `files/logs/` directory.
-- Android `CrashLog.kt` captures uncaught Java crashes and Android historical process exit details, including readable native tombstone summaries where supported.
-- Android `DiagnosticBundle.kt` assembles a privacy-filtered ZIP containing app/device metadata, a current event snapshot, the latest retained crash report and available verbose logs. It is shared through the existing FileProvider.
-- The shared diagnostics screen exposes ZIP export on Android. Windows keeps its existing log-folder workflow; ZIP export is not currently implemented for Windows.
-- The bundle deliberately excludes torrent payloads, library databases, account data and settings files. Review `docs/ai/tasks/diagnostics.md` for exact contents and redaction limits.
-
 ## Cross-platform change checklist
 - Does the change belong in shared code, Android, desktop, or more than one?
 - Are platform-specific lifecycle, filesystem, network, player, or permission APIs involved?
