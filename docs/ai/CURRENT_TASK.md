@@ -26,9 +26,10 @@ Replace manual paste-site log sharing with a one-tap, privacy-filtered diagnosti
 
 ## Verification
 - Source paths and existing Android crash/logging/diagnostics architecture inspected on Riptide-Beta before implementation.
-- Static source review performed after edits; no Gradle build or device test has been run in this session.
-- Must verify Android and Windows compilation, FileProvider sharing, export with verbose logging both off and on, crash-report retention, ZIP contents and redaction.
+- Latest branch commit passed the quick GitHub Actions checks. Changed-code checks and Android compilation are running for the latest PR revision.
+- An earlier implementation revision (before the final magnet/hash redaction-only adjustment) passed changed-code checks and Android compilation in GitHub Actions.
+- No device test has been run. Still verify FileProvider sharing, export with verbose logging both off and on, crash-report retention, ZIP contents and redaction on an Android device.
 - Android minimum SDK is 24; implementation uses SimpleDateFormat rather than java.time to avoid requiring API 26+ desugaring.
 
 ## Session handoff
-Branch: ai/diagnostic-bundle-export, based on Riptide-Beta. No changes were made to main. Next: inspect the complete diff, validate Android/Windows builds through CI, correct any failures, then test ZIP export and crash-report inclusion on a device. Open a PR against Riptide-Beta only after static review; do not merge without explicit approval.
+Branch: ai/diagnostic-bundle-export, based on Riptide-Beta. Draft PR #5 is open against Riptide-Beta. No changes were made to main. Next: confirm the latest CI result, correct any failures, then test ZIP export and crash-report inclusion on a device. Do not merge without explicit approval.
