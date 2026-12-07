@@ -88,7 +88,7 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
                     exporting = false
                 }
             }
-            if (!Platform.isDesktop) GhostButton(if (uploading) "Uploading…" else "Upload log (public link)") {
+            GhostButton(if (uploading) "Uploading…" else "Upload log (public link)") {
                 if (!uploading) scope.launch {
                     uploading = true
                     uploadLink = null
