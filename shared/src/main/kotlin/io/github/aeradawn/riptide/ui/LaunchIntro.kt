@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -46,13 +47,28 @@ object AppVersion { var name: String = "" }
 fun RiptideMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
     Box(modifier.size(size)) {
         Box(
-            Modifier.size(size).clip(RoundedCornerShape(r((size.value * 0.3f).toInt()))).background(BrandGradient),
+            Modifier.size(size).clip(RoundedCornerShape(r((size.value * 0.3f).toInt()))).background(BrandGradient)
+                .drawWithContent {
+                    drawContent()
+                    // The wave under the R, as on the launcher icons.
+                    val s = this.size.minDimension
+                    val wave = androidx.compose.ui.graphics.Path()
+                    for (i in 0..40) {
+                        val t = i / 40f
+                        val x = s * 0.29f + t * s * 0.42f
+                        val y = s * 0.8f + kotlin.math.sin(t * 2 * kotlin.math.PI * 1.5).toFloat() * s * 0.028f
+                        if (i == 0) wave.moveTo(x, y) else wave.lineTo(x, y)
+                    }
+                    drawPath(wave, Color.White, style = androidx.compose.ui.graphics.drawscope.Stroke(width = s * 0.045f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                },
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 "R",
                 color = Color.White,
-                style = TextStyle(fontSize = (size.value * 0.58f).sp, fontFamily = BrandFont, fontWeight = FontWeight.Bold, lineHeight = (size.value * 0.58f).sp),
+                style = TextStyle(fontSize = (size.value * 0.5f).sp, fontFamily = BrandFont, fontWeight = FontWeight.Bold, lineHeight = (size.value * 0.5f).sp),
+                // Up a little to leave room for the wave.
+                modifier = Modifier.offset(y = -size * 0.07f),
             )
         }
         // The beta app's mark carries a "B" badge, like its launcher icon.

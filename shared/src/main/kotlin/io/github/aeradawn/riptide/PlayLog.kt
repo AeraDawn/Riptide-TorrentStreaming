@@ -25,6 +25,8 @@ object PlayLog {
         val durationMs: Long,
         val startedAt: Long,
         val endedAt: Long,
+        /** The title's poster when it was watched, so the history shows it after the title is removed. */
+        val posterUrl: String? = null,
     )
 
     private const val GAP_MS = 10 * 60_000L
@@ -47,6 +49,7 @@ object PlayLog {
                     o.getString("k"), o.optString("n"),
                     o.optInt("s", -1).takeIf { it >= 0 }, o.optInt("e", -1).takeIf { it >= 0 },
                     o.optString("l"), o.optLong("f"), o.optLong("t"), o.optLong("d"), o.optLong("a"), o.optLong("b"),
+                    o.optString("p").ifBlank { null },
                 )
             }
         }
@@ -70,7 +73,7 @@ object PlayLog {
                 val tk = media?.let { it.imdbId ?: ("name:" + NameParser.normalize(it.detectedTitle.ifBlank { it.title })) } ?: ("file:" + video.fileName)
                 // Started where the player resumed (the row as it was when opened).
                 val from = if (video.watched) 0L else video.positionMs.coerceAtMost(positionMs)
-                sessions += Session(tk, title, video.season, video.episode, video.episodeTitle ?: video.fileName, from, positionMs, durationMs, now, now)
+                sessions += Session(tk, title, video.season, video.episode, video.episodeTitle ?: video.fileName, from, positionMs, durationMs, now, now, media?.posterUrl)
                 openKey = key
                 trim(now)
                 lastWrite = 0L // a new sitting is written at once
@@ -106,7 +109,7 @@ object PlayLog {
             val a = JSONArray()
             for (s in synchronized(lock) { sessions.toList() }) {
                 a.put(JSONObject().put("k", s.titleKey).put("n", s.title).put("s", s.season ?: -1).put("e", s.episode ?: -1)
-                    .put("l", s.label).put("f", s.fromMs).put("t", s.toMs).put("d", s.durationMs).put("a", s.startedAt).put("b", s.endedAt))
+                    .put("l", s.label).put("f", s.fromMs).put("t", s.toMs).put("d", s.durationMs).put("a", s.startedAt).put("b", s.endedAt).apply { s.posterUrl?.let { put("p", it) } })
             }
             SafeFiles.write(file, a.toString())
         }

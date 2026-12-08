@@ -49,13 +49,29 @@ object EpisodeGuide {
             }
             .let { l ->
                 // Anime: Kitsu's pictures first; metahub's are mostly one stock picture (A4).
-                if (!m.anime) return@let l
-                val pics = AnimeStills.forShow(id, m.title, m.year)
-                if (pics.isEmpty()) l else l.map { e -> pics[e.absolute]?.let { e.copy(stillUrl = it) } ?: e }
+                // Only the ones already kept: fetching waited up to 30 s, and the page has no
+                // listing (so no straight-through numbers) until this returns. [withAnimePictures]
+                // fetches new ones after the page shows.
+                if (m.anime) withPictures(l, AnimeStills.known(id)) else l
             }
         cache[id] = System.currentTimeMillis() to list
         if (m.anime) rememberSizes(id, list)
         return list
+    }
+
+    private fun withPictures(l: List<Entry>, pics: Map<Int, String>) =
+        if (pics.isEmpty()) l else l.map { e -> pics[e.absolute]?.let { e.copy(stillUrl = it) } ?: e }
+
+    /**
+     * Anime: [list] with Kitsu's episode pictures, fetched now if they're old or missing (can take
+     * a while for long anime). The kept listing gets them too. Not anime: [list] as it is.
+     */
+    suspend fun withAnimePictures(m: MediaEntity, list: List<Entry>): List<Entry> {
+        val id = m.imdbId
+        if (!m.anime || id == null || list.isEmpty()) return list
+        val out = withPictures(list, AnimeStills.forShow(id, m.title, m.year))
+        cache[id]?.let { (at, _) -> cache[id] = at to out }
+        return out
     }
 
     // Anime is shown numbered straight through ("Episode 70", not "S2 · E9") everywhere, even

@@ -3,6 +3,12 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-08 — next beta (R5 backgrounds, A4, A5, U9, U10)
+- Watch history: each title looks like its library list row (poster, year, type, genres); the poster is kept
+  with each sitting (`PlayLog` "p") so removed titles keep theirs (sittings from before this have none).
+- Logo: in-app R mark (Home, opening animation) gets the launcher icon's wave; BETA is orange text in the
+  name's font, no badge.
+- A4 regression: anime pages showed seasons (no straight-through numbers) for up to 30 s+ while Kitsu pictures
+  loaded; the listing now shows at once, pictures follow (`EpisodeGuide.withAnimePictures`).
 - R5 fixes after first test: Aero bubbles drawn one by one (no straight cuts), bigger, all moving and rising;
   Northern lights keep their colour (no clipping to white) with no hard gaps; Synthwave 5x slower.
 - R5: all nine backgrounds as shaders on Android 13+ (AGSL) and PC (SkSL); Canvas ones stay on Android 7–12

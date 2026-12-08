@@ -1,11 +1,17 @@
 package io.github.aeradawn.riptide.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.AlertDialog
@@ -20,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.aeradawn.riptide.PlayLog
@@ -29,7 +36,8 @@ import java.util.Locale
 
 /**
  * H2: Settings → Library → Watch history. Shows (most recently watched first) → episodes →
- * each sitting: the date, the clock times, and from where to where in the video.
+ * each sitting: the date, the clock times, and from where to where in the video. Each title
+ * looks like its library list row (poster, year, genres).
  */
 @Composable
 internal fun WatchHistoryPage() {
@@ -48,21 +56,49 @@ internal fun WatchHistoryPage() {
         Hint("${all.size} sitting${if (all.size == 1) "" else "s"} across ${titles.size} title${if (titles.size == 1) "" else "s"}. Tap a title for its episodes.")
         GhostButton("Clear watch history", Icons.Rounded.Delete, Modifier.fillMaxWidth()) { confirmClear = true }
     }
+    // Titles still in the library show like their library list row (poster, year, genres).
+    val library by io.github.aeradawn.riptide.Library.media.collectAsState()
+    val byKey = remember(library) {
+        library.orEmpty().associateBy { it.imdbId ?: ("name:" + io.github.aeradawn.riptide.NameParser.normalize(it.detectedTitle.ifBlank { it.title })) }
+    }
     for ((key, sittings) in titles) {
         val first = sittings.first()
         val expanded = open == key
-        Group(first.title) {
+        val media = byKey[key]
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                .clip(RoundedCornerShape(r(14))).background(Palette.glass(0.04f)),
+        ) {
             Row(
-                Modifier.fillMaxWidth().clickable { open = if (expanded) null else key }.padding(vertical = 6.dp),
+                Modifier.fillMaxWidth().bouncyClickable(pressedScale = 0.98f) { open = if (expanded) null else key }.padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    "${sittings.size} sitting${if (sittings.size == 1) "" else "s"} · last ${day(first.endedAt)}",
-                    style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.weight(1f),
-                )
+                Box(Modifier.width(66.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(r(10)))) {
+                    val poster = media?.posterUrl ?: sittings.firstNotNullOfOrNull { it.posterUrl }
+                    if (media != null) PosterImage(media, Modifier.fillMaxSize(), textSize = 10)
+                    else {
+                        Box(Modifier.fillMaxSize().background(Palette.glass(0.08f)))
+                        NetImage(poster, Modifier.fillMaxSize())
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(media?.title ?: first.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    media?.let { m ->
+                        Text(
+                            listOfNotNull(m.year?.toString(), if (m.anime) "Anime" else if (m.kind == io.github.aeradawn.riptide.Kind.SHOW) "Show" else "Movie", m.genreList.take(2).joinToString(", ").ifEmpty { null })
+                                .joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1,
+                        )
+                    }
+                    Text(
+                        "${sittings.size} sitting${if (sittings.size == 1) "" else "s"} · last ${day(first.endedAt)}",
+                        style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1,
+                    )
+                }
                 Text(if (expanded) "Hide" else "Show", style = MaterialTheme.typography.labelLarge, color = Palette.Sky)
             }
-            if (expanded) {
+            if (expanded) Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)) {
                 // Episodes in order; a film (no episode) is one group.
                 val episodes = sittings.groupBy { (it.season ?: 0) to (it.episode ?: -1) }.toSortedMap(compareBy<Pair<Int, Int>>({ it.first }, { it.second }))
                 for ((se, list) in episodes) {

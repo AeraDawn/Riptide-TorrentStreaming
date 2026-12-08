@@ -219,13 +219,9 @@ fun Wordmark(modifier: Modifier = Modifier) {
         Text("RIP", style = name)
         Text("TIDE", style = name.merge(androidx.compose.ui.text.TextStyle(brush = BrandGradientH)))
         if (io.github.aeradawn.riptide.BuildChannel.BETA) {
-            Spacer(Modifier.width(6.dp))
-            Text(
-                "BETA",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
-                color = Color(0xFF181820),
-                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFFFB020)).padding(horizontal = 5.dp, vertical = 1.dp),
-            )
+            Spacer(Modifier.width(8.dp))
+            // Orange, in the name's own font; no badge behind it.
+            Text("BETA", style = name, color = Color(0xFFFFB020))
         }
     }
 }

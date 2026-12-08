@@ -150,7 +150,12 @@ fun DetailsScreen(
         if (!needGuide) { guide = emptyList(); return@LaunchedEffect }
         for (attempt in 0 until 4) {
             val g = io.github.aeradawn.riptide.EpisodeGuide.forMedia(m)
-            if (g.isNotEmpty()) { guide = g; return@LaunchedEffect }
+            if (g.isNotEmpty()) {
+                guide = g
+                // Anime: Kitsu's episode pictures come after the listing shows (A4).
+                if (m.anime) guide = io.github.aeradawn.riptide.EpisodeGuide.withAnimePictures(m, g)
+                return@LaunchedEffect
+            }
             if (m.kind != Kind.SHOW || m.imdbId == null) return@LaunchedEffect
             kotlinx.coroutines.delay(5_000L * (attempt + 1))
         }

@@ -31,6 +31,10 @@ object AnimeStills {
     private val memory = ConcurrentHashMap<String, Pair<Long, Map<Int, String>>>()
     private val locks = ConcurrentHashMap<String, Mutex>()
 
+    /** Pictures already kept (memory or disk), without asking Kitsu: instant, maybe old or empty. */
+    fun known(imdbId: String): Map<Int, String> =
+        (memory[imdbId] ?: load(imdbId)?.also { memory[imdbId] = it })?.second.orEmpty()
+
     /** Picture per straight-through episode number, or empty when Kitsu has none or can't be reached. */
     suspend fun forShow(imdbId: String, title: String, year: Int?): Map<Int, String> =
         locks.getOrPut(imdbId) { Mutex() }.withLock {
