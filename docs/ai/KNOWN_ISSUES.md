@@ -9,8 +9,8 @@ it says so; otherwise it's the best lead. Mark fixed only after the owner confir
 | A2 | Anime resume button shows S/E | Owner report | Proven: `v.label` instead of `EpisodeGuide.label` | Fixed in beta-73, owner to test |
 | A3 | Episode names/pictures missing until re-match | GoT screenshot (file names, one backdrop) | Proven: only written at match/add; a failed listing fetch is silent | Fixed in beta-73, owner to test |
 | A4 | Long anime: one picture repeated for every episode | One Piece screenshot | Cinemeta/metahub thumbnails; not diagnosed further | Open |
-| W1 | Windows layout previews broken | Owner report | — | Open |
-| W2 | Cloudflare check fails on Windows | Owner report | No embedded browser on Windows | Open |
+| W1 | Windows layout previews broken | Owner report | Home preview overflowed its wide canvas; player unknown | Home fix in patch; player needs screenshot |
+| W2 | Cloudflare check fails on Windows | Owner report | Check window kept DevTools attached to the page; Turnstile fails | Fix in patch |
 | P1 | Stutter on fully downloaded episodes | Logs; 2026-12-06 self-test log (pastes.dev kwTIx41NnO) | PR #3 confirmed: Wi-Fi-only pause/resume behaves (the 20 s pause at 18:08:54 was the owner leaving Wi-Fi). Stutter cause not found yet | Needs a stutter log |
 | P2 | 4K stutter | Owner report | — | Needs log |
 | P3 | Frame-rate problems | Log promised | — | Waiting on owner |

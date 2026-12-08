@@ -20,8 +20,8 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 ## Windows
 | # | Item | Status | Notes |
 |---|---|---|---|
-| W1 | Layout previews broken on Windows | todo | Not investigated yet. |
-| W2 | Cloudflare check fails on Windows; do it in an in-app browser | todo | `search/WebAccess.kt` holds Cloudflare passes; Windows needs an embedded browser (e.g. JCEF/WebView2) to get them. |
+| W1 | Layout previews broken on Windows | ready (home) / waiting (player) | Home: wide (16:10) preview was sized for a phone, so its parts overflowed and pushed the posters out; now 4:3 with heights scaled (`HomeLookPreview`, `k`). Player: cause not found from code; need a screenshot. |
+| W2 | Cloudflare check fails at once on Windows | ready | Owner: no embedded browser. Cause: `CheckBrowser` (desktop `ui/PlatformUi.kt`) attached DevTools to the page every 0.8 s and never detached; Turnstile fails when it sees that. Now watches tab title + `cf_clearance` from the browser side (`Cdp.pages`, `BotCheck.isCheckTitle`), attaches only to confirm, then `Cdp.detach`. |
 
 ## Player and playback
 | # | Item | Status | Notes |
@@ -40,7 +40,6 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 | P12 | Skip opening option | ready | `Credits.introMs` (TheIntroDB intro segment, new cache `introdb-cache.json`). Setting `skipIntro` OFF/BUTTON/AUTO (Settings → Player). `SkipIntroButton` bottom-right during the intro; AUTO skips once per video. Both apps (not while casting). |
 | P13 | Custom video settings per show (player + show menu) | ready | `ShowPrefs.kt` (`show-prefs.json`, keyed by IMDb/TMDB id): speed, picture, subtitles on/off + language, audio language, skip intro. Player More → "Keep these for this show"; show page menu → "Video settings…" (`ShowVideoSettings.kt`). Both players. |
 | P14 | Anime-only player/subtitle settings in a player-settings submenu | ready | Player → Anime: subtitles, languages, new `animeSkipIntro`. Players use `introMode` (show → anime → Settings). |
-| P15 | Better background animations | todo | Longer term. |
 
 ## Subtitles
 | # | Item | Status | Notes |
@@ -108,3 +107,4 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 - R2 Frame generation to a preferred frame rate (60 fps) — what it would take.
 - R3 Watch profiles (H3).
 - R4 Suggested free proxies sorted by ping (U2).
+- R5 Better background animations (was P15; `ui/Backdrops.kt`).

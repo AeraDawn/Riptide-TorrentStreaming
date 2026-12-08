@@ -25,6 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Do the "Next" group in `CURRENT_TASK.md` (group 5: Windows W1/W2, then B2 README, P15 animations;
-it has the steps and a code map). That's the last group. After it: one build, then review the
+Finish group 5 in `CURRENT_TASK.md` (W1 player preview, B2 README). That's the last group. After it: one build, then review the
 research items (R1–R4) with the owner.

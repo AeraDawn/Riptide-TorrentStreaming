@@ -1158,6 +1158,105 @@ index 1557415..c7e2553 100644
          }
          if (!s.verboseLog) list += "--quiet"
          if (forConverter) list += listOf("--sout-keep", "--no-sout-display")
+diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/search/Cdp.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/search/Cdp.kt
+index 3cef7a1..c28b022 100644
+--- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/search/Cdp.kt
++++ b/desktop/src/main/kotlin/io/github/aeradawn/riptide/search/Cdp.kt
+@@ -137,6 +137,21 @@ internal class Cdp private constructor(private val process: Process, private val
+         return id to session
+     }
+ 
++    /**
++     * Open tabs as (targetId, url, title), read from the browser side without attaching to them:
++     * bot checks (Cloudflare Turnstile) fail when a debugger is attached to the page.
++     */
++    fun pages(): List<Triple<String, String, String>> {
++        val targets = call("Target.getTargets").optJSONArray("targetInfos") ?: JSONArray()
++        return (0 until targets.length()).map { targets.getJSONObject(it) }.filter { it.optString("type") == "page" }
++            .map { Triple(it.getString("targetId"), it.optString("url"), it.optString("title")) }
++    }
++
++    /** Lets go of a tab attached with [firstTab] / [newTab]. */
++    fun detach(session: String) {
++        runCatching { call("Target.detachFromTarget", JSONObject().put("sessionId", session), timeoutMs = 3_000) }
++    }
++
+     /** Data requests (fetch / XHR / documents) a tab has made since it opened; clears them. */
+     fun drainRequests(session: String): List<String> {
+         val out = mutableListOf<String>()
+diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlatformUi.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlatformUi.kt
+index a4659c0..c9cd435 100644
+--- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlatformUi.kt
++++ b/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlatformUi.kt
+@@ -225,30 +225,43 @@ internal fun CheckBrowser(url: String, siteName: String, onPassed: () -> Unit, o
+         } ?: return@LaunchedEffect
+         cdpRef = c
+         status = "A window opened at $siteName. Complete the check there; it closes by itself when it's done."
++        // Watch only from the browser side (tab title, cookies) while the check runs: Cloudflare's
++        // check fails at once when a debugger is attached to the page. The page is attached to
++        // only to confirm and read the result, then let go.
+         var sawCheck = false
+         val began = System.currentTimeMillis()
+-        var last = ""
++        var lastLook = began // first look inside after the check had time to show
++        val startPass = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { passCookie(c, url) }.getOrNull() }
+         while (true) {
+             kotlinx.coroutines.delay(800)
+             val done = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                 runCatching {
+                     runCatching { c.closeExtraTabs() } // pop-ups the site opened
+-                    val tab = c.firstTab() ?: return@runCatching false
+-                    // The page is only copied over when it changed ("=": same as last time).
+-                    val got = (c.eval(tab.second, "(function(){if(document.readyState!='complete'||!document.documentElement)return '';var h=document.documentElement.outerHTML;if(window.__riptideLen===h.length)return '=';window.__riptideLen=h.length;return h;})()") as? String).orEmpty()
+-                    if (got.isEmpty()) return@runCatching false
+-                    val html = if (got == "=") last else got.also { last = it }
+-                    if (io.github.aeradawn.riptide.search.BotCheck.isBlock(html)) {
+-                        status = "$siteName blocks this connection (“you have been blocked”). There's no check to pass: try another of its addresses, or another network."
+-                        return@runCatching false
+-                    }
+-                    if (io.github.aeradawn.riptide.search.BotCheck.isCheck(html)) { sawCheck = true; return@runCatching false }
+-                    val here = (c.eval(tab.second, "location.href") as? String).orEmpty()
+-                    if (!here.startsWith("http") || (!sawCheck && System.currentTimeMillis() - began < 2_500)) return@runCatching false
+-                    val ua = (c.eval(tab.second, "navigator.userAgent") as? String).orEmpty()
+-                    io.github.aeradawn.riptide.search.Clearance.remember(here, c.cookiesFor(here), ua, everything = true)
+-                    io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "$siteName: ${if (sawCheck) "browser check passed" else "no browser check shown"}; kept for its searches")
+-                    true
++                    val (id, here, title) = c.pages().firstOrNull() ?: return@runCatching false
++                    if (!here.startsWith("http")) return@runCatching false
++                    val now = System.currentTimeMillis()
++                    val pass = passCookie(c, here)
++                    val checking = io.github.aeradawn.riptide.search.BotCheck.isCheckTitle(title) && (pass == null || pass == startPass)
++                    if (checking) sawCheck = true
++                    // Look inside only when it seems done, or now and then (a check page with an
++                    // ordinary title, or a block page) — never in a tight loop.
++                    val seemsDone = !checking && (sawCheck || now - began > 4_000)
++                    if (!seemsDone && now - lastLook < 15_000) return@runCatching false
++                    if (now - lastLook < 3_000) return@runCatching false
++                    lastLook = now
++                    val session = c.call("Target.attachToTarget", org.json.JSONObject().put("targetId", id).put("flatten", true)).getString("sessionId")
++                    try {
++                        val html = (c.eval(session, "document.documentElement ? document.documentElement.outerHTML : ''") as? String).orEmpty()
++                        if (io.github.aeradawn.riptide.search.BotCheck.isBlock(html)) {
++                            status = "$siteName blocks this connection (“you have been blocked”). There's no check to pass: try another of its addresses, or another network."
++                            return@runCatching false
++                        }
++                        if (html.isEmpty() || io.github.aeradawn.riptide.search.BotCheck.isCheck(html)) { sawCheck = true; return@runCatching false }
++                        val ua = (c.eval(session, "navigator.userAgent") as? String).orEmpty()
++                        io.github.aeradawn.riptide.search.Clearance.remember(here, c.cookiesFor(here), ua, everything = true)
++                        io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "$siteName: ${if (sawCheck) "browser check passed" else "no browser check shown"}; kept for its searches")
++                        true
++                    } finally { c.detach(session) }
+                 }.getOrDefault(false)
+             }
+             if (done) { Thread { c.close() }.start(); cdpRef = null; onPassed(); return@LaunchedEffect }
+@@ -263,3 +276,7 @@ internal fun CheckBrowser(url: String, siteName: String, onPassed: () -> Unit, o
+         confirmButton = { androidx.compose.material3.TextButton(onClick = onCancel) { androidx.compose.material3.Text("Cancel", color = Palette.TextDim) } },
+     )
+ }
++
++/** Cloudflare's pass cookie for [url]'s site, if the browser holds one (read browser-side). */
++private fun passCookie(c: io.github.aeradawn.riptide.search.Cdp, url: String): String? =
++    c.cookiesFor(url).split(';').map { it.trim() }.firstOrNull { it.startsWith("cf_clearance=") }
 diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerControls.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerControls.kt
 index 397d57a..5978e30 100644
 --- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerControls.kt
@@ -2555,6 +2654,21 @@ index 0000000..7086cb0
 +        return false
 +    }
 +}
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/search/WebAccess.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/search/WebAccess.kt
+index 760616d..4972c10 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/search/WebAccess.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/search/WebAccess.kt
+@@ -94,6 +94,10 @@ internal object BotCheck {
+     )
+     fun isCheck(html: String): Boolean = markers.containsMatchIn(html.take(60_000)) && !isBlock(html)
+ 
++    /** A tab title that means a check (or block) page; read from outside so the page can't tell. */
++    fun isCheckTitle(title: String): Boolean = titleMarkers.containsMatchIn(title)
++    private val titleMarkers = Regex("(?i)^\\s*(just a moment|attention required|checking your browser|ddos-guard|please wait|one moment|verifying)")
++
+     /**
+      * Cloudflare's "Sorry, you have been blocked" page (the big red X, error 1005/1006/1020):
+      * the site's own firewall turns this connection away. There's no check to pass; only
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/sync/SettingsSync.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/sync/SettingsSync.kt
 index ca5d4da..71fd6b4 100644
 --- a/shared/src/main/kotlin/io/github/aeradawn/riptide/sync/SettingsSync.kt
@@ -3903,6 +4017,54 @@ index d21f3ca..4ff833c 100644
 -    }
 -}
 +internal val detailsEdge get() = if (Platform.isDesktop) 32.dp else 20.dp
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Looks.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Looks.kt
+index 5e3c389..0c0764b 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Looks.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Looks.kt
+@@ -319,31 +319,34 @@ fun HomeLookPreview(look: HomeLook, modifier: Modifier = Modifier, wide: Boolean
+     val poster = Brush.verticalGradient(listOf(Palette.Coral.copy(alpha = 0.75f), Palette.Sky.copy(alpha = 0.55f)))
+     BoxWithConstraints(
+         modifier
+-            .aspectRatio(if (wide) 16f / 10f else 9f / 16f)
++            .aspectRatio(if (wide) 4f / 3f else 9f / 16f)
+             .clip(RoundedCornerShape(r(10)))
+             .background(Palette.Night)
+             .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(10)))
+     ) {
+         val u = maxWidth / 100
+         val full = maxWidth
++        // Wide (Windows): a short canvas, so heights shrink; sized for a phone, the parts above
++        // pushed the posters out of the preview.
++        val k = if (wide) 0.6f else 1f
+         val gap = when (look.spacing) { "TIGHT" -> u * 1.5f; "ROOMY" -> u * 5; else -> u * 3 }
+         val cols = (if (wide) 2 else 1) * when (look.posterSize) { "SMALL" -> 4; "LARGE" -> 2; else -> 3 }
+         val corner = u * 2 * look.posterCorners
+-        Column(Modifier.fillMaxSize().padding(u * 5), verticalArrangement = Arrangement.spacedBy(u * 3)) {
+-            if (look.header) Box(Modifier.width(u * 45).height(u * 5).clip(RoundedCornerShape(u)).background(Palette.Text.copy(alpha = 0.7f)))
++        Column(Modifier.fillMaxSize().padding(u * 5 * k), verticalArrangement = Arrangement.spacedBy(u * 3 * k)) {
++            if (look.header) Box(Modifier.width(u * 45 * k).height(u * 5 * k).clip(RoundedCornerShape(u)).background(Palette.Text.copy(alpha = 0.7f)))
+             // Its own row, inside the margins, rounded like the app's corners.
+-            if (look.hero) Box(Modifier.fillMaxWidth().aspectRatio(if (wide) 3f else 4f / 3f).clip(RoundedCornerShape(r(10) * 0.6f)).background(Brush.linearGradient(listOf(Palette.Coral, Palette.Sky)))) {
++            if (look.hero) Box(Modifier.fillMaxWidth().aspectRatio(if (wide) 5.5f else 4f / 3f).clip(RoundedCornerShape(r(10) * 0.6f)).background(Brush.linearGradient(listOf(Palette.Coral, Palette.Sky)))) {
+                 Box(Modifier.align(Alignment.BottomStart).padding(u * 3).width(u * 30).height(u * 3).clip(RoundedCornerShape(u)).background(Color.White.copy(alpha = 0.85f)))
+             }
+-            if (look.search) Box(Modifier.fillMaxWidth().height(u * 6).clip(RoundedCornerShape(u * 2)).background(dim))
++            if (look.search) Box(Modifier.fillMaxWidth().height(u * 6 * k).clip(RoundedCornerShape(u * 2 * k)).background(dim))
+             if (look.continueWatching) Row(horizontalArrangement = Arrangement.spacedBy(u * 2)) {
+-                repeat(2) { Box(Modifier.width(u * 40).aspectRatio(16f / 9f).clip(RoundedCornerShape(u * 2)).background(Palette.Sky.copy(alpha = 0.45f))) }
++                repeat(if (wide) 3 else 2) { Box(Modifier.width(u * 40 * k).aspectRatio(16f / 9f).clip(RoundedCornerShape(u * 2)).background(Palette.Sky.copy(alpha = 0.45f))) }
+             }
+             if (look.filters) Row(horizontalArrangement = Arrangement.spacedBy(u * 2)) {
+-                Box(Modifier.weight(1f).height(u * 5).clip(RoundedCornerShape(u * 2)).background(dim))
+-                Box(Modifier.size(u * 5).clip(CircleShape).background(dim)); Box(Modifier.size(u * 5).clip(CircleShape).background(dim))
++                Box(Modifier.weight(1f).height(u * 5 * k).clip(RoundedCornerShape(u * 2 * k)).background(dim))
++                Box(Modifier.size(u * 5 * k).clip(CircleShape).background(dim)); Box(Modifier.size(u * 5 * k).clip(CircleShape).background(dim))
+             }
+-            if (look.genres) Row(horizontalArrangement = Arrangement.spacedBy(u * 1.5f)) { repeat(4) { Box(Modifier.width(u * 14).height(u * 3.5f).clip(CircleShape).background(dim)) } }
++            if (look.genres) Row(horizontalArrangement = Arrangement.spacedBy(u * 1.5f)) { repeat(if (wide) 6 else 4) { Box(Modifier.width(u * 14 * k).height(u * 3.5f * k).clip(CircleShape).background(dim)) } }
+             // Clipped: a row given less height than its posters need (near the bottom of the
+             // preview) drew them over the row above.
+             val tile: @Composable (Modifier) -> Unit = { m ->
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt
 new file mode 100644
 index 0000000..3c4cbf7
