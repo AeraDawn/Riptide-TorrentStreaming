@@ -85,8 +85,8 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 ## Branding and docs
 | # | Item | Status | Notes |
 |---|---|---|---|
-| B1 | Title and icon in Syncopate Bold; better logo | owner | Font chosen (Syncopate, Google Fonts, OFL). Owner to supply logo direction. |
-| B2 | Rewrite README: lead with fast starts and the modified libtorrent4j, then the must-haves | todo | |
+| B1 | Title and icon in Syncopate Bold; better logo | ready | Owner picked: all caps RIPTIDE, R in exact centre, old wave under it. Font Apache-2.0 (`res/font/syncopate_bold.ttf`, desktop `fonts/Syncopate-Bold.ttf`), `BrandFont` in each `ui/PlatformUi.kt`; used by `Wordmark`, `RiptideMark`, launch name. All launcher/TV/Windows/README images redrawn (beta via `scripts/make_beta_icons.py`). Also fixed: Windows window icon (`resources/icon.png`) was an old "TS" icon. |
+| B2 | Rewrite README: lead with fast starts and the modified libtorrent4j, then the must-haves | done | Pushed (docs-only). |
 
 ## Workflow and token use
 | # | Item | Status | Notes |

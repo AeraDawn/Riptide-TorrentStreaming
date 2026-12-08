@@ -82,7 +82,7 @@ Riptide is free and open-source software, licensed under the
 | [libtorrent4j](https://github.com/aldenml/libtorrent4j), via [Libtorrent4j-block-request](https://github.com/AeraDawn/Libtorrent4j-block-request) | MIT |
 | [AndroidX Media3 / ExoPlayer](https://github.com/androidx/media) | Apache-2.0 |
 | [Jellyfin Media3 FFmpeg decoder](https://github.com/jellyfin/jellyfin-androidx-media) (with [FFmpeg](https://ffmpeg.org)) | GPL-3.0 |
-| Jetpack Compose, Compose Multiplatform, Kotlin, Coil, JmDNS | Apache-2.0 |
+| Jetpack Compose, Compose Multiplatform, Kotlin, Coil, JmDNS, Syncopate font | Apache-2.0 |
 | Google Play services (Cast, Sign-In) | Proprietary; see the notice |
 
 Full list, online services used, and the Google Play services notice:

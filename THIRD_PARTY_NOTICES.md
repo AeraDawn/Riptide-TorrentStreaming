@@ -20,6 +20,7 @@ at the links given; the full GPL-3.0 text is in [LICENSE](LICENSE).
 | Kotlin standard library, kotlinx.coroutines | Language runtime | Apache-2.0 | https://github.com/JetBrains/kotlin |
 | Coil | Image loading | Apache-2.0 | https://github.com/coil-kt/coil |
 | JmDNS | Finding TVs on the network (Windows) | Apache-2.0 | https://github.com/jmdns/jmdns |
+| Syncopate Bold (font, by Astigmatic) | The app's name and logo | Apache-2.0 | https://fonts.google.com/specimen/Syncopate |
 | JNA | Native access (Windows) | Apache-2.0 or LGPL-2.1 | https://github.com/java-native-access/jna |
 | JSON-java | JSON (Windows) | Public domain | https://github.com/stleary/JSON-java |
 | Google Play services (Cast framework, Sign-In) | Chromecast and Google Drive (Android) | Proprietary, Android Software Development Kit terms | https://developers.google.com/android/guides/overview |

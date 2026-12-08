@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Finish group 5 in `CURRENT_TASK.md` (W1 player preview, B2 README). That's the last group. After it: one build, then review the
+Finish group 5 in `CURRENT_TASK.md` (W1 player preview). That's the last group. After it: one build, then review the
 research items (R1–R4) with the owner.
