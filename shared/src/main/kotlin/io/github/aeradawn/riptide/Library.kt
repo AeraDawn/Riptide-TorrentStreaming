@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -40,6 +42,14 @@ object Library {
     fun init() {
         dao = openLibraryDao()
         scope.launch { runCatching { reparseEpisodes() }; runCatching { findAnime() } }
+        // Anime episode pictures: fetched in the background from when a show is in the library
+        // (added, matched or found to be anime), not only while its page is open (A4).
+        scope.launch {
+            dao.allMedia()
+                .map { l -> l.filter { it.anime && it.kind == Kind.SHOW && it.imdbId != null }.map { Triple(it.imdbId!!, it.title, it.year) }.toSet() }
+                .distinctUntilChanged()
+                .collect { shows -> shows.forEach { (id, title, year) -> AnimeStills.ensure(id, title, year) } }
+        }
     }
 
     /**

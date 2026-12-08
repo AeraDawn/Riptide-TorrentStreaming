@@ -63,13 +63,15 @@ object EpisodeGuide {
         if (pics.isEmpty()) l else l.map { e -> pics[e.absolute]?.let { e.copy(stillUrl = it) } ?: e }
 
     /**
-     * Anime: [list] with Kitsu's episode pictures, fetched now if they're old or missing (can take
-     * a while for long anime). The kept listing gets them too. Not anime: [list] as it is.
+     * Anime: [list] with the Kitsu episode pictures kept so far, and fetching the rest started in
+     * the background ([AnimeStills.changed] says when more came). The kept listing gets them too.
+     * Not anime: [list] as it is.
      */
-    suspend fun withAnimePictures(m: MediaEntity, list: List<Entry>): List<Entry> {
+    fun withAnimePictures(m: MediaEntity, list: List<Entry>): List<Entry> {
         val id = m.imdbId
         if (!m.anime || id == null || list.isEmpty()) return list
-        val out = withPictures(list, AnimeStills.forShow(id, m.title, m.year))
+        AnimeStills.ensure(id, m.title, m.year)
+        val out = withPictures(list, AnimeStills.known(id))
         cache[id]?.let { (at, _) -> cache[id] = at to out }
         return out
     }

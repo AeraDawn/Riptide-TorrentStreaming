@@ -1,13 +1,17 @@
 package io.github.aeradawn.riptide
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -20,6 +24,8 @@ import java.util.concurrent.ConcurrentHashMap
  * serves one stock picture for every episode it has none for: most of a long anime (One Piece).
  * Kitsu numbers anime episodes straight through, so pictures are keyed by that number.
  * Kept on disk per show; fetched again after [KEEP_MS] so airing shows get new episodes.
+ * Fetched in the background ([ensure]) from when a show is in the library until every page
+ * came, saving as it goes; [changed] tells an open show page to redraw.
  */
 object AnimeStills {
 
@@ -27,38 +33,70 @@ object AnimeStills {
     private val HOSTS = listOf("https://kitsu.app/api/edge", "https://kitsu.io/api/edge")
     private const val PAGE = 20 // Kitsu's largest page for episodes
     private const val KEEP_MS = 3 * 24 * 60 * 60 * 1000L
+    private const val PARALLEL = 3 // more got pages refused (One Piece: ~55 pages)
     private val dir get() = File(Platform.dataDir, "anime-stills")
     private val memory = ConcurrentHashMap<String, Pair<Long, Map<Int, String>>>()
     private val locks = ConcurrentHashMap<String, Mutex>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val running = ConcurrentHashMap.newKeySet<String>()
+
+    /** IMDb id of a show whose pictures just grew. */
+    val changed = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
     /** Pictures already kept (memory or disk), without asking Kitsu: instant, maybe old or empty. */
     fun known(imdbId: String): Map<Int, String> =
         (memory[imdbId] ?: load(imdbId)?.also { memory[imdbId] = it })?.second.orEmpty()
 
-    /** Picture per straight-through episode number, or empty when Kitsu has none or can't be reached. */
-    suspend fun forShow(imdbId: String, title: String, year: Int?): Map<Int, String> =
+    /** Starts fetching in the background unless the kept pictures are complete and fresh. */
+    fun ensure(imdbId: String, title: String, year: Int?) {
+        if (fresh(imdbId) || !running.add(imdbId)) return
+        scope.launch {
+            try {
+                // Unreachable or refused part way: try again later (1, 2, 4 … up to 30 min).
+                var wait = 60_000L
+                while (!fetchShow(imdbId, title, year)) { delay(wait); wait = (wait * 2).coerceAtMost(30 * 60_000L) }
+            } finally { running.remove(imdbId) }
+        }
+    }
+
+    private fun fresh(imdbId: String): Boolean {
+        val k = memory[imdbId] ?: load(imdbId)?.also { memory[imdbId] = it } ?: return false
+        return k.first > 0 && System.currentTimeMillis() - k.first < KEEP_MS
+    }
+
+    /** One full pass; true when it's settled (every page came, or Kitsu doesn't have the show). */
+    private suspend fun fetchShow(imdbId: String, title: String, year: Int?): Boolean =
         locks.getOrPut(imdbId) { Mutex() }.withLock {
+            if (fresh(imdbId)) return@withLock true
             val now = System.currentTimeMillis()
-            val known = memory[imdbId] ?: load(imdbId)?.also { memory[imdbId] = it }
-            if (known != null && now - known.first < KEEP_MS) return@withLock known.second
-            // Runs after the page shows, so it may take a while (One Piece: ~60 pages). What came
-            // before a timeout is kept (it was all thrown away, so One Piece never got past
-            // metahub's pictures), saved as out of date so the next visit fetches again.
-            val got = ConcurrentHashMap<Int, String>()
-            val done = withTimeoutOrNull(120_000) { runCatching { fetch(title, year, got) }.isSuccess } == true
-            val pics = (known?.second.orEmpty()) + got
-            TorrentEngine.note("ARTWORK", "Kitsu episode pictures for $title: ${got.size} fetched" + if (done) "" else " (stopped early; kept)")
-            if (got.isEmpty()) return@withLock known?.second.orEmpty()
-            val at = if (done) now else 0L
-            memory[imdbId] = at to pics
-            save(imdbId, at, pics)
-            pics
+            val pics = ConcurrentHashMap(known(imdbId))
+            val before = pics.size
+            // Saved after every batch as out of date (at 0), so a closed app keeps what came.
+            val result = runCatching { fetch(title, year, pics) { save(imdbId, 0L, pics); changed.tryEmit(imdbId) } }
+            val missing = result.getOrNull()
+            val notOnKitsu = result.exceptionOrNull() is NotOnKitsu
+            val done = missing == 0 || notOnKitsu
+            TorrentEngine.note("ARTWORK", "Kitsu episode pictures for $title: ${pics.size} (${pics.size - before} new)" + when {
+                notOnKitsu -> "; not on Kitsu"
+                missing == null -> "; Kitsu unreachable (${result.exceptionOrNull()?.message}), trying again later"
+                missing > 0 -> "; $missing pages didn't come, trying again later"
+                else -> ""
+            })
+            save(imdbId, if (done) now else 0L, pics)
+            changed.tryEmit(imdbId)
+            done
         }
 
-    /** Fills [out] as pages come in, so a timeout keeps what came. Throws if Kitsu can't be used. */
-    private suspend fun fetch(title: String, year: Int?, out: MutableMap<Int, String>): Unit = withContext(Dispatchers.IO) {
-        val (base, id) = find(title, year) ?: throw java.io.IOException("not found on Kitsu")
-        val first = JSONObject(get("$base/anime/$id/episodes?page[limit]=$PAGE&page[offset]=0&sort=number"))
+    private class NotOnKitsu : java.io.IOException("not found on Kitsu")
+
+    /**
+     * Fills [out] page by page, calling [saved] after each batch. Returns how many pages failed
+     * (each tried three times); throws if Kitsu can't be used at all.
+     */
+    private suspend fun fetch(title: String, year: Int?, out: MutableMap<Int, String>, saved: () -> Unit): Int = withContext(Dispatchers.IO) {
+        val (base, id) = find(title, year) ?: throw NotOnKitsu()
+        fun url(off: Int) = "$base/anime/$id/episodes?page[limit]=$PAGE&page[offset]=$off&sort=number"
+        val first = JSONObject(get(url(0)))
         val total = first.optJSONObject("meta")?.optInt("count") ?: 0
         fun take(page: JSONObject) {
             val data = page.optJSONArray("data") ?: return
@@ -69,21 +107,28 @@ object AnimeStills {
                 out[n] = pic
             }
         }
-        take(first)
-        // The rest in a few parallel batches (One Piece: ~60 pages).
-        (PAGE until total step PAGE).chunked(10).forEach { batch ->
-            coroutineScope {
-                batch.map { off -> async { runCatching { JSONObject(get("$base/anime/$id/episodes?page[limit]=$PAGE&page[offset]=$off&sort=number")) }.getOrNull() } }
-                    .awaitAll().filterNotNull().forEach { take(it) }
+        suspend fun page(off: Int): JSONObject? {
+            repeat(3) { attempt ->
+                runCatching { return JSONObject(get(url(off))) }
+                delay(2_000L shl attempt) // refused when asked too fast
             }
+            return null
         }
+        take(first)
+        var failed = 0
+        (PAGE until total step PAGE).chunked(PARALLEL).forEach { batch ->
+            coroutineScope { batch.map { off -> async { page(off) } }.awaitAll() }.forEach { if (it == null) failed++ else take(it) }
+            saved()
+        }
+        failed
     }
 
     /** Kitsu's id for the anime that's really [title]: one of its names matches, year within one. */
     private fun find(title: String, year: Int?): Pair<String, String>? {
         val want = NameParser.normalize(title)
+        var error: Throwable? = null
         for (base in HOSTS) {
-            val body = runCatching { get("$base/anime?filter[text]=${encode(title)}&page[limit]=10") }.getOrNull() ?: continue
+            val body = runCatching { get("$base/anime?filter[text]=${encode(title)}&page[limit]=10") }.onFailure { error = it }.getOrNull() ?: continue
             val data = JSONObject(body).optJSONArray("data") ?: return null
             val hits = (0 until data.length()).mapNotNull { data.optJSONObject(it) }.filter { d ->
                 val a = d.optJSONObject("attributes") ?: return@filter false
@@ -99,7 +144,8 @@ object AnimeStills {
             val pick = hits.firstOrNull { it.optJSONObject("attributes")?.str("subtype") == "TV" } ?: hits.firstOrNull()
             return pick?.optString("id")?.takeIf { it.isNotBlank() }?.let { base to it }
         }
-        return null
+        // No host answered: that's not "not on Kitsu".
+        throw error ?: java.io.IOException("Kitsu unreachable")
     }
 
     private fun get(url: String): String {

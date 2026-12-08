@@ -39,10 +39,9 @@ Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log.
   gained `fileLength`, `indexReady`, `complete`).
 
 ## Waiting for "build"
-Nothing. Built 2026-12-08 12:4x: search recheck + Kitsu partial pictures, delete-then-play race
-(`TorrentEngine.deleteData`/`clearDownloads`/`addOrFind` + `deletingDirs`), stats light green only above the needed
-rate (`StreamLight`, `WAIT_INDEX` gone), cast burn-in picks the phone's subtitle file (`HlsTranscoder.pickSubtitles`).
-Owner to test: Delete downloaded data → play again at once; light stays yellow on slow starts; cast with a loaded .srt.
+Nothing. d27d1c7 (delete race, stats light, cast subtitles, search recheck) passed CI. Built 2026-12-08 14:2x:
+A4 background Kitsu fetch (`AnimeStills.ensure`/`fetchShow`/`changed`, `Library.init` watcher, `DetailsScreen`
+collects `changed`). Owner to test: One Piece pictures fill in over a few minutes; ARTWORK lines in the log.
 
 ## Next group
 1. Fix whatever the owner reports from these builds.

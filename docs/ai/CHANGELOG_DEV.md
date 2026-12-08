@@ -33,6 +33,11 @@ What changed on Riptide-Beta, newest first. One line per change; Git has the det
   and if a shader won't compile. Cheaper versions on phones (fewer steps). Credits in `THIRD_PARTY_NOTICES.md`.
 - A4 anime episode pictures from Kitsu; A5 crossover specials / shifted packs; U9 submenu rows; U10 Settings regrouping.
 
+- A4: anime episode pictures fetch in the background from when the show is in the library (Library.init watches
+  the anime list → `AnimeStills.ensure`) until every Kitsu page came: 3 pages at a time, each tried 3 times, saved
+  after each batch, retried later (1 min … 30 min) if Kitsu is unreachable or pages fail. Pages that failed used to
+  be dropped and the rest saved as complete for 3 days (likely why One Piece stopped). Open show page redraws via
+  `AnimeStills.changed`.
 ## 2026-12-08 — next beta after beta-73 (groups 1–5)
 - Player (S1, P5–P7, P9–P12), Subtitles (S3–S7), Settings (U1–U5, U7–U9, P13, P14), Storage (T1–T5, H2).
 - Windows: Cloudflare check window no longer fails at once (W2); Home look preview fits (W1, player preview later).

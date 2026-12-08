@@ -153,7 +153,13 @@ fun DetailsScreen(
             if (g.isNotEmpty()) {
                 guide = g
                 // Anime: Kitsu's episode pictures come after the listing shows (A4).
-                if (m.anime) guide = io.github.aeradawn.riptide.EpisodeGuide.withAnimePictures(m, g)
+                if (m.anime) {
+                    guide = io.github.aeradawn.riptide.EpisodeGuide.withAnimePictures(m, g)
+                    // Pictures keep coming in the background (A4): redraw as they're saved.
+                    io.github.aeradawn.riptide.AnimeStills.changed.collect { id ->
+                        if (id == m.imdbId) guide = io.github.aeradawn.riptide.EpisodeGuide.withAnimePictures(m, g)
+                    }
+                }
                 return@LaunchedEffect
             }
             if (m.kind != Kind.SHOW || m.imdbId == null) return@LaunchedEffect
