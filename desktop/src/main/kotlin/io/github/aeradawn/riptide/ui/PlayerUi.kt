@@ -78,7 +78,7 @@ import io.github.aeradawn.riptide.Settings
 import io.github.aeradawn.riptide.formatDuration
 import kotlinx.coroutines.delay
 
-internal enum class SidePanel { TRACKS, SPEED, CAST }
+internal enum class SidePanel { TRACKS, SPEED, CAST, SETTINGS }
 
 internal data class SeekFx(val forward: Boolean, val seconds: Int, val stamp: Long)
 
@@ -246,6 +246,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 onScrub = { scrubTo = it; poke() },
                 onSeek = { c.seekTo(it); scrubTo = null; poke() },
                 onSpeed = { panel = SidePanel.SPEED; poke() },
+                onSettings = { panel = SidePanel.SETTINGS; poke() },
                 onTracks = { panel = SidePanel.TRACKS; poke() },
                 onResize = { toast = c.cycleResize(); poke() },
                 onNext = { c.playNext(); poke() },

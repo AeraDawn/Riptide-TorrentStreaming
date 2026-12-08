@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Search
@@ -147,6 +148,7 @@ internal fun BottomBar(
     onSeek: (Long) -> Unit,
     onSpeed: () -> Unit,
     onPicture: () -> Unit,
+    onSettings: () -> Unit,
     onTracks: () -> Unit,
     onResize: () -> Unit,
     onNext: () -> Unit,
@@ -192,13 +194,13 @@ internal fun BottomBar(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ButtonSlotGap)) {
                     ButtonSlot { CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks) }
                     ButtonSlot { CircleIconButton(Icons.Rounded.AspectRatio, c.resizeLabel, onClick = onResize) }
-                    ButtonSlot { PlayerMenu(c, onSpeed, onPicture) }
+                    ButtonSlot { PlayerMenu(c, onSpeed, onPicture, onSettings) }
                 }
                 if (c.speed != 1f) Text("${c.speed}×", color = Color.White, style = MaterialTheme.typography.labelLarge)
             } else {
                 PillButton("Audio & subtitles", Icons.Rounded.Subtitles, onClick = onTracks)
                 PillButton(c.resizeLabel, Icons.Rounded.AspectRatio, onClick = onResize)
-                PlayerMenu(c, onSpeed, onPicture)
+                PlayerMenu(c, onSpeed, onPicture, onSettings)
                 if (c.speed != 1f) Text("${c.speed}×", color = Color.White, style = MaterialTheme.typography.labelLarge)
             }
             Spacer(Modifier.weight(1f))
@@ -295,7 +297,7 @@ internal fun TorrentSeekBar(
  * Changes are saved like the same switches in Settings.
  */
 @Composable
-internal fun PlayerMenu(c: PlayerController, onSpeed: () -> Unit, onPicture: () -> Unit) {
+internal fun PlayerMenu(c: PlayerController, onSpeed: () -> Unit, onPicture: () -> Unit, onSettings: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     val s by io.github.aeradawn.riptide.Settings.flow.collectAsState()
     androidx.compose.foundation.layout.Box {
@@ -311,6 +313,11 @@ internal fun PlayerMenu(c: PlayerController, onSpeed: () -> Unit, onPicture: () 
                 text = { Text("Picture · " + io.github.aeradawn.riptide.PictureLooks.label(c.look)) },
                 leadingIcon = { Icon(androidx.compose.material.icons.Icons.Rounded.Palette, null) },
                 onClick = { open = false; onPicture() },
+            )
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("Player settings") },
+                leadingIcon = { Icon(Icons.Rounded.Settings, null) },
+                onClick = { open = false; onSettings() },
             )
             androidx.compose.material3.DropdownMenuItem(
                 text = { Text("File details") },
@@ -640,6 +647,7 @@ internal fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () ->
                     SidePanel.TRACKS -> "Audio & subtitles"
                     SidePanel.CAST -> "Cast to a TV"
                     SidePanel.PICTURE -> "Picture"
+                    SidePanel.SETTINGS -> "Player settings"
                 },
                 style = MaterialTheme.typography.titleLarge,
                 color = Palette.Text,
@@ -654,6 +662,7 @@ internal fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () ->
             }
             SidePanel.CAST -> CastPicker(c, onClose)
             SidePanel.PICTURE -> PicturePanel(c)
+            SidePanel.SETTINGS -> PlayerSettingsPanel(c)
             SidePanel.TRACKS -> {
                 @Suppress("UNUSED_VARIABLE") val version = c.tracksVersion // recompose when tracks change
                 SectionCaption("Audio", Modifier.padding(vertical = 6.dp))
@@ -746,10 +755,10 @@ private fun PicturePanel(c: PlayerController) {
     }
     Spacer(Modifier.height(10.dp))
     SectionCaption("Colour", Modifier.padding(vertical = 6.dp))
-    looks.PRESETS.forEach { p -> OptionRow(p.label, c.look == p.id) { c.setLook(p.id) } }
+    looks.PRESETS.forEach { p -> OptionRow(p.label, c.look == p.id) { c.chooseLook(p.id) } }
     if (luts.isNotEmpty()) {
         SectionCaption("Your LUTs", Modifier.padding(vertical = 6.dp))
-        luts.forEach { n -> OptionRow(n, c.look == looks.lutId(n)) { c.setLook(looks.lutId(n)) } }
+        luts.forEach { n -> OptionRow(n, c.look == looks.lutId(n)) { c.chooseLook(looks.lutId(n)) } }
     }
     ActionRow(Icons.Rounded.FolderOpen, "Import a LUT (.cube)…") {
         runCatching { pick.launch(arrayOf("*/*")) }
@@ -761,4 +770,53 @@ private fun PicturePanel(c: PlayerController) {
         "Looks use the phone's graphics chip; on 4K video an older phone may drop frames. More → Keep these for this show saves the look for the show.",
     )
     notes.forEach { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) }
+}
+
+/**
+ * Settings → Player and Subtitles from inside the player: playback, subtitle look and gestures.
+ * Saved like the same switches in Settings, and applied to the video playing now.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+private fun PlayerSettingsPanel(c: PlayerController) {
+    val s by io.github.aeradawn.riptide.Settings.flow.collectAsState()
+    fun set(change: (io.github.aeradawn.riptide.AppSettings) -> io.github.aeradawn.riptide.AppSettings) = io.github.aeradawn.riptide.Settings.update(change)
+    val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionCaption("Playback", Modifier.padding(vertical = 6.dp))
+        Toggle("Resume where you left off", "Otherwise videos always start from the beginning.", s.resumeMode != "NEVER") { on -> set { it.copy(resumeMode = if (on) "ALWAYS" else "NEVER") } }
+        Toggle("Play next episode automatically", null, s.autoPlayNext) { on -> set { it.copy(autoPlayNext = on) } }
+        if (s.autoPlayNext) {
+            Toggle("Up next when the credits start", null, s.upNextAtCredits) { on -> set { it.copy(upNextAtCredits = on) } }
+            Steps("Countdown before next episode", listOf(3, 5, 8, 10, 15), s.upNextSeconds, { "${it}s" }) { v -> set { it.copy(upNextSeconds = v) } }
+        }
+        Label("Skip intro")
+        Choice(INTRO_CHOICES, s.skipIntro) { v -> set { it.copy(skipIntro = v) }; c.changeIntroMode(v) }
+        if (c.showPrefs.skipIntro != null || c.media?.anime == true) Hint("This show uses its own skip intro setting (its page's Video settings${if (c.media?.anime == true) " or Settings → Anime" else ""}).")
+
+        SectionCaption("Subtitle look", Modifier.padding(top = 12.dp, bottom = 6.dp))
+        Steps("Text size", listOf(0.75f, 0.9f, 1f, 1.2f, 1.4f, 1.7f), s.subtitleScale, { "${(it * 100).toInt()}%" }) { v -> set { it.copy(subtitleScale = v) } }
+        Label("Text colour")
+        ColorPicker(s.subtitleColor) { v -> set { it.copy(subtitleColor = v) } }
+        Toggle("Bold text", null, s.subtitleBold) { on -> set { it.copy(subtitleBold = on) } }
+        Label("Edge")
+        Choice(listOf("OUTLINE" to "Outline", "SHADOW" to "Shadow", "RAISED" to "Raised", "DEPRESSED" to "Depressed", "NONE" to "None"), s.subtitleEdge) { v -> set { it.copy(subtitleEdge = v) } }
+        if (s.subtitleEdge != "NONE") Steps("Edge thickness", listOf(0.5f, 1f, 1.5f, 2f, 3f), s.subtitleEdgeWidth, { when (it) { 0.5f -> "Thin"; 1f -> "Normal"; 1.5f -> "Thick"; 2f -> "Heavy"; else -> "Extra heavy" } }) { v -> set { it.copy(subtitleEdgeWidth = v) } }
+        Toggle("Box behind text", "Easier to read over bright scenes.", s.subtitleBackground) { on -> set { it.copy(subtitleBackground = on) } }
+        if (s.subtitleBackground) Steps("Box opacity", listOf(0.25f, 0.4f, 0.5f, 0.63f, 0.75f, 0.9f, 1f), s.subtitleBackgroundOpacity, { "${(it * 100).toInt()}%" }) { v -> set { it.copy(subtitleBackgroundOpacity = v) } }
+        Hint("Styled (ASS) subtitles keep their own look.")
+
+        SectionCaption("Gestures", Modifier.padding(top = 12.dp, bottom = 6.dp))
+        Toggle("Double-tap to skip", "Double-tap the left or right side of the video.", s.doubleTapSeek) { on -> set { it.copy(doubleTapSeek = on) } }
+        Label("Skip length")
+        Choice(listOf("5" to "5 s", "10" to "10 s", "30" to "30 s"), s.skipSeconds.toString()) { v -> set { it.copy(skipSeconds = v.toInt()) } }
+        Toggle("Swipe for brightness", "Swipe up and down on the left side.", s.gestureBrightness) { on -> set { it.copy(gestureBrightness = on) } }
+        Toggle("Swipe for volume", "Swipe up and down on the right side.", s.gestureVolume) { on -> set { it.copy(gestureVolume = on) } }
+        Steps("Hide controls after", listOf(2, 3, 4, 6, 8, 12), s.controlsTimeoutSec, { "${it}s" }) { v -> set { it.copy(controlsTimeoutSec = v) } }
+        Label("Screen rotation")
+        Choice(listOf("LANDSCAPE" to "Landscape", "AUTO" to "Auto-rotate", "DEVICE" to "Follow phone"), s.orientation) { v ->
+            set { it.copy(orientation = v) }
+            activity?.requestedOrientation = io.github.aeradawn.riptide.playerOrientation(v)
+        }
+    }
 }

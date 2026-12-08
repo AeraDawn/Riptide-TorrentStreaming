@@ -530,6 +530,11 @@ class PlayerController {
     var introMode by mutableStateOf(Settings.current.skipIntro)
         private set
 
+    /** Settings' skip intro changed from the player: applies now unless this show has its own. */
+    fun changeIntroMode(mode: String) {
+        if (showPrefs.skipIntro == null && media?.anime != true) introMode = mode
+    }
+
     /** This show's own video settings (P13); empty when it has none. */
     var showPrefs by mutableStateOf(ShowPrefs())
         private set

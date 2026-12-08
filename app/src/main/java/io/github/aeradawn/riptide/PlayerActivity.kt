@@ -36,11 +36,7 @@ class PlayerActivity : ComponentActivity() {
         val index = intent.getIntExtra(EXTRA_INDEX, stream.fileIndex)
 
         val prefs = Settings.current
-        requestedOrientation = when (prefs.orientation) {
-            "AUTO" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-            "DEVICE" -> ActivityInfo.SCREEN_ORIENTATION_USER
-            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
+        requestedOrientation = playerOrientation(prefs.orientation)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {
@@ -119,4 +115,11 @@ class PlayerActivity : ComponentActivity() {
             runCatching { io.github.aeradawn.riptide.PlayLog.flush() }
         }
     }
+}
+
+/** Settings' rotation choice as an Activity orientation (also set live from the player's settings panel). */
+internal fun playerOrientation(o: String): Int = when (o) {
+    "AUTO" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+    "DEVICE" -> ActivityInfo.SCREEN_ORIENTATION_USER
+    else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 }

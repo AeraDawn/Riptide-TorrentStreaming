@@ -3,6 +3,9 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-08 — next beta (R5 backgrounds, A4, A5, U9, U10)
+- Player More → "Player settings" (both apps): playback, subtitle look, gestures/controls, saved like Settings.
+  Android applies subtitle look and rotation live; Windows' subtitle look shows from the next video.
+- CI fix: `setLook` clashed with the `look` property's setter (now `chooseLook`).
 - R1 Android colour looks: presets (one colour-matrix pass) and .cube LUT import, More → Picture panel (size + colour),
   per show and a Settings default; HDR video passes through untouched (`PictureLooks.kt`, `VideoLooks.kt`).
 - Anime episode pictures from TVmaze (whole show in one request, by IMDb id); Kitsu's exact numbers override. Kitsu

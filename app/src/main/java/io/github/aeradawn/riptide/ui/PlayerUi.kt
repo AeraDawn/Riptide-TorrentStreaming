@@ -77,7 +77,7 @@ import io.github.aeradawn.riptide.Settings
 import io.github.aeradawn.riptide.formatDuration
 import kotlinx.coroutines.delay
 
-internal enum class SidePanel { TRACKS, SPEED, CAST, PICTURE }
+internal enum class SidePanel { TRACKS, SPEED, CAST, PICTURE, SETTINGS }
 
 internal data class SeekFx(val forward: Boolean, val seconds: Int, val stamp: Long)
 
@@ -160,7 +160,11 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     c.ass?.let { a -> subtitleView?.let { v -> a.attach(v) } }
                 }
             },
-            update = { it.resizeMode = c.resizeMode },
+            update = {
+                it.resizeMode = c.resizeMode
+                // Subtitle look can change from the player's settings panel.
+                it.subtitleView?.applySubtitleSettings(prefs)
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -274,6 +278,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 onSeek = { c.seekTo(it); scrubTo = null; poke() },
                 onSpeed = { panel = SidePanel.SPEED; poke() },
                 onPicture = { panel = SidePanel.PICTURE; poke() },
+                onSettings = { panel = SidePanel.SETTINGS; poke() },
                 onTracks = { panel = SidePanel.TRACKS; poke() },
                 onResize = { toast = c.cycleResize(); poke() },
                 onNext = { c.playNext(); poke() },

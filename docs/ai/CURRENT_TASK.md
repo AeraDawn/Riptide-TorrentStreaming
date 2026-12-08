@@ -38,7 +38,15 @@ Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log.
   `light`/`lightTracker` set in the stats poll; `StatsPill(stats, light)` in both PlayerControls; `Stats`
   gained `fileLength`, `indexReady`, `complete`).
 
-## Built 2026-12-08 17:2x, owner to test
+## Built 2026-12-08 19:0x, owner to test
+- CI fix: build bc05dde failed (`look` setter clashed with `setLook`): renamed `PlayerController.chooseLook`.
+- Player More → "Player settings" (Android): `SidePanel.SETTINGS`, `PlayerSettingsPanel` in PlayerControls.kt (playback,
+  subtitle look, gestures; reuses Settings controls `Toggle`/`Steps`/`Choice`/`ColorPicker`, saves via `Settings.update`).
+  Live: subtitle look re-applied in PlayerUi's AndroidView `update`; rotation via `playerOrientation()` (PlayerActivity.kt);
+  skip intro via `PlayerController.changeIntroMode` (not when the show/anime has its own). Desktop: same panel (`PlayerSettingsPanel` in desktop PlayerControls.kt) minus phone gestures, plus
+  scroll-wheel volume and "Open videos full screen"; subtitle look shows from the next video (VLC options at start).
+
+## Built 2026-12-08 17:2x (failed CI, fixed in 19:0x), owner to test
 - Aero: fewer (half the cells empty), bigger (`uRows` 2.4, r 0.28–0.44), slower (`uSpeed` 0.3, rise 0.05) bubbles in
   `AeroBubblesShader`/`AeroShaderSky`; third ribbon in `AeroSky` (Backdrops.kt); Canvas fallback 4 bigger, slower bubbles.
 - R1 Android colour looks (never compiled). Code map: `shared/PictureLooks.kt` (`PictureLook.matrix()` = one RgbMatrix,

@@ -642,6 +642,11 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     var introMode by mutableStateOf(Settings.current.skipIntro)
         private set
 
+    /** Settings' skip intro changed from the player: applies now unless this show has its own. */
+    fun changeIntroMode(mode: String) {
+        if (showPrefs.skipIntro == null && media?.anime != true) introMode = mode
+    }
+
     /** This show's own video settings (P13); empty when it has none. */
     var showPrefs by mutableStateOf(ShowPrefs())
         private set
@@ -984,7 +989,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         TorrentEngine.debug("PLAYER", "Look: ${PictureLooks.label(id)}")
     }
 
-    fun setLook(id: String) {
+    fun chooseLook(id: String) {
         if (id == look) return
         look = id
         lookNote = null
@@ -1019,7 +1024,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             result.onSuccess { name ->
                 lookNote = "Imported $name."
                 TorrentEngine.note("PLAYER", "Imported LUT $name")
-                setLook(PictureLooks.lutId(name))
+                chooseLook(PictureLooks.lutId(name))
             }.onFailure { e ->
                 lookNote = if (e is IllegalArgumentException) e.message else "Couldn't import that file."
                 TorrentEngine.note("PLAYER", "LUT import failed: ${e.message}")
@@ -1028,7 +1033,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     }
 
     fun removeLut(name: String) {
-        if (look == PictureLooks.lutId(name)) setLook(PictureLooks.OFF)
+        if (look == PictureLooks.lutId(name)) chooseLook(PictureLooks.OFF)
         LutStore.remove(name)
         lookNote = "Removed $name."
     }
