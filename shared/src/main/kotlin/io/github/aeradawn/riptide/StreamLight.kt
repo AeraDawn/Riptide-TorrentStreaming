@@ -13,7 +13,6 @@ class StreamLight {
         GATHERING(0xFFE5484D, true, "Finding peers"),
         SLOW(0xFFF5C518, true, "Peers found, too slow to keep up yet"),
         STARVED(0xFFFF8A1F, false, "No more peers turning up, too slow to keep up"),
-        WAIT_INDEX(0xFF3DD68C, true, "Fast enough, fetching the seek index"),
         GOOD(0xFF3DD68C, false, "Fast enough to keep up"),
         DONE(0xFF4C8DFF, false, "Whole file downloaded"),
         SEEDING(0xFF4C8DFF, true, "Whole file downloaded, sharing it"),
@@ -40,11 +39,11 @@ class StreamLight {
             val since = if (lastPeersAt > 0) lastPeersAt else openedAt
             return if (now - since < SEARCH_MS) State.GATHERING else State.STALLED
         }
-        // What playback needs: the file's average rate, with a little headroom. Unknown length:
-        // anything coming in counts as enough.
-        val needed = if (durationMs > 0 && s.fileLength > 0) s.fileLength * 1000.0 / durationMs * 1.1 else 1.0
+        // Green only above what playback needs: the file's average rate plus a little headroom.
+        // Length not known yet: never green (it used to count any trickle as enough).
+        val needed = if (durationMs > 0 && s.fileLength > 0) s.fileLength * 1000.0 / durationMs * 1.1 else Double.MAX_VALUE
         if (rate < needed) return if (now - lastNewPeerAt < SEARCH_MS) State.SLOW else State.STARVED
-        return if (s.indexReady) State.GOOD else State.WAIT_INDEX
+        return State.GOOD
     }
 
     private companion object {

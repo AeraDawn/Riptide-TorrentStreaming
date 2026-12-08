@@ -149,6 +149,8 @@ object EpisodeFinder {
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         /** The target as searched (with the years of same-named shows): for [plan]. */
         onTarget: (Target) -> Unit = {},
+        /** Just this site (searched again after its browser check passed). */
+        onlyHost: String? = null,
     ): Pair<List<TorrentSearch.Result>, Map<TorrentSearch.Result, Match>> = withContext(Dispatchers.IO) {
         val t = withRivals(target)
         onTarget(t)
@@ -163,7 +165,7 @@ object EpisodeFinder {
             qs.map { q ->
                 async {
                     gate.withPermit {
-                        val rs = runCatching { TorrentSearch.search(q) }.getOrDefault(emptyList())
+                        val rs = runCatching { TorrentSearch.search(q, onlyHost = onlyHost) }.getOrDefault(emptyList())
                         val snap = synchronized(lock) { all += rs; done++; rank(t, all.toList()) to done }
                         onProgress(snap.second, qs.size)
                         onPartial(snap.first.first, snap.first.second)
@@ -191,6 +193,9 @@ object EpisodeFinder {
         if (years.isNotEmpty()) io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "${t.show} (${t.year}) shares its name with shows from ${years.sorted().joinToString()}: matching by year")
         return t.copy(rivals = years)
     }
+
+    /** Two sets of results for [t] as one, ranked and labelled. */
+    fun merge(t: Target, a: List<TorrentSearch.Result>, b: List<TorrentSearch.Result>) = rank(t, a + b)
 
     private fun rank(t: Target, results: List<TorrentSearch.Result>): Pair<List<TorrentSearch.Result>, Map<TorrentSearch.Result, Match>> {
         val unique = results.distinctBy { r ->

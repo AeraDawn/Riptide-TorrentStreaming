@@ -75,18 +75,21 @@ object TorrentSearch {
     /**
      * Searches every enabled site at once (and Jackett/Prowlarr, if set up). [onPartial] gets the
      * results gathered so far each time a site answers, so they can be shown as they come in;
-     * [onProgress] gets (sites done, sites asked).
+     * [onProgress] gets (sites done, sites asked). [onlyHost]: just that site (searched again after
+     * its browser check passed), without Jackett/Prowlarr.
      */
     suspend fun search(
         query: String,
         onPartial: (List<Result>) -> Unit = {},
         onProgress: (Int, Int) -> Unit = { _, _ -> },
+        onlyHost: String? = null,
     ): List<Result> = withContext(Dispatchers.IO) {
         val problems = java.util.Collections.synchronizedList(mutableListOf<String>())
         val gathered = mutableListOf<Result>()
         val lock = Any()
-        val sites = SiteSearch.sites().filter { it.enabled }
-        val total = sites.size + if (bridgeConfigured) 1 else 0
+        val sites = SiteSearch.sites().filter { it.enabled && (onlyHost == null || onlyHost in it.url) }
+        val bridge = bridgeConfigured && onlyHost == null
+        val total = sites.size + if (bridge) 1 else 0
         var done = 0
         onProgress(0, total)
         fun arrived(rs: List<Result>) {
@@ -103,7 +106,7 @@ object TorrentSearch {
                     arrived(rs)
                 }
             }
-            if (bridgeConfigured) launch {
+            if (bridge) launch {
                 arrived(runCatching { searchBridge(query) }.onFailure { problems += "${if (prowlarr) "Prowlarr" else "Jackett"}: ${it.message}" }.getOrDefault(emptyList()))
             }
         }
@@ -112,6 +115,9 @@ object TorrentSearch {
     }
 
     private val btih = Regex("btih:([^&]+)", RegexOption.IGNORE_CASE)
+
+    /** Two sets of results as one (filtered, no duplicates, by seeders). */
+    fun merge(a: List<Result>, b: List<Result>): List<Result> = tidy(a + b)
 
     /** Filters (seeders, video only, adult), drops duplicates and sorts by seeders. */
     private fun tidy(all: List<Result>): List<Result> =

@@ -25,6 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Apply `docs/ai/wip/search-recheck-kitsu.patch` with `git apply` (waits for "build"; see `CURRENT_TASK.md`).
-Then fix whatever the owner reports from today's builds (code map in `CURRENT_TASK.md`), then R1 Android
-(shaders + LUTs), then R3 watch profiles.
+Check CI for the 2026-12-08 build (delete race, stats light, cast subtitles; see `CURRENT_TASK.md`). Fix what the
+owner reports, then R1 Android (shaders + LUTs), then R3 watch profiles.

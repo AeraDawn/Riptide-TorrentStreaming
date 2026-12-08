@@ -88,6 +88,10 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
     var packFilter by remember { mutableStateOf<io.github.aeradawn.riptide.search.EpisodeFinder.Pack?>(null) }
     var addingAll by remember { mutableStateOf(false) }
     var autoDone by remember { mutableStateOf(false) }
+    // Results from sites searched again after their browser check passed (kept when the main
+    // search's later results arrive), and those searches.
+    var extra by remember { mutableStateOf<List<TorrentSearch.Result>>(emptyList()) }
+    val siteJobs = remember { mutableListOf<kotlinx.coroutines.Job>() }
     /** Adds Riptide's picks to the show the search is for. */
     fun addPicks(plan: io.github.aeradawn.riptide.search.EpisodeFinder.Plan, into: Long?) {
         if (addingAll) return
@@ -104,9 +108,18 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
         }
     }
 
+    /** The finder's results plus those from sites searched again ([extra]). */
+    fun withExtra(rs: List<TorrentSearch.Result>, ms: Map<TorrentSearch.Result, io.github.aeradawn.riptide.search.EpisodeFinder.Match>) {
+        val t = searched
+        if (extra.isEmpty() || t == null) { results = rs; matches = ms; return }
+        val (all, m) = io.github.aeradawn.riptide.search.EpisodeFinder.merge(t, rs, extra)
+        results = all; matches = m
+    }
+
     fun run() {
         if (query.isBlank() || !TorrentSearch.configured) return
         searchJob?.cancel()
+        siteJobs.forEach { it.cancel() }; siteJobs.clear(); extra = emptyList()
         loading = true; error = null; indexerFilter = null; packFilter = null; results = null; progress = 0 to 0; matches = emptyMap()
         // Checks asked for by this search only (an old one isn't opened when you come back later).
         io.github.aeradawn.riptide.search.SiteSearch.needsCheck.value = emptyMap()
@@ -117,11 +130,11 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                 try {
                     val (rs, ms) = io.github.aeradawn.riptide.search.EpisodeFinder.find(
                         target,
-                        onPartial = { rs, ms -> scope.launch { results = rs; matches = ms } },
+                        onPartial = { rs, ms -> scope.launch { withExtra(rs, ms) } },
                         onProgress = { d, t -> scope.launch { progress = d to t } },
                         onTarget = { t -> scope.launch { searched = t } },
                     )
-                    results = rs; matches = ms
+                    withExtra(rs, ms)
                     // "Pick for me": add the picks now (once), without waiting to be asked.
                     val t = searched
                     if (t != null && t.auto && !autoDone) {
@@ -140,14 +153,38 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
             try {
                 results = TorrentSearch.search(
                     q,
-                    onPartial = { rs -> scope.launch { if (rs.isNotEmpty() || results != null) results = rs } },
+                    onPartial = { rs -> scope.launch { if (rs.isNotEmpty() || results != null) results = TorrentSearch.merge(rs, extra) } },
                     onProgress = { d, t -> scope.launch { progress = d to t } },
-                )
+                ).let { TorrentSearch.merge(it, extra) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (results.isNullOrEmpty()) error = e.message ?: e.toString() }
             loading = false
         }
     }
     LaunchedEffect(Unit) { if (initialQuery.isNotBlank()) run() }
+
+    /**
+     * A site's browser check passed: search just that site again and add what it finds. (This
+     * restarted the whole search, asking every site again.)
+     */
+    fun searchSiteAgain(host: String) {
+        val q = query
+        if (q.isBlank()) return
+        siteJobs += scope.launch {
+            val t = searched
+            try {
+                if (t != null && q == initialQuery) {
+                    val rs = io.github.aeradawn.riptide.search.EpisodeFinder.find(t, onlyHost = host).first
+                    extra = extra + rs
+                    val (all, ms) = io.github.aeradawn.riptide.search.EpisodeFinder.merge(t, results.orEmpty(), rs)
+                    results = all; matches = ms
+                } else {
+                    val rs = TorrentSearch.search(q, onlyHost = host)
+                    extra = extra + rs
+                    results = TorrentSearch.merge(results.orEmpty(), rs)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         Aurora(Modifier.backdropArea(240.dp), intensity = 0.5f)
@@ -183,7 +220,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                 CheckBrowser(url, name, onPassed = {
                     checking = null
                     io.github.aeradawn.riptide.search.SiteSearch.checkPassed(host)
-                    run()
+                    searchSiteAgain(host)
                 }, onCancel = { declined += host; checking = null })
             }
             if (target != null && query == initialQuery) {

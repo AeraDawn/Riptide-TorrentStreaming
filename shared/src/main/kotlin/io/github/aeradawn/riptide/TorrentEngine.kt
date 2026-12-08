@@ -8,7 +8,6 @@ import org.libtorrent4j.AlertListener
 import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.LibTorrent
 import org.libtorrent4j.Priority
-import org.libtorrent4j.SessionHandle
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.TorrentFlags
@@ -490,6 +489,8 @@ object TorrentEngine {
             while (System.currentTimeMillis() - since < 5_000 && session.find(ti.infoHash())?.isValid == true) delay(100)
             removing.remove(hash)
         }
+        // A folder still being deleted would lose the files the new torrent writes (ENOENT on play).
+        deletingDirs[hash]?.let { kotlinx.coroutines.withTimeoutOrNull(6_000) { it.join() } }
         var handle = session.find(ti.infoHash())
         val isNew = handle == null || !handle.isValid
         if (handle == null || !handle.isValid) {
@@ -1401,7 +1402,9 @@ object TorrentEngine {
     fun clearDownloads() {
         clearCurrentStream()
         val all = managed.values.toList().also { managed.clear(); trackersByHash.clear() }
-        all.filter { it.isValid }.forEach { session.remove(it, SessionHandle.DELETE_FILES) }
+        // Files go via deleteWhenReleased: libtorrent's own delete runs late and could hit a torrent added again.
+        val now = System.currentTimeMillis()
+        all.filter { it.isValid }.forEach { h -> runCatching { removing[h.infoHash().toHex()] = now; session.remove(h) } }
         runCatching { resumeDir.listFiles()?.forEach { it.delete() } }
         PieceTrace.forgetAll()
         TorrentStore.clearSeedingState()
@@ -1484,18 +1487,24 @@ object TorrentEngine {
      */
     private fun deleteWhenReleased(f: File) {
         if (f.deleteRecursively() || !f.exists()) return
-        holdScope.launch {
+        val job = holdScope.launch {
             repeat(10) {
                 kotlinx.coroutines.delay(500)
                 if (f.deleteRecursively() || !f.exists()) return@launch
             }
             log("APP", "Couldn't delete ${f.name}; it's still in use")
         }
+        // Folder name = info hash; addOrFind waits for this before adding the torrent again.
+        deletingDirs[f.name] = job
+        job.invokeOnCompletion { deletingDirs.remove(f.name, job) }
     }
+
+    /** Download folders still being deleted, by hash (see [deleteWhenReleased]). */
+    private val deletingDirs = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
 
     fun deleteData(hash: String) {
         if (currentStream?.infoHash == hash) clearCurrentStream()
-        managed.remove(hash)?.takeIf { it.isValid }?.let { removing[hash] = System.currentTimeMillis(); session.remove(it, SessionHandle.DELETE_FILES) }
+        managed.remove(hash)?.takeIf { it.isValid }?.let { removing[hash] = System.currentTimeMillis(); session.remove(it) }
         forgetResumeData(hash)
         PieceTrace.forget(hash)
         trackersByHash.remove(hash)

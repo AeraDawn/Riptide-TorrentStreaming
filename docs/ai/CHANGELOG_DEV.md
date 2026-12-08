@@ -3,6 +3,13 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-08 — next beta (R5 backgrounds, A4, A5, U9, U10)
+- Cast converted: a subtitle file shown on the phone (loaded or the self-test's) burned the video's first track
+  (log: "Traditional · zh") instead; `HlsTranscoder.pickSubtitles` now matches the external file first.
+- Playing again right after "Delete downloaded data" failed (ENOENT, partfile write "Try again"): the folder delete
+  and libtorrent's own late delete hit the re-added torrent. Now the app deletes the folder itself and `addOrFind`
+  waits for it (`deletingDirs`); `clearDownloads` marks torrents as removing too.
+- Stats light: green only when the download rate beats what playback needs; dropped the seek-index step
+  (`WAIT_INDEX`) and unknown length no longer counts any trickle as enough.
 - Search: a passed browser check searches just that site again and adds its results (it restarted the whole
   search, asking every site again). `onlyHost` in `TorrentSearch.search` / `EpisodeFinder.find`; screen keeps `extra`.
 - A4: Kitsu pictures stopped at metahub's (One Piece 1-53): the 30 s cap threw away everything fetched. Now

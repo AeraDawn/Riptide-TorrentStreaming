@@ -41,19 +41,25 @@ object AnimeStills {
             val now = System.currentTimeMillis()
             val known = memory[imdbId] ?: load(imdbId)?.also { memory[imdbId] = it }
             if (known != null && now - known.first < KEEP_MS) return@withLock known.second
-            // A slow or failed fetch never holds up the page for long; old pictures stay.
-            val fresh = withTimeoutOrNull(30_000) { runCatching { fetch(title, year) }.getOrNull() }
-            if (fresh == null) return@withLock known?.second.orEmpty()
-            memory[imdbId] = now to fresh
-            save(imdbId, now, fresh)
-            fresh
+            // Runs after the page shows, so it may take a while (One Piece: ~60 pages). What came
+            // before a timeout is kept (it was all thrown away, so One Piece never got past
+            // metahub's pictures), saved as out of date so the next visit fetches again.
+            val got = ConcurrentHashMap<Int, String>()
+            val done = withTimeoutOrNull(120_000) { runCatching { fetch(title, year, got) }.isSuccess } == true
+            val pics = (known?.second.orEmpty()) + got
+            TorrentEngine.note("ARTWORK", "Kitsu episode pictures for $title: ${got.size} fetched" + if (done) "" else " (stopped early; kept)")
+            if (got.isEmpty()) return@withLock known?.second.orEmpty()
+            val at = if (done) now else 0L
+            memory[imdbId] = at to pics
+            save(imdbId, at, pics)
+            pics
         }
 
-    private suspend fun fetch(title: String, year: Int?): Map<Int, String> = withContext(Dispatchers.IO) {
-        val (base, id) = find(title, year) ?: return@withContext emptyMap()
+    /** Fills [out] as pages come in, so a timeout keeps what came. Throws if Kitsu can't be used. */
+    private suspend fun fetch(title: String, year: Int?, out: MutableMap<Int, String>): Unit = withContext(Dispatchers.IO) {
+        val (base, id) = find(title, year) ?: throw java.io.IOException("not found on Kitsu")
         val first = JSONObject(get("$base/anime/$id/episodes?page[limit]=$PAGE&page[offset]=0&sort=number"))
         val total = first.optJSONObject("meta")?.optInt("count") ?: 0
-        val out = HashMap<Int, String>()
         fun take(page: JSONObject) {
             val data = page.optJSONArray("data") ?: return
             for (i in 0 until data.length()) {
@@ -65,13 +71,12 @@ object AnimeStills {
         }
         take(first)
         // The rest in a few parallel batches (One Piece: ~60 pages).
-        (PAGE until total step PAGE).chunked(6).forEach { batch ->
+        (PAGE until total step PAGE).chunked(10).forEach { batch ->
             coroutineScope {
                 batch.map { off -> async { runCatching { JSONObject(get("$base/anime/$id/episodes?page[limit]=$PAGE&page[offset]=$off&sort=number")) }.getOrNull() } }
                     .awaitAll().filterNotNull().forEach { take(it) }
             }
         }
-        out
     }
 
     /** Kitsu's id for the anime that's really [title]: one of its names matches, year within one. */

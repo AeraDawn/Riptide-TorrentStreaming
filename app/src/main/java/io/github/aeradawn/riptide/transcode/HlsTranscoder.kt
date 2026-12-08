@@ -345,7 +345,10 @@ class HlsTranscoder(
         for (g in tracks.groups) if (g.type == C.TRACK_TYPE_TEXT) for (i in 0 until g.length) options += g to i
         if (options.isEmpty()) return
         subtitleOverrideDone = true
-        val match = options.firstOrNull { (g, i) -> want.id != null && g.getTrackFormat(i).id == want.id }
+        // A subtitle file from the phone is the only external track added here; match it first (the
+        // self-test's pick has no id and an untagged label, so it fell through to the video's first track).
+        val match = options.firstOrNull { (g, i) -> want.file != null && g.getTrackFormat(i).label?.startsWith(ExternalSubtitles.TAG) == true }
+            ?: options.firstOrNull { (g, i) -> want.id != null && g.getTrackFormat(i).id == want.id }
             ?: options.firstOrNull { (g, i) -> g.getTrackFormat(i).let { it.language == want.language && it.label == want.label } }
             ?: if (want.forced) {
                 // Forced-only on the phone: burn a forced track or nothing, never full subtitles.
