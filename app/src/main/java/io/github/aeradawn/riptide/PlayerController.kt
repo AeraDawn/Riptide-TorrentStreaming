@@ -169,6 +169,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             val resume = v?.takeIf { it.positionMs > 10_000 && !it.watched && Settings.current.resumeMode != "NEVER" }?.positionMs
             if (stream !== s) return@launch // another video was opened meanwhile
             applyLanguages(m)
+            prepareLook(showPrefs.look ?: Settings.current.defaultLook)
             // Starting part-way in (or for the TV) needs the MKV's seek index straight away.
             if (forCast || (resume ?: 0L) > 0L) withContext(Dispatchers.IO) { s.revealIndex() }
             player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs, ass), if (forCast) 0L else resume ?: 0L)
@@ -927,6 +928,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             audioLanguage = lang(selected(C.TRACK_TYPE_AUDIO)) ?: old.audioLanguage,
             subtitleLanguage = lang(text) ?: old.subtitleLanguage,
             subtitles = if (text != null) "ON" else "OFF",
+            look = look,
         )
         ShowPrefsStore.set(key, next)
         showPrefs = next
@@ -937,6 +939,98 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     fun changeSpeed(value: Float) {
         player.setPlaybackSpeed(value)
         speed = value
+    }
+
+    /** FIT / ZOOM / STRETCH, for the Picture panel. */
+    val resizeName: String
+        get() = when (resizeMode) {
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "ZOOM"
+            AspectRatioFrameLayout.RESIZE_MODE_FILL -> "STRETCH"
+            else -> "FIT"
+        }
+
+    fun resizeTo(name: String) {
+        resizeMode = when (name) {
+            "ZOOM" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            "STRETCH" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+    }
+
+    // R1: colour looks (presets and imported LUTs), run as Media3 video effects.
+    /** The look playing ([PictureLooks] id). */
+    var look by mutableStateOf(PictureLooks.OFF)
+        private set
+    /** Last import/look message for the Picture panel. */
+    var lookNote by mutableStateOf<String?>(null)
+        private set
+    /** True once the effects pipeline is set up; until then video goes straight to the screen (no GPU pass). */
+    private var effectsReady = false
+
+    val isHdr: Boolean
+        get() = player.videoFormat?.colorInfo?.let { androidx.media3.common.ColorInfo.isTransferHdr(it) } == true
+
+    private fun lookEffects(id: String): List<androidx.media3.common.Effect> =
+        VideoLooks.effects(id) ?: emptyList<androidx.media3.common.Effect>().also { lookNote = "That LUT file is missing; playing the original colours." }
+
+    /** Before prepare(): the pipeline only starts with the player, so set it up now when a look is on. */
+    private fun prepareLook(id: String) {
+        look = id
+        if (id == PictureLooks.OFF && !effectsReady) return
+        // The video renderer takes a new pipeline only after a reset; stop() resets it.
+        if (!effectsReady && loadedStream != null) player.stop()
+        player.setVideoEffects(lookEffects(id))
+        effectsReady = true
+        TorrentEngine.debug("PLAYER", "Look: ${PictureLooks.label(id)}")
+    }
+
+    fun setLook(id: String) {
+        if (id == look) return
+        look = id
+        lookNote = null
+        TorrentEngine.debug("PLAYER", "Look: ${PictureLooks.label(id)}")
+        if (effectsReady) { player.setVideoEffects(lookEffects(id)); return }
+        if (id == PictureLooks.OFF) return
+        // First look this video: restart the player where it is, so the pipeline starts.
+        val pos = player.currentPosition
+        val play = player.playWhenReady
+        player.setVideoEffects(lookEffects(id))
+        effectsReady = true
+        player.stop()
+        player.prepare()
+        seekTo(pos)
+        player.playWhenReady = play
+    }
+
+    /** Copies a .cube file into the app, checks it, and plays with it. */
+    fun importLut(uri: Uri) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cr = activity.contentResolver
+                    val name = cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "LUT"
+                    val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't open the file.")
+                    require(bytes.size <= 20_000_000) { "That file is too big for a LUT." }
+                    LutStore.import(name, String(bytes))
+                }
+            }
+            result.onSuccess { name ->
+                lookNote = "Imported $name."
+                TorrentEngine.note("PLAYER", "Imported LUT $name")
+                setLook(PictureLooks.lutId(name))
+            }.onFailure { e ->
+                lookNote = if (e is IllegalArgumentException) e.message else "Couldn't import that file."
+                TorrentEngine.note("PLAYER", "LUT import failed: ${e.message}")
+            }
+        }
+    }
+
+    fun removeLut(name: String) {
+        if (look == PictureLooks.lutId(name)) setLook(PictureLooks.OFF)
+        LutStore.remove(name)
+        lookNote = "Removed $name."
     }
 
     /** Fit → Zoom → Stretch. Returns the new mode's name. */

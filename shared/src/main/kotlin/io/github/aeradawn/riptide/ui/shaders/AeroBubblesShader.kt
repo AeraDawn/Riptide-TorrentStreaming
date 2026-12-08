@@ -35,8 +35,8 @@ float2 bubbles(float2 p) {
             float2 id = idx + nb;
             float2 rnd = random(id);
             float h = fract(rnd.x * 17.13);
-            if (h > 0.75) continue; // a quarter of the cells stay empty
-            float r = mix(0.22, 0.42, fract(rnd.x * 7.31));
+            if (h > 0.5) continue; // half the cells stay empty: fewer bubbles
+            float r = mix(0.28, 0.44, fract(rnd.x * 7.31));
             // Wobble around the cell centre; every bubble moves (speed never near zero).
             float sp = uSpeed * (0.5 + rnd.x);
             float2 pt = 0.5 + 0.25 * float2(cos(iTime * sp + h * 6.28), sin(iTime * sp * 0.8 + rnd.x * 6.28));
@@ -63,7 +63,7 @@ half4 main(float2 fragCoord) {
     float2 uv = fragCoord / iResolution;
     float cell = iResolution.y / uRows;           // square cells, so bubbles stay round
     float2 p = fragCoord / cell;
-    p.y += iTime * 0.12;                          // slowly rising
+    p.y += iTime * 0.05;                          // slowly rising
     float2 b = bubbles(p);
     float3 col = gradient(uv.y * 2.0 + b.y * 0.3) * (0.6 + 0.9 * b.y);
     float a = clamp(b.x * 1.6, 0.0, 1.0) * uIntensity;

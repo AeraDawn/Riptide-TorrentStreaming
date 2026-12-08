@@ -92,7 +92,7 @@ internal fun AeroSky(modifier: Modifier, intensity: Float, shaderOn: Boolean = f
     var w2Anim: androidx.compose.runtime.State<Float>? = null
     if (!ThemeState.reduceMotion) {
         val tr = rememberInfiniteTransition(label = "aero")
-        tAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Restart), label = "bubbles")
+        tAnim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(52000, easing = LinearEasing), RepeatMode.Restart), label = "bubbles")
         w2Anim = tr.animateFloat(0f, 1f, infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Reverse), label = "wave")
     }
     val light = ThemeState.isLight
@@ -132,10 +132,12 @@ internal fun AeroSky(modifier: Modifier, intensity: Float, shaderOn: Boolean = f
         }
         ribbon(ribbonA, 0.42f, 0.05f, w2, 0.06f)
         ribbon(ribbonB, 0.52f, 0.04f, 1f - w2, 0.05f)
-        val seeds = listOf(0.08f to 0.9f, 0.22f to 0.35f, 0.37f to 0.7f, 0.55f to 0.15f, 0.68f to 0.55f, 0.83f to 0.8f, 0.93f to 0.3f)
+        ribbon(sky.lighter, 0.61f, 0.035f, (w2 * 0.6f + 0.3f) % 1f, 0.045f)
+        // Few big, slow bubbles (Canvas fallback, Android 12 and older).
+        val seeds = listOf(0.12f to 0.9f, 0.38f to 0.35f, 0.62f to 0.7f, 0.86f to 0.15f)
         // With the shader on, it draws the bubbles (and the fade over them).
         if (!shaderOn) seeds.forEachIndexed { i, (sx, phase) ->
-            val r = w * (0.025f + 0.018f * ((i * 37) % 5))
+            val r = w * (0.05f + 0.02f * ((i * 37) % 3))
             val prog = (t + phase) % 1f
             val cx = w * sx + w * 0.02f * sin((prog * 4 * PI + i)).toFloat()
             val cy = h * (1.05f - prog * 1.1f)

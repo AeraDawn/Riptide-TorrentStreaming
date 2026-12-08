@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Check CI for the 2026-12-08 build (delete race, stats light, cast subtitles; see `CURRENT_TASK.md`). Fix what the
-owner reports, then R1 Android (shaders + LUTs), then R3 watch profiles.
+Check CI for the 2026-12-08 17:2x build (R1 colour looks, TVmaze anime art, self-test delete race, Aero; see
+`CURRENT_TASK.md`). Fix what the owner reports, then R3 watch profiles.

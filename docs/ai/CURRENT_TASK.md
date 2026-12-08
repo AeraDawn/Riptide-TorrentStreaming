@@ -38,17 +38,38 @@ Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log.
   `light`/`lightTracker` set in the stats poll; `StatsPill(stats, light)` in both PlayerControls; `Stats`
   gained `fileLength`, `indexReady`, `complete`).
 
-## Waiting for "build"
-Nothing. Built 2026-12-08 14:5x: Wi-Fi-only pause debounced (`SeedService` `offWifiPolls`, `TorrentEngine.networkPaused`
+## Built 2026-12-08 17:2x, owner to test
+- Aero: fewer (half the cells empty), bigger (`uRows` 2.4, r 0.28–0.44), slower (`uSpeed` 0.3, rise 0.05) bubbles in
+  `AeroBubblesShader`/`AeroShaderSky`; third ribbon in `AeroSky` (Backdrops.kt); Canvas fallback 4 bigger, slower bubbles.
+- R1 Android colour looks (never compiled). Code map: `shared/PictureLooks.kt` (`PictureLook.matrix()` = one RgbMatrix,
+  `PictureLooks` presets/ids "OFF"/"VIVID"/…/"LUT:<name>", `CubeLut.parse` (.cube, 65→33 halving), `LutStore` = `dataDir/luts/*.cube`);
+  `app/VideoLooks.kt` (effects; HDR passes through: `SdrOnly`, identity matrix); `PlayerController` `look`, `prepareLook`
+  (before prepare(); pipeline only set up when a look is on), `setLook` (first look mid-video: stop/prepare/seek), `importLut`,
+  `removeLut`, `resizeTo`/`resizeName`, `isHdr`; `keepForShow` saves `look`. UI: More → "Picture · <look>" opens
+  `SidePanel.PICTURE` (`PicturePanel` in PlayerControls.kt: size, presets, your LUTs, import, remove). `ShowPrefs.look` ("look"),
+  `AppSettings.defaultLook` (Settings → Player "Default colour look", Android only), show page Video settings "Colour look".
+  Test `PictureLooksTest`. Likely CI errors: Media3 `RgbMatrix`/`GlEffect` override signatures, `SingleColorLut.createFromCube`.
+  Owner to test: each preset, a .cube import (17/33/65), switching mid-video (brief rebuffer the first time), an HDR file, 4K speed.
+- Stall investigation (owner, 17:14, Breaking Bad S02E01 MrBurns, self-test right after "Deleted downloaded data"): site said
+  800 peers; log: 0 connections and no tracker alert at all for 52 s, while another torrent connected fine. Owner: opening normally plays.
+  So it's the delete-then-add race: `addOrFind` now waits 2 s after a removal (was: only while `session.find` saw it,
+  which ends at once). Owner to test: self-test on the same episode finds peers. Diagnostics:
+  `flag()` now reads the handle (status has no flags(): heartbeat paused/auto were always null, and `holdOthers`' "already
+  paused" check never fired); `askAgainIfAlone` logs paused/auto/connects/trackers/inSession/added/lastTracker.
+- A4: episode pictures from TVmaze (keyless; `/lookup/shows?imdb=` then `/shows/{id}/episodes`, regular episodes counted
+  in season/number order → straight-through number); Kitsu's exact numbers override. `AnimeStills.tvmaze`, `FORMAT` 3.
+  Owner log 17:07: Kitsu unreachable (DNS) and only 53 One Piece pictures. TVmaze One Piece: every episode has a picture,
+  seasons are years (numbers restart), Toriko crossover (542) is "regular". Owner to test: One Piece art fills in, numbers line up
+  (check 541–543 and a recent one).
+
+Built 2026-12-08 14:5x: Wi-Fi-only pause debounced (`SeedService` `offWifiPolls`, `TorrentEngine.networkPaused`
 public get); anime picture files before format v2 count as out of date (`AnimeStills` `FORMAT`). Owner to test:
 One Piece art fills in (Verbose log on to keep ARTWORK lines); a short Wi-Fi drop no longer pauses torrents.
 Full test 14:42: two "Peers found" fails (Night of the Living Dead, Charade) are small swarms, not a bug.
 
 ## Next group
-1. Fix whatever the owner reports from these builds.
-2. **R1 Android: shaders + LUTs** — code. Media3 `effect` (`ExoPlayer.setVideoEffects`, `SingleColorLut`),
-   Picture menu (presets + .cube import), per-show setting (P13). Android player: `app/…/PlayerController.kt`,
-   `app/…/ui/PlayerControls.kt`; settings model `Settings.kt` (new fields need defaults).
+1. Fix whatever the owner reports from these builds (R1 never compiled before CI).
+2. R1 follow-ups if wanted: custom GLSL effects (sharpen, Anime4K) as `GlEffect`s next to `VideoLooks`.
 3. **R3 Watch profiles** — code, per `tasks/storage-history.md` "Watch profiles". Watch state is on
    `VideoEntity` (`watched`, `positionMs`, `lastPlayedAt`; Room on Android → prefer a JSON store via
    `SafeFiles`, like `WatchHistory.kt`). Readers: show page, library rows, both players' resume, sync, backup.

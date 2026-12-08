@@ -61,6 +61,8 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -144,6 +146,7 @@ internal fun BottomBar(
     onScrub: (Long) -> Unit,
     onSeek: (Long) -> Unit,
     onSpeed: () -> Unit,
+    onPicture: () -> Unit,
     onTracks: () -> Unit,
     onResize: () -> Unit,
     onNext: () -> Unit,
@@ -189,13 +192,13 @@ internal fun BottomBar(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ButtonSlotGap)) {
                     ButtonSlot { CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks) }
                     ButtonSlot { CircleIconButton(Icons.Rounded.AspectRatio, c.resizeLabel, onClick = onResize) }
-                    ButtonSlot { PlayerMenu(c, onSpeed) }
+                    ButtonSlot { PlayerMenu(c, onSpeed, onPicture) }
                 }
                 if (c.speed != 1f) Text("${c.speed}×", color = Color.White, style = MaterialTheme.typography.labelLarge)
             } else {
                 PillButton("Audio & subtitles", Icons.Rounded.Subtitles, onClick = onTracks)
                 PillButton(c.resizeLabel, Icons.Rounded.AspectRatio, onClick = onResize)
-                PlayerMenu(c, onSpeed)
+                PlayerMenu(c, onSpeed, onPicture)
                 if (c.speed != 1f) Text("${c.speed}×", color = Color.White, style = MaterialTheme.typography.labelLarge)
             }
             Spacer(Modifier.weight(1f))
@@ -292,7 +295,7 @@ internal fun TorrentSeekBar(
  * Changes are saved like the same switches in Settings.
  */
 @Composable
-internal fun PlayerMenu(c: PlayerController, onSpeed: () -> Unit) {
+internal fun PlayerMenu(c: PlayerController, onSpeed: () -> Unit, onPicture: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     val s by io.github.aeradawn.riptide.Settings.flow.collectAsState()
     androidx.compose.foundation.layout.Box {
@@ -302,6 +305,12 @@ internal fun PlayerMenu(c: PlayerController, onSpeed: () -> Unit) {
                 text = { Text("Playback speed · " + if (c.speed == 1f) "Normal" else "${c.speed}×") },
                 leadingIcon = { Icon(Icons.Rounded.Speed, null) },
                 onClick = { open = false; onSpeed() },
+            )
+            // R1: size, colour looks and LUTs.
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("Picture · " + io.github.aeradawn.riptide.PictureLooks.label(c.look)) },
+                leadingIcon = { Icon(androidx.compose.material.icons.Icons.Rounded.Palette, null) },
+                onClick = { open = false; onPicture() },
             )
             androidx.compose.material3.DropdownMenuItem(
                 text = { Text("File details") },
@@ -630,6 +639,7 @@ internal fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () ->
                     SidePanel.SPEED -> "Playback speed"
                     SidePanel.TRACKS -> "Audio & subtitles"
                     SidePanel.CAST -> "Cast to a TV"
+                    SidePanel.PICTURE -> "Picture"
                 },
                 style = MaterialTheme.typography.titleLarge,
                 color = Palette.Text,
@@ -643,6 +653,7 @@ internal fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () ->
                 OptionRow(if (s == 1f) "Normal" else "$s×", selected = c.speed == s) { c.changeSpeed(s) }
             }
             SidePanel.CAST -> CastPicker(c, onClose)
+            SidePanel.PICTURE -> PicturePanel(c)
             SidePanel.TRACKS -> {
                 @Suppress("UNUSED_VARIABLE") val version = c.tracksVersion // recompose when tracks change
                 SectionCaption("Audio", Modifier.padding(vertical = 6.dp))
@@ -716,3 +727,38 @@ internal fun videoFg(): Color = if (LocalOverVideo.current) Color.White else Pal
 
 @Composable
 internal fun videoChip(): Color = if (LocalOverVideo.current) Color.Black.copy(alpha = 0.45f) else Palette.Night
+
+/** R1: picture size, colour looks (presets and imported .cube LUTs). */
+@OptIn(UnstableApi::class)
+@Composable
+private fun PicturePanel(c: PlayerController) {
+    @Suppress("UNUSED_VARIABLE") val version = c.tracksVersion // HDR note follows the video
+    val looks = io.github.aeradawn.riptide.PictureLooks
+    var luts by remember { mutableStateOf(io.github.aeradawn.riptide.LutStore.names()) }
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) c.importLut(uri) }
+    // A finished import (or removal) shows up as a note: refresh the list then.
+    androidx.compose.runtime.LaunchedEffect(c.lookNote) { luts = io.github.aeradawn.riptide.LutStore.names() }
+    SectionCaption("Size", Modifier.padding(vertical = 6.dp))
+    listOf("FIT" to "Fit", "ZOOM" to "Zoom to fill", "STRETCH" to "Stretch").forEach { (k, l) ->
+        OptionRow(l, c.resizeName == k) { c.resizeTo(k) }
+    }
+    Spacer(Modifier.height(10.dp))
+    SectionCaption("Colour", Modifier.padding(vertical = 6.dp))
+    looks.PRESETS.forEach { p -> OptionRow(p.label, c.look == p.id) { c.setLook(p.id) } }
+    if (luts.isNotEmpty()) {
+        SectionCaption("Your LUTs", Modifier.padding(vertical = 6.dp))
+        luts.forEach { n -> OptionRow(n, c.look == looks.lutId(n)) { c.setLook(looks.lutId(n)) } }
+    }
+    ActionRow(Icons.Rounded.FolderOpen, "Import a LUT (.cube)…") {
+        runCatching { pick.launch(arrayOf("*/*")) }
+    }
+    looks.lutName(c.look)?.let { n -> ActionRow(androidx.compose.material.icons.Icons.Rounded.Delete, "Remove $n") { c.removeLut(n) } }
+    val notes = listOfNotNull(
+        c.lookNote,
+        "This video is HDR: colour looks only change regular (SDR) video.".takeIf { c.isHdr && c.look != looks.OFF },
+        "Looks use the phone's graphics chip; on 4K video an older phone may drop frames. More → Keep these for this show saves the look for the show.",
+    )
+    notes.forEach { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) }
+}

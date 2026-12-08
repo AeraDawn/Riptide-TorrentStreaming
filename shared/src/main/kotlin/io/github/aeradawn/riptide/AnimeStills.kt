@@ -20,9 +20,11 @@ import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Episode pictures for anime from Kitsu (public, no key). Cinemeta's come from metahub, which
- * serves one stock picture for every episode it has none for: most of a long anime (One Piece).
- * Kitsu numbers anime episodes straight through, so pictures are keyed by that number.
+ * Episode pictures for anime from TVmaze and Kitsu (both public, no key). Cinemeta's come from
+ * metahub, which serves one stock picture for every episode it has none for: most of a long anime
+ * (One Piece). Pictures are keyed by the straight-through episode number. TVmaze has nearly every
+ * episode in one request (found by IMDb id, numbered by counting its regular episodes in order);
+ * Kitsu's own numbers win where it has a picture, but it often has few (One Piece: 53).
  * Kept on disk per show; fetched again after [KEEP_MS] so airing shows get new episodes.
  * Fetched in the background ([ensure]) from when a show is in the library until every page
  * came, saving as it goes; [changed] tells an open show page to redraw.
@@ -33,7 +35,7 @@ object AnimeStills {
     private val HOSTS = listOf("https://kitsu.app/api/edge", "https://kitsu.io/api/edge")
     private const val PAGE = 20 // Kitsu's largest page for episodes
     private const val KEEP_MS = 3 * 24 * 60 * 60 * 1000L
-    private const val FORMAT = 2
+    private const val FORMAT = 3 // 3: TVmaze added, so older sets are fetched again
     private const val PARALLEL = 3 // more got pages refused (One Piece: ~55 pages)
     private val dir get() = File(Platform.dataDir, "anime-stills")
     private val memory = ConcurrentHashMap<String, Pair<Long, Map<Int, String>>>()
@@ -72,12 +74,18 @@ object AnimeStills {
             val now = System.currentTimeMillis()
             val pics = ConcurrentHashMap(known(imdbId))
             val before = pics.size
-            TorrentEngine.note("ARTWORK", "Fetching Kitsu episode pictures for $title ($before kept)")
+            TorrentEngine.note("ARTWORK", "Fetching episode pictures for $title ($before kept)")
+            // TVmaze first: one request for every episode. Kitsu's (exact numbers) replace these below.
+            val tv = runCatching { tvmaze(imdbId) }
+            tv.getOrNull()?.forEach { (n, u) -> pics.putIfAbsent(n, u) }
+            TorrentEngine.note("ARTWORK", "TVmaze episode pictures for $title: " + (tv.getOrNull()?.size?.toString() ?: "unreachable (${tv.exceptionOrNull()?.message})"))
+            if (!tv.getOrNull().isNullOrEmpty()) { save(imdbId, 0L, pics); changed.tryEmit(imdbId) }
             // Saved after every batch as out of date (at 0), so a closed app keeps what came.
             val result = runCatching { fetch(title, year, pics) { save(imdbId, 0L, pics); changed.tryEmit(imdbId) } }
             val missing = result.getOrNull()
             val notOnKitsu = result.exceptionOrNull() is NotOnKitsu
-            val done = missing == 0 || notOnKitsu
+            // TVmaze's full set is enough to stop retrying; Kitsu gets another go when this goes stale.
+            val done = missing == 0 || notOnKitsu || !tv.getOrNull().isNullOrEmpty()
             TorrentEngine.note("ARTWORK", "Kitsu episode pictures for $title: ${pics.size} (${pics.size - before} new)" + when {
                 notOnKitsu -> "; not on Kitsu"
                 missing == null -> "; Kitsu unreachable (${result.exceptionOrNull()?.message}), trying again later"
@@ -88,6 +96,24 @@ object AnimeStills {
             changed.tryEmit(imdbId)
             done
         }
+
+    /**
+     * Every regular TVmaze episode's picture, numbered 1, 2, 3… in TVmaze's order (season, then
+     * number; long anime are filed by year there, restarting at 1 each year). Empty when TVmaze
+     * doesn't have the show.
+     */
+    private fun tvmaze(imdbId: String): Map<Int, String> {
+        val show = try { JSONObject(get("https://api.tvmaze.com/lookup/shows?imdb=${encode(imdbId)}", json = "application/json")) }
+            catch (e: java.io.FileNotFoundException) { return emptyMap() }
+        val id = show.optInt("id").takeIf { it > 0 } ?: return emptyMap()
+        val all = org.json.JSONArray(get("https://api.tvmaze.com/shows/$id/episodes", json = "application/json"))
+        val regular = (0 until all.length()).mapNotNull { all.optJSONObject(it) }
+            .filter { (it.str("type") ?: "regular") == "regular" && !it.isNull("number") && !it.isNull("season") }
+            .sortedWith(compareBy({ it.optInt("season") }, { it.optInt("number") }))
+        val out = HashMap<Int, String>()
+        regular.forEachIndexed { i, e -> e.optJSONObject("image")?.let { it.str("original") ?: it.str("medium") }?.let { out[i + 1] = it } }
+        return out
+    }
 
     private class NotOnKitsu : java.io.IOException("not found on Kitsu")
 
@@ -150,13 +176,14 @@ object AnimeStills {
         throw error ?: java.io.IOException("Kitsu unreachable")
     }
 
-    private fun get(url: String): String {
+    private fun get(url: String, json: String = "application/vnd.api+json"): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 10_000
-            c.readTimeout = 15_000
-            c.setRequestProperty("Accept", "application/vnd.api+json")
-            if (c.responseCode !in 200..299) throw java.io.IOException("Kitsu HTTP ${c.responseCode}")
+            c.readTimeout = 20_000
+            c.setRequestProperty("Accept", json)
+            if (c.responseCode == 404) throw java.io.FileNotFoundException(url)
+            if (c.responseCode !in 200..299) throw java.io.IOException("HTTP ${c.responseCode} from ${URL(url).host}")
             return c.inputStream.bufferedReader().readText()
         } finally {
             c.disconnect()

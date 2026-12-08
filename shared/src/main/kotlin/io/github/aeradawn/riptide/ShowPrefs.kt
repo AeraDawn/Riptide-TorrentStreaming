@@ -19,6 +19,8 @@ data class ShowPrefs(
     val subtitles: String? = null,
     /** OFF / BUTTON / AUTO. */
     val skipIntro: String? = null,
+    /** R1 colour look (PictureLooks id), Android only. */
+    val look: String? = null,
 ) {
     val isEmpty get() = this == ShowPrefs()
 
@@ -36,6 +38,7 @@ data class ShowPrefs(
         subtitleLanguage?.let { put("sub", it) }
         subtitles?.let { put("subs", it) }
         skipIntro?.let { put("intro", it) }
+        look?.let { put("look", it) }
     }
 
     companion object {
@@ -49,6 +52,7 @@ data class ShowPrefs(
             subtitleLanguage = if (o.has("sub")) o.optString("sub") else null,
             subtitles = o.optString("subs").takeIf { it == "ON" || it == "OFF" },
             skipIntro = o.optString("intro").takeIf { it in INTROS },
+            look = o.optString("look").takeIf { it.isNotBlank() },
         )
 
         /** Stable across re-matches: IMDb id, else TMDB id, else the library's own id. */

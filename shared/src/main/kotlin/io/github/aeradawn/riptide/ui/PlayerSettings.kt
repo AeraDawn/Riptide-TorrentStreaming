@@ -63,6 +63,11 @@ internal fun PlayerSettings(d: SettingsDraft) {
             Steps("Default speed", listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f), s.defaultSpeed, { if (it == 1f) "Normal" else "${it}×" }) { s = s.copy(defaultSpeed = it) }
             Label("Default picture")
             Choice(listOf("FIT" to "Fit", "ZOOM" to "Zoom to fill", "STRETCH" to "Stretch"), s.defaultResize) { s = s.copy(defaultResize = it) }
+            if (!Platform.isDesktop) {
+                Label("Default colour look")
+                Choice(io.github.aeradawn.riptide.PictureLooks.PRESETS.map { it.id to it.label }, s.defaultLook) { s = s.copy(defaultLook = it) }
+                Hint("The player's More → Picture can change it per video, import .cube LUTs, and keep a look for one show.")
+            }
             if (Platform.isDesktop) {
                 Toggle("Open videos full screen", "Start playback filling the whole screen (F or double-click toggles).", s.orientation == "LANDSCAPE") { s = s.copy(orientation = if (it) "LANDSCAPE" else "AUTO") }
             } else {

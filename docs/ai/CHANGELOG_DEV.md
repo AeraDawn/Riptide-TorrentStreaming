@@ -3,6 +3,14 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-08 — next beta (R5 backgrounds, A4, A5, U9, U10)
+- R1 Android colour looks: presets (one colour-matrix pass) and .cube LUT import, More → Picture panel (size + colour),
+  per show and a Settings default; HDR video passes through untouched (`PictureLooks.kt`, `VideoLooks.kt`).
+- Anime episode pictures from TVmaze (whole show in one request, by IMDb id); Kitsu's exact numbers override. Kitsu
+  had 53 for One Piece and was unreachable on the owner's phone.
+- Self-test stall after "Deleted downloaded data": the torrent was added back while libtorrent was still removing it
+  and sat dead (0 connections, no tracker message). `addOrFind` waits 2 s after a removal. Torrent flags in logs read
+  from the handle (were always null), which also fixes `holdOthers` restarting torrents you had stopped.
+- Aero background: fewer, bigger, slower bubbles and a third wave.
 - Cast converted: a subtitle file shown on the phone (loaded or the self-test's) burned the video's first track
   (log: "Traditional · zh") instead; `HlsTranscoder.pickSubtitles` now matches the external file first.
 - Playing again right after "Delete downloaded data" failed (ENOENT, partfile write "Try again"): the folder delete

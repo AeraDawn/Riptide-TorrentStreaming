@@ -1,0 +1,178 @@
+package io.github.aeradawn.riptide
+
+import java.io.File
+
+/**
+ * R1: colour looks for the Android player. A look is a preset (one colour matrix, so one GPU pass)
+ * or an imported .cube LUT. Ids: "OFF", a preset id, or "LUT:<name>". The platform turns these
+ * into effects (`app/VideoLooks.kt`); this file has no player code so it can be tested.
+ */
+data class PictureLook(
+    val id: String,
+    val label: String,
+    val red: Float = 1f,
+    val green: Float = 1f,
+    val blue: Float = 1f,
+    /** 1 = as is, 0 = black and white. */
+    val saturation: Float = 1f,
+    /** 1 = as is; scales around mid grey. */
+    val contrast: Float = 1f,
+    /** Added to every channel (-1..1). */
+    val brightness: Float = 0f,
+) {
+    /**
+     * One 4x4 colour matrix (column-major, as OpenGL wants) applying, in order: channel scale,
+     * saturation, contrast, brightness.
+     */
+    fun matrix(): FloatArray {
+        val scale = diag(red, green, blue)
+        // Luma-keeping saturation (BT.709 weights): mix each colour with its grey.
+        val lr = 0.2126f; val lg = 0.7152f; val lb = 0.0722f
+        val s = saturation
+        val sat = floatArrayOf(
+            lr * (1 - s) + s, lr * (1 - s), lr * (1 - s), 0f,
+            lg * (1 - s), lg * (1 - s) + s, lg * (1 - s), 0f,
+            lb * (1 - s), lb * (1 - s), lb * (1 - s) + s, 0f,
+            0f, 0f, 0f, 1f,
+        )
+        val c = contrast
+        val off = 0.5f * (1 - c) + brightness
+        val con = floatArrayOf(
+            c, 0f, 0f, 0f,
+            0f, c, 0f, 0f,
+            0f, 0f, c, 0f,
+            off, off, off, 1f,
+        )
+        return mul(con, mul(sat, scale))
+    }
+
+    companion object {
+        val IDENTITY = diag(1f, 1f, 1f)
+
+        private fun diag(r: Float, g: Float, b: Float) = floatArrayOf(
+            r, 0f, 0f, 0f,
+            0f, g, 0f, 0f,
+            0f, 0f, b, 0f,
+            0f, 0f, 0f, 1f,
+        )
+
+        /** a × b, both column-major. */
+        internal fun mul(a: FloatArray, b: FloatArray): FloatArray {
+            val o = FloatArray(16)
+            for (col in 0 until 4) for (row in 0 until 4) {
+                var v = 0f
+                for (k in 0 until 4) v += a[k * 4 + row] * b[col * 4 + k]
+                o[col * 4 + row] = v
+            }
+            return o
+        }
+    }
+}
+
+object PictureLooks {
+    const val OFF = "OFF"
+    private const val LUT = "LUT:"
+
+    val PRESETS = listOf(
+        PictureLook(OFF, "Original"),
+        PictureLook("VIVID", "Vivid", saturation = 1.3f, contrast = 1.1f),
+        PictureLook("CINEMA", "Cinema", red = 1.04f, blue = 0.93f, saturation = 0.9f, contrast = 1.12f, brightness = -0.02f),
+        PictureLook("ANIME", "Anime pop", saturation = 1.2f, contrast = 1.06f),
+        PictureLook("WARM", "Warm", red = 1.06f, green = 1.01f, blue = 0.9f),
+        PictureLook("COOL", "Cool", red = 0.92f, green = 0.99f, blue = 1.07f),
+        PictureLook("LIFT", "Brighter shadows", contrast = 0.92f, brightness = 0.06f),
+        PictureLook("MONO", "Black & white", saturation = 0f, contrast = 1.08f),
+    )
+
+    fun preset(id: String): PictureLook? = PRESETS.firstOrNull { it.id == id }
+    fun lutId(name: String) = LUT + name
+    fun lutName(id: String): String? = id.takeIf { it.startsWith(LUT) }?.removePrefix(LUT)
+    fun label(id: String): String = preset(id)?.label ?: lutName(id) ?: "Original"
+}
+
+/** A parsed 3D LUT: [argb] in .cube order (red changes fastest, then green, then blue). */
+class CubeLut(val size: Int, val argb: IntArray) {
+    fun at(r: Int, g: Int, b: Int) = argb[r + size * (g + size * b)]
+
+    companion object {
+        /** Largest size sent to the GPU (it's stored as an N × N² picture; 65² is past many phones' limit). */
+        const val MAX_SIZE = 64
+
+        /** Parses a .cube file. Throws IllegalArgumentException with a message for the user. */
+        fun parse(text: String): CubeLut {
+            var size = 0
+            val values = ArrayList<Float>()
+            for (raw in text.lineSequence()) {
+                val line = raw.substringBefore('#').trim()
+                if (line.isEmpty()) continue
+                val parts = line.split(Regex("\\s+"))
+                when (parts[0].uppercase()) {
+                    "TITLE" -> {}
+                    "LUT_1D_SIZE" -> throw IllegalArgumentException("1D LUTs aren't supported, only 3D ones.")
+                    "LUT_3D_SIZE" -> size = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 2..256 }
+                        ?: throw IllegalArgumentException("The LUT size isn't valid.")
+                    "DOMAIN_MIN" -> require(parts.drop(1).all { it.toFloatOrNull() == 0f }) { "Only LUTs for the usual 0–1 range are supported." }
+                    "DOMAIN_MAX" -> require(parts.drop(1).all { it.toFloatOrNull() == 1f }) { "Only LUTs for the usual 0–1 range are supported." }
+                    else -> {
+                        val nums = parts.mapNotNull { it.toFloatOrNull() }
+                        // Other keywords some tools write (LUT_3D_INPUT_RANGE…) are skipped.
+                        if (nums.size == 3 && parts.size == 3) values.addAll(nums)
+                        else if (parts[0].first().isLetter()) continue
+                        else throw IllegalArgumentException("This doesn't look like a .cube LUT.")
+                    }
+                }
+            }
+            require(size > 0) { "This file has no LUT_3D_SIZE line; is it a .cube LUT?" }
+            require(values.size == size * size * size * 3) { "The file has ${values.size / 3} colours; a size $size LUT needs ${size * size * size}." }
+            val argb = IntArray(size * size * size) { i ->
+                fun ch(k: Int) = (values[i * 3 + k].coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                (0xFF shl 24) or (ch(0) shl 16) or (ch(1) shl 8) or ch(2)
+            }
+            var lut = CubeLut(size, argb)
+            // 65 → 33 (every other point keeps the corners exact).
+            while (lut.size > MAX_SIZE) {
+                require((lut.size - 1) % 2 == 0) { "This LUT is too big (size ${lut.size}); use one of size $MAX_SIZE or less." }
+                lut = lut.half()
+            }
+            return lut
+        }
+    }
+
+    private fun half(): CubeLut {
+        val n = (size + 1) / 2
+        return CubeLut(n, IntArray(n * n * n) { i -> at(2 * (i % n), 2 * (i / n % n), 2 * (i / (n * n))) })
+    }
+}
+
+/** Imported LUTs, kept as .cube files in the app's data folder. */
+object LutStore {
+    internal var dir: () -> File = { File(Platform.dataDir, "luts") }
+    private val cache = HashMap<String, CubeLut>()
+
+    fun names(): List<String> =
+        dir().listFiles { f -> f.isFile && f.name.endsWith(".cube") }?.map { it.name.removeSuffix(".cube") }?.sortedBy { it.lowercase() }.orEmpty()
+
+    /** Checks and saves a LUT; returns its name. Throws IllegalArgumentException when it isn't usable. */
+    fun import(fileName: String, text: String): String {
+        val lut = CubeLut.parse(text)
+        val name = fileName.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} ._-]"), " ").trim().take(40).ifBlank { "LUT" }
+        val f = File(dir().apply { mkdirs() }, "$name.cube")
+        SafeFiles.write(f, text)
+        synchronized(cache) { cache[name] = lut }
+        return name
+    }
+
+    /** Null when the file is gone or no longer parses. */
+    fun load(name: String): CubeLut? {
+        synchronized(cache) { cache[name] }?.let { return it }
+        val f = File(dir(), "$name.cube").takeIf { it.isFile } ?: return null
+        val lut = runCatching { CubeLut.parse(f.readText()) }.getOrNull() ?: return null
+        synchronized(cache) { cache[name] = lut }
+        return lut
+    }
+
+    fun remove(name: String) {
+        synchronized(cache) { cache.remove(name) }
+        File(dir(), "$name.cube").delete()
+    }
+}

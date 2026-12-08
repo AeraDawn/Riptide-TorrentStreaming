@@ -211,8 +211,9 @@ object TorrentEngine {
     private fun call(o: Any?, name: String, vararg args: Any?): Any? = runCatching {
         o!!.javaClass.methods.first { it.name == name && it.parameterCount == args.size }.invoke(o, *args)
     }.getOrNull()
-    private fun flag(st: Any, name: String): Any? = runCatching {
-        call(call(call(st, "flags"), "and_", org.libtorrent4j.TorrentFlags::class.java.getField(name).get(null)), "nonZero")
+    /** A torrent flag, read from its handle (the status object has no flags(): it always read null). */
+    private fun flag(th: Any, name: String): Any? = runCatching {
+        call(call(call(th, "flags"), "and_", org.libtorrent4j.TorrentFlags::class.java.getField(name).get(null)), "nonZero")
     }.getOrNull()
 
     /**
@@ -310,7 +311,7 @@ object TorrentEngine {
                         // A torrent being removed right now answers with no status: skip it
                         // (it ended the whole heartbeat with a NullPointerException).
                         val st: org.libtorrent4j.TorrentStatus = runCatching { th.status() }.getOrNull() ?: continue
-                        log("HEARTBEAT", "${hash.take(8)} state=${st.state()} paused=${flag(st, "PAUSED")} auto=${flag(st, "AUTO_MANAGED")} seq=${flag(st, "SEQUENTIAL_DOWNLOAD")} " +
+                        log("HEARTBEAT", "${hash.take(8)} state=${st.state()} paused=${flag(th, "PAUSED")} auto=${flag(th, "AUTO_MANAGED")} seq=${flag(th, "SEQUENTIAL_DOWNLOAD")} " +
                             "progress=${"%.4f".format(st.progress())} " +
                             "down=${st.downloadRate()} up=${st.uploadRate()} peers=${st.numPeers()} seeds=${st.numSeeds()} connects=${call(st, "numConnections")} " +
                             "wanted=${st.totalWanted()} wantedDone=${st.totalWantedDone()} pieces=${st.numPieces()} error=${call(call(st, "errorCode"), "message")}")
@@ -485,8 +486,12 @@ object TorrentEngine {
         val ti = t.info
         val hash = TorrentStore.hashOf(ti)
         removing[hash]?.let { since ->
-            // Wait for the removal to finish (a few hundred ms), then add it afresh.
-            while (System.currentTimeMillis() - since < 5_000 && session.find(ti.infoHash())?.isValid == true) delay(100)
+            // Wait for the removal to finish, then add it afresh. The session stops listing it at
+            // once, but libtorrent is still shutting the old one down: added back within ms it sat
+            // dead (self-test after "Deleted downloaded data": 0 connections, no tracker message
+            // for a minute, while playing it normally worked). Give it 2 s.
+            while (System.currentTimeMillis() - since < 6_000 &&
+                (System.currentTimeMillis() - since < 2_000 || session.find(ti.infoHash())?.isValid == true)) delay(100)
             removing.remove(hash)
         }
         // A folder still being deleted would lose the files the new torrent writes (ENOENT on play).
@@ -633,7 +638,7 @@ object TorrentEngine {
             if (Transfers.isUserPaused(h)) continue
             // Already stopped (finished and not sharing, say): leave it stopped, don't hold it,
             // or releasing would start it again.
-            if (runCatching { flag(other.status(), "PAUSED") == true }.getOrDefault(false)) continue
+            if (runCatching { flag(other, "PAUSED") == true }.getOrDefault(false)) continue
             runCatching { other.unsetFlags(TorrentFlags.AUTO_MANAGED); other.pause() }
             heldForStart += h
         }
@@ -1321,7 +1326,13 @@ object TorrentEngine {
         val now = System.currentTimeMillis()
         if (now - (lonelyAnnounce[hash] ?: 0L) < 45_000) return
         lonelyAnnounce[hash] = now
-        log("STREAM", "No peers for ${hash.take(8)} after ${waitedMs / 1000}s: asking its trackers again")
+        // What the torrent itself says, to tell a dead swarm from a torrent that never started
+        // (Breaking Bad 2026-12-08: 800 peers on the site, 0 connections, no tracker message at all).
+        val found = runCatching { session.find(handle.infoHash()) }.getOrNull()
+        log("STREAM", "No peers for ${hash.take(8)} after ${waitedMs / 1000}s: asking its trackers again " +
+            "(paused=${flag(handle, "PAUSED")} auto=${flag(handle, "AUTO_MANAGED")} connects=${call(st, "numConnections")} " +
+            "trackers=${runCatching { handle.trackers().size }.getOrNull()} inSession=${found?.isValid == true} " +
+            "added=${call(st, "addedTime")} lastTracker=${trackerMessages[hash] ?: "none"})")
         runCatching { handle.resume() }
         runCatching { handle.forceReannounce() }
         val restricted = trackersByHash[hash]?.let { tr -> runCatching { handle.torrentFile() }.getOrNull()?.let { shouldRestrict(it, tr, Settings.current) } } ?: false

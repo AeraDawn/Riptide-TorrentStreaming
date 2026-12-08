@@ -50,6 +50,15 @@ internal fun ShowVideoSettingsDialog(m: MediaEntity, onDismiss: () -> Unit) {
                 ) { p = p.copy(speed = it.toFloatOrNull()) }
                 Label("Picture")
                 Choice(listOf("" to "Default", "FIT" to "Fit", "ZOOM" to "Zoom to fill", "STRETCH" to "Stretch"), p.resize ?: "") { p = p.copy(resize = it.ifEmpty { null }) }
+                if (!io.github.aeradawn.riptide.Platform.isDesktop) {
+                    Label("Colour look")
+                    val looks = io.github.aeradawn.riptide.PictureLooks
+                    val lutIds = io.github.aeradawn.riptide.LutStore.names().map { looks.lutId(it) }
+                    Choice(
+                        listOf("" to "Default (${looks.label(s.defaultLook)})") + (looks.PRESETS.map { it.id } + lutIds).map { it to looks.label(it) },
+                        p.look ?: "",
+                    ) { p = p.copy(look = it.ifEmpty { null }) }
+                }
                 Label("Subtitles")
                 Choice(listOf("" to "Default (${if (langs.subtitlesOn) "on" else "off"})", "ON" to "On", "OFF" to "Off"), p.subtitles ?: "") { p = p.copy(subtitles = it.ifEmpty { null }) }
                 Label("Subtitle language")
