@@ -444,7 +444,7 @@ internal fun FindTorrentsDialog(
 }
 
 /** Group key for episodes the listing doesn't number (kept in their season). */
-private const val UNNUMBERED = 100_000
+internal const val UNNUMBERED = 100_000
 
 @Composable
 internal fun SeasonCard(

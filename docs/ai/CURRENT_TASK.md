@@ -4,7 +4,9 @@ Updated 2026-12-08. Branch `Riptide-Beta` = beta-73 (e8d681e) + docs commits. `m
 This file is the only handoff: what's in flight and where the next group's code is.
 
 ## State
-- Groups 1–5 built in one commit (wip patch removed). Watch CI; if it fails, the owner pastes the `e:` lines.
+- Groups 1–5 built in one commit (wip patch removed). First CI run failed on Android compile (SkipNext import,
+  private `UNNUMBERED`, missing `sub` in FirstRunSetup); fixed and rebuilt. Desktop not yet compiled by CI.
+  Watch CI; if it fails, the owner pastes the `e:` lines.
   Likeliest CI errors: libtorrent4j `settings_pack.proxy_type_t` / `proxy_*` names (`Settings.toSettingsPack`), vlcj
   `TrackDescription` (desktop `keepForShow`), moved code in the D6 splits, `isPrivateHash` (return inside `getOrPut`),
   `StorageScreen` destructuring in `itemsIndexed`, desktop `BrandFont` (`androidx.compose.ui.text.platform.Font(identity, bytes, weight)`).
