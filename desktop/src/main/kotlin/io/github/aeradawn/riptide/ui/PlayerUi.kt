@@ -251,9 +251,9 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 onNext = { c.playNext(); poke() },
                 inlinePlay = {
                     if (!look.centerControls) {
-                        if (look.skipButtons) CircleIconButton(replayIcon, "Back ${prefs.skipSeconds} seconds") { c.seekBy(-skipMs); poke() }
-                        BarPlayButton(c.isPlaying, ended = c.playbackState == PState.ENDED) { c.togglePlay(); poke() }
-                        if (look.skipButtons) CircleIconButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds") { c.seekBy(skipMs); poke() }
+                        if (look.skipButtons) ButtonSlot { CircleIconButton(replayIcon, "Back ${prefs.skipSeconds} seconds") { c.seekBy(-skipMs); poke() } }
+                        ButtonSlot { BarPlayButton(c.isPlaying, ended = c.playbackState == PState.ENDED) { c.togglePlay(); poke() } }
+                        if (look.skipButtons) ButtonSlot { CircleIconButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds") { c.seekBy(skipMs); poke() } }
                     }
                 },
             )
@@ -332,6 +332,10 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
+        }
+
+        if (c.introMode != "OFF" && c.inIntro(position)) {
+            SkipIntroButton(Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = if (showUi) 150.dp else 32.dp)) { c.skipIntro(); poke() }
         }
 
         if (c.playbackState == PState.ENDED && c.next != null && Settings.current.autoPlayNext) {

@@ -24,7 +24,12 @@ object Transfers {
         val fromCache: Boolean = false,
         /** The files it's downloading or sharing (name, bytes here, file size). */
         val files: List<Triple<String, Long, Long>> = emptyList(),
+        /** Where it comes from: its tracker's host (T2). */
+        val source: String = "",
+        val isPrivate: Boolean = false,
     ) {
+        /** "tracker.example · Private" */
+        val sourceLabel: String get() = "$source · ${if (isPrivate) "Private" else "Public"}"
         val ratio: Double get() = if (downloaded > 0) uploaded.toDouble() / downloaded else 0.0
         val finished: Boolean get() = wanted > 0 && downloaded >= wanted
     }
@@ -70,6 +75,8 @@ object Transfers {
                 streaming = hash == streaming,
                 fromCache = wanted == 0L && hash != streaming,
                 files = filesOf(th),
+                source = TorrentEngine.sourceOf(hash),
+                isPrivate = TorrentEngine.isPrivateHash(hash),
             )
         }.sortedWith(compareByDescending<Transfer> { it.streaming }.thenByDescending { it.downRate + it.upRate }.thenBy { it.name.lowercase() })
     }

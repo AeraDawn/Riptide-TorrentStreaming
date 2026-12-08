@@ -38,6 +38,13 @@ class AssSupport private constructor(type: AssRenderType) {
 
     fun attach(player: ExoPlayer) = handler.init(player)
 
+    /**
+     * A font for ASS subtitles (S4: fonts that come as files with the torrent; an MKV's own are
+     * added by its reader). libass forgets them whenever the player's media changes, so the
+     * controller adds them again after each reload.
+     */
+    fun addFont(name: String, data: ByteArray) = handler.addFont(name, data)
+
     /** Draws over the video in the player's subtitle view (the overlay types). */
     fun attach(view: SubtitleView) = view.withAssSupport(handler)
 

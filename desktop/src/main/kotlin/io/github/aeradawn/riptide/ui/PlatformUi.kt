@@ -225,30 +225,43 @@ internal fun CheckBrowser(url: String, siteName: String, onPassed: () -> Unit, o
         } ?: return@LaunchedEffect
         cdpRef = c
         status = "A window opened at $siteName. Complete the check there; it closes by itself when it's done."
+        // Watch only from the browser side (tab title, cookies) while the check runs: Cloudflare's
+        // check fails at once when a debugger is attached to the page. The page is attached to
+        // only to confirm and read the result, then let go.
         var sawCheck = false
         val began = System.currentTimeMillis()
-        var last = ""
+        var lastLook = began // first look inside after the check had time to show
+        val startPass = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { passCookie(c, url) }.getOrNull() }
         while (true) {
             kotlinx.coroutines.delay(800)
             val done = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
                     runCatching { c.closeExtraTabs() } // pop-ups the site opened
-                    val tab = c.firstTab() ?: return@runCatching false
-                    // The page is only copied over when it changed ("=": same as last time).
-                    val got = (c.eval(tab.second, "(function(){if(document.readyState!='complete'||!document.documentElement)return '';var h=document.documentElement.outerHTML;if(window.__riptideLen===h.length)return '=';window.__riptideLen=h.length;return h;})()") as? String).orEmpty()
-                    if (got.isEmpty()) return@runCatching false
-                    val html = if (got == "=") last else got.also { last = it }
-                    if (io.github.aeradawn.riptide.search.BotCheck.isBlock(html)) {
-                        status = "$siteName blocks this connection (“you have been blocked”). There's no check to pass: try another of its addresses, or another network."
-                        return@runCatching false
-                    }
-                    if (io.github.aeradawn.riptide.search.BotCheck.isCheck(html)) { sawCheck = true; return@runCatching false }
-                    val here = (c.eval(tab.second, "location.href") as? String).orEmpty()
-                    if (!here.startsWith("http") || (!sawCheck && System.currentTimeMillis() - began < 2_500)) return@runCatching false
-                    val ua = (c.eval(tab.second, "navigator.userAgent") as? String).orEmpty()
-                    io.github.aeradawn.riptide.search.Clearance.remember(here, c.cookiesFor(here), ua, everything = true)
-                    io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "$siteName: ${if (sawCheck) "browser check passed" else "no browser check shown"}; kept for its searches")
-                    true
+                    val (id, here, title) = c.pages().firstOrNull() ?: return@runCatching false
+                    if (!here.startsWith("http")) return@runCatching false
+                    val now = System.currentTimeMillis()
+                    val pass = passCookie(c, here)
+                    val checking = io.github.aeradawn.riptide.search.BotCheck.isCheckTitle(title) && (pass == null || pass == startPass)
+                    if (checking) sawCheck = true
+                    // Look inside only when it seems done, or now and then (a check page with an
+                    // ordinary title, or a block page) — never in a tight loop.
+                    val seemsDone = !checking && (sawCheck || now - began > 4_000)
+                    if (!seemsDone && now - lastLook < 15_000) return@runCatching false
+                    if (now - lastLook < 3_000) return@runCatching false
+                    lastLook = now
+                    val session = c.call("Target.attachToTarget", org.json.JSONObject().put("targetId", id).put("flatten", true)).getString("sessionId")
+                    try {
+                        val html = (c.eval(session, "document.documentElement ? document.documentElement.outerHTML : ''") as? String).orEmpty()
+                        if (io.github.aeradawn.riptide.search.BotCheck.isBlock(html)) {
+                            status = "$siteName blocks this connection (“you have been blocked”). There's no check to pass: try another of its addresses, or another network."
+                            return@runCatching false
+                        }
+                        if (html.isEmpty() || io.github.aeradawn.riptide.search.BotCheck.isCheck(html)) { sawCheck = true; return@runCatching false }
+                        val ua = (c.eval(session, "navigator.userAgent") as? String).orEmpty()
+                        io.github.aeradawn.riptide.search.Clearance.remember(here, c.cookiesFor(here), ua, everything = true)
+                        io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "$siteName: ${if (sawCheck) "browser check passed" else "no browser check shown"}; kept for its searches")
+                        true
+                    } finally { c.detach(session) }
                 }.getOrDefault(false)
             }
             if (done) { Thread { c.close() }.start(); cdpRef = null; onPassed(); return@LaunchedEffect }
@@ -262,4 +275,16 @@ internal fun CheckBrowser(url: String, siteName: String, onPassed: () -> Unit, o
         text = { androidx.compose.material3.Text(status, color = Palette.TextDim) },
         confirmButton = { androidx.compose.material3.TextButton(onClick = onCancel) { androidx.compose.material3.Text("Cancel", color = Palette.TextDim) } },
     )
+}
+
+/** Cloudflare's pass cookie for [url]'s site, if the browser holds one (read browser-side). */
+private fun passCookie(c: io.github.aeradawn.riptide.search.Cdp, url: String): String? =
+    c.cookiesFor(url).split(';').map { it.trim() }.firstOrNull { it.startsWith("cf_clearance=") }
+
+/** The brand font (Syncopate Bold): the app's name and the R in its mark. Falls back to the default font. */
+val BrandFont: androidx.compose.ui.text.font.FontFamily by lazy {
+    runCatching {
+        val bytes = Thread.currentThread().contextClassLoader.getResourceAsStream("fonts/Syncopate-Bold.ttf")!!.use { it.readBytes() }
+        androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.platform.Font("Syncopate-Bold", bytes, androidx.compose.ui.text.font.FontWeight.Bold))
+    }.getOrDefault(androidx.compose.ui.text.font.FontFamily.Default)
 }

@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
         }
 
         // Downloads you asked for carry on in the background after a restart.
-        runCatching { if (DownloadPins.hashes().isNotEmpty() || Settings.current.passiveSeeding) SeedService.start(this) }
+        runCatching { if (DownloadPins.hashes().isNotEmpty() || Settings.current.sharesCache) SeedService.start(this) }
         io.github.aeradawn.riptide.ui.AppVersion.name = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
         Updater.onLaunch()
         setContent {
@@ -176,7 +176,7 @@ private fun StreamApp() {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     LaunchedEffect(Unit) {
         Settings.flow.collect { st ->
-            if (st.passiveSeeding) runCatching { SeedService.start(appContext); TorrentEngine.seedCached() }
+            if (st.sharesCache) runCatching { SeedService.start(appContext); TorrentEngine.seedCached() }
         }
     }
 

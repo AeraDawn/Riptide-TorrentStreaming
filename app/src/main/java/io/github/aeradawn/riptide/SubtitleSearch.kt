@@ -309,8 +309,9 @@ object SubtitleSearch {
     // ---- Helpers ----
 
     /** Two-letter code for the language the user reads ("en" for "eng", "en-US" or blank on an English phone). */
-    fun preferredLanguage(): String {
-        val raw = Settings.current.subtitleLanguage.trim().lowercase().ifBlank { Locale.getDefault().language }.substringBefore('-').substringBefore('_')
+    /** [setting]: the language chosen in Settings (anime can have its own, S7); blank = the phone's. */
+    fun preferredLanguage(setting: String = Settings.current.subtitleLanguage): String {
+        val raw = setting.trim().lowercase().ifBlank { Locale.getDefault().language }.substringBefore('-').substringBefore('_')
         if (raw.length == 3) Locale.getISOLanguages().firstOrNull { runCatching { Locale(it).isO3Language }.getOrNull() == raw }?.let { return it }
         return raw
     }

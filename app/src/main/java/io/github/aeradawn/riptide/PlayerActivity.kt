@@ -113,7 +113,10 @@ class PlayerActivity : ComponentActivity() {
             io.github.aeradawn.riptide.cast.StreamServer.stream = null
             val stream = TorrentEngine.currentStream
             TorrentEngine.clearCurrentStream()
-            if (stream != null && !Settings.current.keepSeeding && !Settings.current.passiveSeeding) TorrentEngine.stopSharing(stream.infoHash)
+            if (stream != null && !Settings.current.keepSeeding && !Settings.current.sharesCache) TorrentEngine.stopSharing(stream.infoHash)
+            // Pure stream mode: delete what was viewed (T5).
+            if (stream != null) TorrentEngine.afterViewing(stream)
+            runCatching { io.github.aeradawn.riptide.PlayLog.flush() }
         }
     }
 }

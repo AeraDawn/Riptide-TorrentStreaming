@@ -713,6 +713,8 @@ class TorrentStream(
         private val expectRunner = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "stream-expect").apply { isDaemon = true } }
         private const val HEAD_BYTES = 6L * 1024 * 1024
         private const val TAIL_BYTES = 2L * 1024 * 1024
+        /** How long the first read waits for an MKV's index before playing without it (P5). */
+        private const val INDEX_FIRST_WAIT_MS = 3_000L
     }
 
     private var cuesDecided = false
@@ -753,6 +755,20 @@ class TorrentStream(
             return null
         }
         indexAt = found.second
+        // Index first (P5): its exact bytes are small, so ask for them now and give them a
+        // moment. Arrived → the player gets the real index from the start, and a later seek or
+        // cast doesn't need a reload (which stuttered). Not yet → play without it, as before;
+        // the fetch carries on, so revealing it later is quick.
+        if (exactRanges) {
+            fetchIndex()
+            val until = System.currentTimeMillis() + INDEX_FIRST_WAIT_MS
+            while (!released && System.currentTimeMillis() < until && !(indexRange != null && indexReady())) Thread.sleep(50)
+            if (!released && indexRange != null && indexReady()) {
+                indexHidden = false
+                TorrentEngine.debug("STREAM") { "$fileName: seek index fetched before playing (byte $indexAt)" }
+                return MkvCues.patchFor(file, isComplete())
+            }
+        }
         TorrentEngine.debug("STREAM") { "$fileName: playing without the seek index for now (it's at byte $indexAt, piece ${pieceAt(indexAt)}); fetched once playing is steady" }
         return found.first
     }

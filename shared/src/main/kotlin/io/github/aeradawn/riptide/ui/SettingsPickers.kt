@@ -96,10 +96,11 @@ internal fun SubtitlePreview(s: AppSettings) {
             color = Color(0xFF000000 or io.github.aeradawn.riptide.SubtitleColors.rgb(s.subtitleColor).toLong()),
             style = MaterialTheme.typography.bodyLarge.copy(
                 fontSize = MaterialTheme.typography.bodyLarge.fontSize * s.subtitleScale,
+                fontWeight = if (s.subtitleBold) androidx.compose.ui.text.font.FontWeight.Bold else null,
                 shadow = if (s.subtitleEdge == "NONE") null else androidx.compose.ui.graphics.Shadow(
                     Color(0xFF000000 or io.github.aeradawn.riptide.SubtitleColors.rgb(s.subtitleEdgeColor, 0).toLong()),
-                    if (s.subtitleEdge == "OUTLINE") Offset.Zero else if (s.subtitleEdge == "DEPRESSED") Offset(-2f, -2f) else Offset(3f, 3f),
-                    if (s.subtitleEdge == "OUTLINE") 6f else 3f,
+                    if (s.subtitleEdge == "OUTLINE") Offset.Zero else if (s.subtitleEdge == "DEPRESSED") Offset(-2f, -2f) * s.subtitleEdgeWidth else Offset(3f, 3f) * s.subtitleEdgeWidth,
+                    (if (s.subtitleEdge == "OUTLINE") 6f else 3f) * s.subtitleEdgeWidth,
                 ),
             ),
             modifier = Modifier

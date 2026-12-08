@@ -97,7 +97,7 @@ enum class SettingsSection(val key: String, val title: String) {
             Presets[s.themeMode]?.accent1 != null -> modeLabel(s.themeMode)
             else -> "${modeLabel(s.themeMode)} · ${s.accent.lowercase()} accent"
         }
-        PLAYER -> "${s.skipSeconds}s skip · ${speedLabel(s.defaultSpeed)} · ${if (s.autoPlayNext) "auto-play next" else "no auto-play"}"
+        PLAYER -> "${s.skipSeconds}s skip · ${speedLabel(s.defaultSpeed)} · subtitles ${if (s.subtitlesOn) "on" else "off"}"
         SUBTITLES -> if (s.subtitlesOn) "Subtitles on${s.subtitleLanguage.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}" else "Subtitles off by default"
         STREAMING -> "${s.readaheadMb} MB read-ahead · ${limitLabel(s.downloadLimitKBps)} down${if (s.wifiOnly && !Platform.isDesktop) " · Wi-Fi only" else ""}"
         NETWORK -> listOfNotNull(
@@ -106,14 +106,14 @@ enum class SettingsSection(val key: String, val title: String) {
             if (s.listenPort > 0) "port ${s.listenPort}" else "auto port",
         ).joinToString(" · ")
         TRANSFERS -> "Downloading and seeding, live"
-        SEEDING -> if (!s.keepSeeding) "Off" else "Until ${if (s.seedRatio > 0) "ratio ${s.seedRatio}" else "stopped"}${if (s.seedHours > 0) " or ${s.seedHours}h" else ""}"
+        SEEDING -> if (s.pureStream) "Off (pure stream)" else if (s.aggressiveSeeding) "Aggressive" else if (!s.keepSeeding) "Off" else "Until ${if (s.seedRatio > 0) "ratio ${s.seedRatio}" else "stopped"}${if (s.seedHours > 0) " or ${s.seedHours}h" else ""}"
         LIBRARY -> listOfNotNull(if (s.autoMatch) "Auto-identify" else "Manual", if (s.omdbKey.isNotBlank()) "Rotten Tomatoes on" else null).joinToString(" · ")
         SEARCH -> io.github.aeradawn.riptide.search.SiteSearch.sites(s.searchSites).count { it.enabled }.let { n -> "$n site${if (n == 1) "" else "s"} on" } +
             if (s.searchUrl.isNotBlank()) " · + ${if (s.searchBackend == "PROWLARR") "Prowlarr" else "Jackett"}" else ""
         SYNC -> io.github.aeradawn.riptide.sync.Service.entries
             .filter { io.github.aeradawn.riptide.sync.SyncManager.isSignedIn(it) }
             .joinToString(" · ") { it.title }.ifEmpty { "Off · Simkl, Trakt or Google Drive" }
-        STORAGE -> if (s.storageLimitGb == 0) "No limit" else "${s.storageLimitGb} GB limit"
+        STORAGE -> (if (s.storageLimitGb == 0) "No limit" else "${s.storageLimitGb} GB limit") + if (s.pureStream) " · pure stream" else ""
         ADVANCED -> if (s.showDiagnostics) "Diagnostics shown" else "Diagnostics hidden"
     }
 
@@ -157,7 +157,7 @@ fun SettingsHome(onBack: (() -> Unit)?, onOpen: (SettingsSection) -> Unit, botto
                 }
                 Text("Settings", style = MaterialTheme.typography.displaySmall)
             }
-            SettingsSection.entries.forEachIndexed { i, section ->
+            SettingsSection.entries.filter { it != SettingsSection.SUBTITLES }.forEachIndexed { i, section ->
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -191,18 +191,23 @@ fun SettingsHome(onBack: (() -> Unit)?, onOpen: (SettingsSection) -> Unit, botto
 
 @Composable
 fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () -> Unit) {
+    // Subtitles now live in Player (U5); old links to the Subtitles page open that submenu.
+    val page = if (section == SettingsSection.SUBTITLES) SettingsSection.PLAYER else section
+    val subState = remember { mutableStateOf(if (section == SettingsSection.SUBTITLES) SUB_SUBTITLES else null) }
+    var sub by subState
     val original = remember { Settings.current }
     val sState = remember { mutableStateOf(original) }
     var s by sState
     var saved by remember { mutableStateOf(original) }
+    // What Undo goes back to: the settings as they were when the page opened.
+    var undoBase by remember { mutableStateOf(original) }
     // Free-text fields keep raw text so half-typed values aren't rejected.
     val portState = remember { mutableStateOf(original.listenPort.takeIf { it > 0 }?.toString() ?: "") }
     var port by portState
 
     fun draft() = s.copy(listenPort = port.toIntOrNull()?.coerceIn(0, 65535) ?: 0)
     // Search sites save themselves as they change (see SiteList), so they never count as unsaved.
-    val dirty = draft().copy(searchSites = saved.searchSites) != saved
-    var pendingExit by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun isDirty() = draft().copy(searchSites = saved.searchSites) != saved
     val confirmResetState = remember { mutableStateOf(false) }
     var confirmReset by confirmResetState
 
@@ -211,44 +216,83 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
     // them, so it never shows — or saves — stale values.
     LaunchedEffect(Unit) {
         Settings.flow.collect { latest ->
-            if (latest != saved && draft().copy(searchSites = saved.searchSites) == saved) {
+            if (latest != saved && !isDirty()) {
                 saved = latest; s = latest
                 port = latest.listenPort.takeIf { it > 0 }?.toString() ?: ""
             }
         }
     }
 
-    fun save() {
+    // Keys changed on this page, so Undo puts back only those (not a sync or the self-test's).
+    val touched = remember { mutableSetOf<String>() }
+    /**
+     * Writes [target]'s values over the latest settings, for [only] these keys or else every key
+     * where it differs from [from]. Returns the new settings.
+     */
+    fun write(from: AppSettings, target: AppSettings, only: Set<String>? = null): AppSettings {
         // Only what was changed on this page is written, over the settings as they are now:
         // writing back the whole copy taken when the page opened undid changes made meanwhile
-        // (the self-test's file details stayed on after a Save here).
-        val base = org.json.JSONObject(saved.toJson())
-        val mine = org.json.JSONObject(draft().toJson())
-        val changed = mine.keys().asSequence().filter { k -> !base.has(k) || base.get(k).toString() != mine.get(k).toString() }.toList()
+        // (the self-test's file details stayed on after a save here).
+        val mine = org.json.JSONObject(target.toJson())
+        val changed = only?.toList() ?: org.json.JSONObject(from.toJson()).let { base ->
+            mine.keys().asSequence().filter { k -> !base.has(k) || base.get(k).toString() != mine.get(k).toString() }.toList()
+        }
+        touched += changed
         // Applied to the latest settings under Settings' lock, so a change made meanwhile isn't lost.
         var next = Settings.current
         Settings.update { cur ->
             val now = org.json.JSONObject(cur.toJson())
-            for (k in changed) now.put(k, mine.get(k))
+            for (k in changed) if (mine.has(k)) now.put(k, mine.get(k))
             AppSettings.fromJson(now.toString()).copy(searchSites = cur.searchSites).also { next = it } // sites are saved as they change
         }
-        if (next.omdbKey.isNotBlank() && next.omdbKey != saved.omdbKey) Library.refreshAll()
+        return next
+    }
+    var edited by remember { mutableStateOf(false) }
+    // U1: changes save by themselves; Save became Undo.
+    fun save() {
+        if (!isDirty()) return
+        val next = write(saved, draft())
         saved = next
         s = next
+        edited = true
     }
-    fun discard() = Settings.applyTheme(saved) // undo live previews
-    fun leave(action: () -> Unit) { if (dirty) pendingExit = action else action() }
+    fun undo() {
+        val next = write(saved, undoBase, only = touched.toSet())
+        touched.clear()
+        Settings.applyTheme(next) // previews go back too
+        saved = next
+        s = next
+        port = next.listenPort.takeIf { it > 0 }?.toString() ?: ""
+        edited = false
+    }
+    // Refreshing every title is slow, so a new OMDb key is acted on when leaving the page.
+    var omdbDone by remember { mutableStateOf(original.omdbKey) }
+    fun finish() {
+        save()
+        val key = Settings.current.omdbKey
+        if (key.isNotBlank() && key != omdbDone) { omdbDone = key; Library.refreshAll() }
+    }
+    fun leave(action: () -> Unit) { finish(); action() }
     fun preview(next: AppSettings) { s = next; Settings.applyTheme(next) }
     val draft = SettingsDraft(
         state = sState, port = portState, confirmReset = confirmResetState,
         preview = ::preview, leave = ::leave, onStorage = onStorage, onDiagnostics = onDiagnostics,
+        sub = subState,
     )
+    // Saves a moment after the last change, so dragging a slider or typing a key isn't
+    // written (and applied to the engine) at every step.
+    val pending = draft()
+    LaunchedEffect(pending) {
+        kotlinx.coroutines.delay(600)
+        save()
+    }
+    val canUndo = edited || isDirty()
 
-    BackHandler { leave(onBack) }
-    // Lets the two-pane settings (Windows) ask before switching section with unsaved changes.
+    BackHandler { if (sub != null) sub = null else leave(onBack) }
+    // Lets the two-pane settings (Windows) save before switching section.
     androidx.compose.runtime.DisposableEffect(Unit) {
         SettingsGuard.leave = { action -> leave(action) }
-        onDispose { SettingsGuard.leave = null }
+        onDispose { SettingsGuard.leave = null; finish() }
     }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
@@ -264,15 +308,14 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                BackButton { leave(onBack) }
+                BackButton { if (sub != null) sub = null else leave(onBack) }
                 Spacer(Modifier.width(12.dp))
-                Text(section.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f), maxLines = 1)
+                Text(sub ?: page.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f), maxLines = 1)
             }
 
-            when (section) {
+            when (page) {
                 SettingsSection.APPEARANCE -> AppearanceSettings(draft)
-                SettingsSection.PLAYER -> PlayerSettings(draft)
-                SettingsSection.SUBTITLES -> SubtitlesSettings(draft)
+                SettingsSection.PLAYER, SettingsSection.SUBTITLES -> PlayerSettings(draft)
                 SettingsSection.STREAMING -> StreamingSettings(draft)
                 SettingsSection.NETWORK -> NetworkSettings(draft)
                 SettingsSection.TRANSFERS -> TransfersPage()
@@ -283,38 +326,23 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                 SettingsSection.SEARCH -> SearchSettings(draft)
                 SettingsSection.ADVANCED -> AdvancedSettings(draft)
             }
-            // While the Save button floats over the bottom, the page scrolls a little further so
+            // While the Undo button floats over the bottom, the page scrolls a little further so
             // the last setting can come up clear of it.
-            val saveRoom by androidx.compose.animation.core.animateDpAsState(if (dirty) 88.dp else 0.dp, label = "saveRoom")
-            Spacer(Modifier.height(24.dp + saveRoom))
+            val undoRoom by androidx.compose.animation.core.animateDpAsState(if (canUndo) 88.dp else 0.dp, label = "undoRoom")
+            Spacer(Modifier.height(24.dp + undoRoom))
         }
-        // Save appears only once something has changed (bottom right).
+        // Undo appears once something on this page has changed (bottom right).
         androidx.compose.animation.AnimatedVisibility(
-            visible = dirty,
+            visible = canUndo,
             enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.8f) +
                 androidx.compose.animation.slideInVertically { it / 2 },
             exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = 0.8f),
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().imePadding().padding(20.dp),
         ) {
-            GradientButton("Save") { save(); onBack() }
+            GradientButton("Undo") { undo() }
         }
     }
 
-    pendingExit?.let { exit ->
-        AlertDialog(
-            onDismissRequest = { pendingExit = null },
-            containerColor = Palette.Dusk,
-            title = { Text("Save your changes?") },
-            text = { Text("You changed some settings on this page. Save them before leaving?") },
-            confirmButton = { TextButton(onClick = { pendingExit = null; save(); exit() }) { Text("Save", color = Palette.Coral) } },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { pendingExit = null }) { Text("Keep editing", color = Palette.TextDim) }
-                    TextButton(onClick = { pendingExit = null; discard(); exit() }) { Text("Discard", color = Palette.Text) }
-                }
-            },
-        )
-    }
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
@@ -327,6 +355,9 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                     Settings.reset()
                     s = Settings.current
                     saved = Settings.current
+                    undoBase = Settings.current
+                    touched.clear()
+                    edited = false
                     port = ""
                 }) { Text("Reset", color = Palette.Coral) }
             },
@@ -335,8 +366,10 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
     }
 }
 
-/** Grid of theme previews: each card shows the theme's background, a card and its accents. */
-/** The open settings page's "leave" check (prompts to save unsaved changes). */
+/** The Player page's subtitles submenu (old links to Settings → Subtitles open it). */
+internal const val SUB_SUBTITLES = "Subtitles"
+
+/** The open settings page's "leave" step (saves what's still waiting to be saved). */
 object SettingsGuard {
     var leave: ((() -> Unit) -> Unit)? = null
     fun request(action: () -> Unit) { leave?.invoke(action) ?: action() }

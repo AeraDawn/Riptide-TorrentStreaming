@@ -353,6 +353,8 @@ object Library {
             dao.touchTorrent(video.infoHash, now)
             dao.touchMedia(video.mediaId, now)
         }
+        // H2: the sitting this save belongs to, for the watch history viewer.
+        runCatching { PlayLog.record(video, dao.mediaNow(video.mediaId), positionMs, durationMs) }
         // Just finished: sync soon. Otherwise only resume points changed (Drive): no rush.
         io.github.aeradawn.riptide.sync.SyncManager.requestSync(if (watched && !video.watched) 3_000 else 60_000)
     }

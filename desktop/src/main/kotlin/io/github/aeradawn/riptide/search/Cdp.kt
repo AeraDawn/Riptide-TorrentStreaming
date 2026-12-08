@@ -137,6 +137,21 @@ internal class Cdp private constructor(private val process: Process, private val
         return id to session
     }
 
+    /**
+     * Open tabs as (targetId, url, title), read from the browser side without attaching to them:
+     * bot checks (Cloudflare Turnstile) fail when a debugger is attached to the page.
+     */
+    fun pages(): List<Triple<String, String, String>> {
+        val targets = call("Target.getTargets").optJSONArray("targetInfos") ?: JSONArray()
+        return (0 until targets.length()).map { targets.getJSONObject(it) }.filter { it.optString("type") == "page" }
+            .map { Triple(it.getString("targetId"), it.optString("url"), it.optString("title")) }
+    }
+
+    /** Lets go of a tab attached with [firstTab] / [newTab]. */
+    fun detach(session: String) {
+        runCatching { call("Target.detachFromTarget", JSONObject().put("sessionId", session), timeoutMs = 3_000) }
+    }
+
     /** Data requests (fetch / XHR / documents) a tab has made since it opened; clears them. */
     fun drainRequests(session: String): List<String> {
         val out = mutableListOf<String>()

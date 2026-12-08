@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Finish group 5 in `CURRENT_TASK.md` (W1 player preview). That's the last group. After it: one build, then review the
-research items (R1–R4) with the owner.
+Groups 1–5 are built. Fix CI errors if any (see `CURRENT_TASK.md`), handle the owner's test results, then review the
+research items (R1–R5) with the owner. W1 player preview is parked until the owner brings it up.

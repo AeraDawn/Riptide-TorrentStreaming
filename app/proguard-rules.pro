@@ -19,3 +19,8 @@
 # libass-android (styled ASS subtitles): its Kotlin classes are called from native code.
 -keep class io.github.peerless2012.ass.** { *; }
 -dontwarn io.github.peerless2012.ass.**
+
+# Subtitle edge thickness (ui/SubtitleStyle.kt) sets these Media3 fields by name.
+-keepclassmembers class androidx.media3.ui.SubtitleView { android.view.View innerSubtitleView; }
+-keepclassmembers class androidx.media3.ui.CanvasSubtitleOutput { java.util.List painters; }
+-keep class androidx.media3.ui.SubtitlePainter { <init>(android.content.Context); float outlineWidth; float shadowRadius; float shadowOffset; }

@@ -379,6 +379,22 @@ object TorrentEngine {
     fun isPrivate(t: LoadedTorrent, s: AppSettings = Settings.current): Boolean =
         isPrivate(t.info, t.trackers, s)
 
+    /** [isPrivate] for a torrent in the session (its handle and the trackers it was added with). */
+    fun isPrivateHash(hash: String): Boolean = privateByHash.getOrPut(hash) {
+        // Remembered: Transfers asks every second, and torrentFile() copies the whole info.
+        val ti = managed[hash]?.takeIf { it.isValid }?.torrentFile() ?: return false
+        isPrivate(ti, trackersByHash[hash].orEmpty(), Settings.current)
+    }
+    private val privateByHash = ConcurrentHashMap<String, Boolean>()
+
+    /** T2: where a torrent comes from, for Transfers: its first tracker's host (or "DHT / magnet"). */
+    fun sourceOf(hash: String): String {
+        val url = trackersByHash[hash].orEmpty().firstOrNull()
+            ?: runCatching { managed[hash]?.trackers()?.firstOrNull()?.url() }.getOrNull()
+        val host = url?.let { runCatching { java.net.URI(it).host }.getOrNull() }?.removePrefix("www.")
+        return host ?: "DHT / magnet"
+    }
+
     private fun isPrivate(ti: TorrentInfo, trackers: List<String>, s: AppSettings) =
         ti.isPrivate || trackers.any { s.matchesPrivateHost(it) }
 
@@ -579,10 +595,10 @@ object TorrentEngine {
             enforceStorageLimit(keepHash = hash, reserveBytes = fileSize)
 
             TorrentStore.remember(t, fileIndex)
-            val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }
-                // Other files kept from earlier (for seeding) only get leftover bandwidth; ones
-                // you asked to download (a season's Download button) keep downloading normally.
-                .associateWith { i -> if (DownloadPins.isPinned(hash, i)) Priority.DEFAULT else Priority.LOW } + (fileIndex to Priority.TOP_PRIORITY)
+            TorrentStore.setLastFile(hash, fileIndex)
+            // Your downloads keep going; episodes watched earlier only share what's on disk
+            // (T3: they used to finish in the background, downloads nobody chose).
+            val wanted = DownloadPins.files(hash).associateWith { Priority.DEFAULT } + (fileIndex to Priority.TOP_PRIORITY)
 
             val th = addOrFind(t, wanted)
             // Take the torrent being watched out of libtorrent's queue: with several other
@@ -644,7 +660,7 @@ object TorrentEngine {
         for (h in list) {
             val th = managed[h]?.takeIf { it.isValid } ?: continue
             // Left as they would be otherwise: off Wi-Fi, paused by you, or finished and not sharing.
-            if (networkPaused || Transfers.isUserPaused(h) || (TorrentStore.isDone(h) && !Settings.current.passiveSeeding)) continue
+            if (networkPaused || Transfers.isUserPaused(h) || (TorrentStore.isDone(h) && !Settings.current.sharesCache)) continue
             runCatching { th.setFlags(TorrentFlags.AUTO_MANAGED); th.resume() }
             n++
         }
@@ -658,8 +674,8 @@ object TorrentEngine {
     suspend fun downloadFiles(hash: String, files: List<Int>) = withContext(Dispatchers.IO) {
         val t = TorrentStore.load(hash) ?: throw IOException("This torrent's file isn't saved on this device")
         files.forEach { TorrentStore.remember(t, it) }
-        val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }.associateWith { Priority.DEFAULT }.toMutableMap()
-        currentStream?.takeIf { it.infoHash == hash }?.let { wanted[it.fileIndex] = Priority.TOP_PRIORITY }
+        val wanted = backgroundWanted(hash)
+        files.forEach { wanted.putIfAbsent(it, Priority.DEFAULT) }
         addOrFind(t, wanted)
         log("APP", "Downloading ${files.size} file${if (files.size == 1) "" else "s"} of ${hash.take(8)}")
         SeedService.start()
@@ -675,9 +691,7 @@ object TorrentEngine {
         var th = managed[hash]?.takeIf { it.isValid }
         if (th == null) {
             val t = TorrentStore.load(hash) ?: return@withContext 0
-            val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }.associateWith { Priority.DEFAULT }.toMutableMap()
-            currentStream?.takeIf { it.infoHash == hash }?.let { wanted[it.fileIndex] = Priority.TOP_PRIORITY }
-            th = addOrFind(t, wanted)
+            th = addOrFind(t, backgroundWanted(hash))
         }
         val ti = th.torrentFile() ?: return@withContext 0
         var n = 0
@@ -701,7 +715,7 @@ object TorrentEngine {
     fun warmUp(hash: String, fileIndex: Int) {
         // A few MB to tens of MB per title page (pieces can be 16 MB): only on Wi-Fi or another
         // unmetered network.
-        if (!Settings.current.warmUp || networkPaused || !onUnmeteredNetwork()) return
+        if (!Settings.current.warmUp || Settings.current.pureStream || networkPaused || !onUnmeteredNetwork()) return
         val key = "$hash:$fileIndex"
         if (warmed == key || currentStream != null) return
         warmed = key
@@ -764,7 +778,7 @@ object TorrentEngine {
 
     /** After a stream has a good start: prepare what comes next (Settings → Streaming). */
     private fun afterStart(s: TorrentStream) {
-        if (Settings.current.prepareAhead == "OFF") return
+        if (Settings.current.prepareAhead == "OFF" || Settings.current.pureStream) return
         holdScope.launch {
             val t0 = System.currentTimeMillis()
             // Not while it's starting: it would take bandwidth from the video being opened.
@@ -824,7 +838,7 @@ object TorrentEngine {
      * video playing keep their normal priorities.
      */
     suspend fun seedCached() = withContext(Dispatchers.IO) {
-        if (!Settings.current.passiveSeeding) return@withContext
+        if (!Settings.current.sharesCache) return@withContext
         var added = 0
         for (hash in diskUsage().filterValues { it > 0 }.keys) {
             if (managed[hash]?.isValid == true) continue
@@ -837,10 +851,25 @@ object TorrentEngine {
 
     /** Re-add torrents from previous runs that haven't reached their seeding target. */
     suspend fun restoreSaved() = withContext(Dispatchers.IO) {
+        if (Settings.current.pureStream) return@withContext
         for (e in TorrentStore.all()) {
             if (e.done || managed[e.hash]?.isValid == true || e.files.isEmpty()) continue
-            runCatching { addOrFind(e.torrent, e.files.associateWith { Priority.DEFAULT }) }
+            // Only your downloads and the last episode watched carry on; the rest just shares.
+            runCatching { addOrFind(e.torrent, backgroundWanted(e.hash)) }
         }
+    }
+
+    /**
+     * What [hash] should download when it isn't being opened to play: your downloads, plus
+     * (with Keep seeding) the last episode watched from it, so it finishes and
+     * seeds. Earlier episodes aren't fetched any further. The file playing keeps top priority.
+     */
+    private fun backgroundWanted(hash: String): MutableMap<Int, Priority> {
+        val m = DownloadPins.files(hash).associateWith { Priority.DEFAULT }.toMutableMap()
+        val s = Settings.current
+        if (s.keepSeeding && !s.pureStream) TorrentStore.lastFile(hash)?.let { m.putIfAbsent(it, Priority.DEFAULT) }
+        currentStream?.takeIf { it.infoHash == hash }?.let { m[it.fileIndex] = Priority.TOP_PRIORITY }
+        return m
     }
 
     // --- Magnets: the torrent that fetched the metadata is the one that plays ---
@@ -1109,7 +1138,7 @@ object TorrentEngine {
             if (paused) {
                 th.pause()
             } else if (hash !in heldForStart && !Transfers.isUserPaused(hash) &&
-                (!TorrentStore.isDone(hash) || Settings.current.passiveSeeding)
+                (!TorrentStore.isDone(hash) || Settings.current.sharesCache)
             ) {
                 th.resume()
             }
@@ -1343,6 +1372,25 @@ object TorrentEngine {
         true
     }.onFailure { log("STREAM", "Couldn't ${if (blocked) "block" else "unblock"} a stalled peer: $it") }.getOrDefault(false)
 
+    /**
+     * The player closed on [s]. Pure stream mode (T5): what was viewed is deleted, unless it's one
+     * of your downloads (or a private torrent with "seed private forever" on).
+     */
+    fun afterViewing(s: TorrentStream) {
+        val set = Settings.current
+        if (!set.pureStream) return
+        val hash = s.infoHash
+        if (set.seedPrivateForever && isPrivateHash(hash)) return
+        holdScope.launch {
+            kotlinx.coroutines.delay(1000) // the player lets go of the file first
+            // The next episode of the same torrent already started: its own close cleans up.
+            val now = currentStream
+            if (now != null && now !== s && now.infoHash == hash) return@launch
+            val r = runCatching { discardTestFile(hash, s.fileIndex) }.getOrElse { "failed: ${it.message}" }
+            log("APP", "Pure stream: ${r.replace("this file", "what was viewed")}")
+        }
+    }
+
     fun clearCurrentStream() {
         PeerMemory.flush()
         currentStream?.release()
@@ -1401,18 +1449,33 @@ object TorrentEngine {
             deleteData(hash)
             return@withContext "removed everything the torrent had downloaded"
         }
+        val gone = dropFiles(hash, listOf(fileIndex)) > 0 || fileGone(hash, fileIndex)
+        if (gone) "removed this file; your downloads from the same torrent carry on" else "couldn't remove the file"
+    }
+
+    private fun filePath(hash: String, index: Int): File? = runCatching {
+        ((managed[hash]?.takeIf { it.isValid }?.torrentFile()) ?: TorrentStore.load(hash)?.info)?.files()?.filePath(index)
+    }.getOrNull()?.let { File(torrentDir(hash), it) }
+
+    private fun fileGone(hash: String, index: Int) = filePath(hash, index)?.exists() == false
+
+    /**
+     * Delete files [drop] of [hash] from disk, keeping the rest: the torrent leaves the session,
+     * the files go, and it's added back for your downloads (libtorrent re-checks what's left).
+     * Returns the bytes freed.
+     */
+    private suspend fun dropFiles(hash: String, drop: List<Int>): Long {
+        val files = drop.mapNotNull { i -> filePath(hash, i)?.takeIf { it.exists() } }
+        if (files.isEmpty()) return 0
         if (currentStream?.infoHash == hash) clearCurrentStream()
-        val th = managed.remove(hash)?.takeIf { it.isValid }
-        val path = runCatching { (th?.torrentFile() ?: TorrentStore.load(hash)?.info)?.files()?.filePath(fileIndex) }.getOrNull()
-        th?.let { removing[hash] = System.currentTimeMillis(); runCatching { session.remove(it) } }
+        managed.remove(hash)?.takeIf { it.isValid }?.let { removing[hash] = System.currentTimeMillis(); runCatching { session.remove(it) } }
         forgetResumeData(hash)
         PieceTrace.forget(hash)
-        val f = path?.let { File(torrentDir(hash), it) }
-        val gone = f?.let { !it.exists() || it.delete() } ?: false
-        // Your downloads from the same torrent carry on.
-        val pinned = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }
+        var freed = 0L
+        for (f in files) { val n = f.length(); if (f.delete()) freed += n }
+        val pinned = DownloadPins.files(hash)
         if (pinned.isNotEmpty()) runCatching { downloadFiles(hash, pinned) }
-        if (gone) "removed this file; your downloads from the same torrent carry on" else "couldn't remove ${f?.name ?: "the file"}"
+        return freed
     }
 
     /**
@@ -1443,7 +1506,9 @@ object TorrentEngine {
     }
 
     /**
-     * Keep downloads under the storage limit by deleting the least recently watched ones.
+     * Keep the viewing cache under the storage limit by deleting the least recently watched
+     * torrents. With "Keep downloads" on, your downloads don't count and aren't deleted, but the
+     * other files of their torrents (episodes only streamed) are cache like any other (T3).
      * [keepHash] (and whatever is playing) is never deleted.
      */
     @Volatile private var lastLimitCheck = 0L
@@ -1456,20 +1521,45 @@ object TorrentEngine {
         val now = System.currentTimeMillis()
         if (reserveBytes == 0L && now - lastLimitCheck < 60_000) return
         lastLimitCheck = now
-        val usage = diskUsage().toMutableMap()
-        var total = usage.values.sum() + reserveBytes - (keepHash?.let { usage[it] } ?: 0)
-        if (Settings.current.keepDownloads) total -= DownloadPins.hashes().sumOf { usage[it] ?: 0L }
+        val usage = diskUsage()
+        val keep = Settings.current.keepDownloads
+        val pinnedBytes = if (keep) DownloadPins.hashes().associateWith { downloadBytes(it) } else emptyMap()
+        var total = usage.values.sum() + reserveBytes - (keepHash?.let { usage[it] } ?: 0) - pinnedBytes.values.sum()
         if (total <= limit) return
         val lastPlayed = runCatching { Library.dao.allTorrentsNow().associate { it.infoHash to it.lastPlayedAt } }
             .getOrDefault(emptyMap())
-        // Downloads you chose to keep aren't cleared (unless "Keep downloads" is off).
-        val pinned = if (Settings.current.keepDownloads) DownloadPins.hashes() else emptySet()
-        val protected = setOfNotNull(keepHash, currentStream?.infoHash) + pinned
-        val victims = usage.keys.filter { it !in protected }.sortedBy { lastPlayed[it] ?: 0L }
-        for (hash in victims) {
+        val protected = setOfNotNull(keepHash, currentStream?.infoHash)
+        for (hash in usage.keys.filter { it !in protected }.sortedBy { lastPlayed[it] ?: 0L }) {
             if (total <= limit) break
-            total -= usage[hash] ?: 0
-            deleteData(hash)
+            if (hash in pinnedBytes) {
+                // Only what isn't one of your downloads goes.
+                val n = runCatching { TorrentStore.load(hash)?.info?.numFiles() }.getOrNull() ?: continue
+                val pins = DownloadPins.files(hash).toSet()
+                val freed = dropFiles(hash, (0 until n).filter { it !in pins })
+                total -= freed
+                if (freed > 0) log("APP", "Storage limit: cleared ${formatBytes(freed)} of streamed episodes from ${hash.take(8)}, kept your downloads")
+            } else {
+                total -= usage[hash] ?: 0
+                deleteData(hash)
+            }
         }
     }
+
+    /**
+     * T4: remove one of your downloads: it's no longer kept, stops downloading and its file is
+     * deleted. Other downloads (and the cache) of the same torrent stay.
+     */
+    suspend fun removeDownload(video: VideoEntity) = withContext(Dispatchers.IO) {
+        DownloadPins.unpin(listOf(video))
+        runCatching { stopDownloading(video.infoHash, listOf(video.fileIndex)) }
+        // Playing from this torrent: it stays as cache (the storage limit clears it later).
+        if (currentStream?.infoHash == video.infoHash) return@withContext
+        dropFiles(video.infoHash, listOf(video.fileIndex))
+    }
+
+    /** Bytes on disk of [hash]'s files you chose to download. */
+    fun downloadBytes(hash: String): Long = DownloadPins.files(hash).sumOf { i -> fileBytes(hash, i) }
+
+    /** Bytes on disk of one file. */
+    fun fileBytes(hash: String, index: Int): Long = filePath(hash, index)?.takeIf { it.isFile }?.length() ?: 0L
 }

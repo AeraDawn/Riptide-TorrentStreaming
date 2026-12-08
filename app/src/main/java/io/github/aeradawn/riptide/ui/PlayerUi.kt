@@ -170,7 +170,8 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 .fillMaxSize()
                 .pointerInput(c.locked) {
                     detectTapGestures(
-                        onTap = { if (controls) controls = false else poke() },
+                        // An open side panel (tracks, speed, cast) closes first, as on Windows (P10).
+                        onTap = { if (panel != null) { panel = null; poke() } else if (controls) controls = false else poke() },
                         onDoubleTap = { o ->
                             if (c.locked || !prefs.doubleTapSeek) return@detectTapGestures
                             val forward = o.x > size.width / 2
@@ -277,9 +278,9 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 onNext = { c.playNext(); poke() },
                 inlinePlay = {
                     if (!look.centerControls) {
-                        if (look.skipButtons) CircleIconButton(replayIcon, "Back ${prefs.skipSeconds} seconds") { c.seekBy(-skipMs); poke() }
-                        BarPlayButton(c.isPlaying, ended = c.playbackState == Player.STATE_ENDED) { c.togglePlay(); poke() }
-                        if (look.skipButtons) CircleIconButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds") { c.seekBy(skipMs); poke() }
+                        if (look.skipButtons) ButtonSlot { CircleIconButton(replayIcon, "Back ${prefs.skipSeconds} seconds") { c.seekBy(-skipMs); poke() } }
+                        ButtonSlot { BarPlayButton(c.isPlaying, ended = c.playbackState == Player.STATE_ENDED) { c.togglePlay(); poke() } }
+                        if (look.skipButtons) ButtonSlot { CircleIconButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds") { c.seekBy(skipMs); poke() } }
                     }
                 },
             )
@@ -358,6 +359,10 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
+        }
+
+        if (c.introMode != "OFF" && c.inIntro(position) && !c.locked) {
+            SkipIntroButton(Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = if (showUi) 150.dp else 32.dp)) { c.skipIntro(); poke() }
         }
 
         // At the end, or as soon as the end credits start (when their time is known).

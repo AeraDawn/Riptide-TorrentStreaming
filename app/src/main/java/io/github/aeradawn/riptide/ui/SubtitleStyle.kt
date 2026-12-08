@@ -28,7 +28,32 @@ fun SubtitleView.applySubtitleSettings(prefs: AppSettings) {
             android.graphics.Color.TRANSPARENT,
             edge,
             SubtitleColors.argb(prefs.subtitleEdgeColor, 1f, 0x000000),
-            null,
+            // Bold only when asked: a bold typeface hid the subtitles' own bold (S5). Their
+            // italics and bold come through as spans either way (setApplyEmbeddedStyles).
+            if (prefs.subtitleBold) android.graphics.Typeface.DEFAULT_BOLD else null,
         )
     )
+    setEdgeWidth(prefs.subtitleEdgeWidth)
+}
+
+/**
+ * Edge thickness (S6). Media3 draws outlines and shadows 2 dp wide, fixed in each of its
+ * painters, with no setting for it; this sets them by reflection (names kept in
+ * proguard-rules.pro). The painters are made ahead, so none is made later at the fixed width.
+ * If Media3 changes, the edge simply stays at its normal width.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun SubtitleView.setEdgeWidth(scale: Float) {
+    runCatching {
+        val inner = SubtitleView::class.java.getDeclaredField("innerSubtitleView").apply { isAccessible = true }.get(this) ?: return
+        @Suppress("UNCHECKED_CAST")
+        val painters = inner.javaClass.getDeclaredField("painters").apply { isAccessible = true }.get(inner) as MutableList<Any?>
+        val painter = Class.forName("androidx.media3.ui.SubtitlePainter")
+        val make = painter.getDeclaredConstructor(android.content.Context::class.java).apply { isAccessible = true }
+        while (painters.size < 8) painters.add(make.newInstance(context))
+        val px = Math.round(2f * resources.displayMetrics.densityDpi / android.util.DisplayMetrics.DENSITY_DEFAULT) * scale.coerceIn(0.25f, 4f)
+        val fields = listOf("outlineWidth", "shadowRadius", "shadowOffset").map { painter.getDeclaredField(it).apply { isAccessible = true } }
+        for (p in painters) for (f in fields) f.setFloat(p, px)
+        invalidate()
+    }.onFailure { io.github.aeradawn.riptide.TorrentEngine.debug("PLAYER", "Subtitle edge thickness not applied: ${it.message}") }
 }

@@ -309,3 +309,8 @@ internal fun CheckBrowser(url: String, siteName: String, onPassed: () -> Unit, o
         }
     }
 }
+
+/** The brand font (Syncopate Bold): the app's name and the R in its mark. */
+val BrandFont: androidx.compose.ui.text.font.FontFamily = androidx.compose.ui.text.font.FontFamily(
+    androidx.compose.ui.text.font.Font(io.github.aeradawn.riptide.R.font.syncopate_bold, androidx.compose.ui.text.font.FontWeight.Bold)
+)

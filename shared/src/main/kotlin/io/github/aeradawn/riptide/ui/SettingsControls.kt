@@ -57,7 +57,28 @@ internal fun Group(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun Hint(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.tuck(6.dp))
+internal fun Hint(text: String) = Description(text, Modifier.tuck(6.dp))
+
+/**
+ * U8: a setting's description, two lines at most; when it's longer, tapping it shows the rest
+ * (and tapping again folds it).
+ */
+@Composable
+internal fun Description(text: String, modifier: Modifier = Modifier) {
+    var expanded by androidx.compose.runtime.remember(text) { androidx.compose.runtime.mutableStateOf(false) }
+    var long by androidx.compose.runtime.remember(text) { androidx.compose.runtime.mutableStateOf(false) }
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = Palette.TextDim,
+        maxLines = if (expanded) Int.MAX_VALUE else 2,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        onTextLayout = { if (!expanded) long = it.hasVisualOverflow },
+        modifier = modifier.then(
+            if (long || expanded) Modifier.bouncyClickable(pressedScale = 0.99f) { expanded = !expanded } else Modifier
+        ),
+    )
+}
 
 @Composable
 internal fun Label(text: String) = Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.tuck(4.dp))
@@ -88,7 +109,8 @@ internal fun Toggle(title: String, subtitle: String?, checked: Boolean, enabled:
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) Palette.Text else Palette.TextFaint)
-            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
+            // A long description folds to two lines; tapping it expands it instead of switching.
+            subtitle?.let { Description(it) }
         }
         Spacer(Modifier.width(12.dp))
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified) {
@@ -126,12 +148,17 @@ internal fun Dropdown(title: String, options: List<Pair<String, String>>, select
             Text(options.firstOrNull { it.first == selected }?.second ?: selected, style = MaterialTheme.typography.bodyLarge, color = Palette.Coral)
             androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.ArrowDropDown, null, tint = Palette.TextDim)
         }
-        androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.Dusk) {
-            options.forEach { (key, label) ->
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(label, color = if (key == selected) Palette.Coral else Palette.Text) },
-                    onClick = { open = false; onSelect(key) },
-                )
+        // U7: the menu opens under the chosen value (right side), not under the setting's name.
+        // A zero-size anchor at the row's bottom-right: the menu doesn't fit to its right, so it
+        // lines up its right edge with the row's.
+        androidx.compose.foundation.layout.Box(Modifier.align(Alignment.BottomEnd)) {
+            androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.Dusk) {
+                options.forEach { (key, label) ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(label, color = if (key == selected) Palette.Coral else Palette.Text) },
+                        onClick = { open = false; onSelect(key) },
+                    )
+                }
             }
         }
     }

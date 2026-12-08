@@ -53,7 +53,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 577 `shared/search/SiteSearch.kt` — The app's own search engine: searches sites directly, with nothing else to install.
 - 56 `shared/search/Timeouts.kt` — Threads for site requests, apart from the IO pool the library and database use: a search
 - 205 `shared/search/TorrentSearch.kt` — Torrent search through the user's own Jackett or Prowlarr. Those tools manage the sites
-- 106 `shared/search/WebAccess.kt` — A page loaded in a real browser engine (see each app's WebRenderer). 
+- 110 `shared/search/WebAccess.kt` — A page loaded in a real browser engine (see each app's WebRenderer). 
 - 49 `shared/sync/Http.kt` — A tiny HTTP helper for the sync services (JSON in, JSON/text out). 
 - 107 `shared/sync/SettingsSync.kt` — Settings travel with the library through Google Drive (settings.json in the app folder).
 - 195 `shared/sync/Simkl.kt` — Simkl (simkl.com): free watch tracker. Signs in with a code entered at simkl.com/pin. 
@@ -65,17 +65,17 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 590 `shared/ui/Backdrops.kt` — Vaporwave: a striped sun sinking behind a scrolling perspective grid. 
 - 134 `shared/ui/Buttons.kt` — The player's round buttons each sit in a slot this wide, so a row beside the seek bar
 - 67 `shared/ui/CombinedLibrary.kt` — The Library tab (Settings → Library → "One Library button"): shows, movies and anime as three
-- 279 `shared/ui/Components.kt` — Which library grid a poster was opened from. Only that grid's posters share keys with the
+- 276 `shared/ui/Components.kt` — Which library grid a poster was opened from. Only that grid's posters share keys with the
 - 641 `shared/ui/DetailsParts.kt` — Episodes as a list, or two columns when the window is wide. 
 - 656 `shared/ui/DetailsScreen.kt` — The video the big Play button plays: in-progress first, then the next unwatched episode. 
 - 151 `shared/ui/DiagnosticsScreen.kt` — Live view of what libtorrent is doing, with a Copy button for sharing. 
 - 126 `shared/ui/DownloadUi.kt` — Download state of a group of videos: none kept, downloading (with progress), or all downloaded. 
 - 222 `shared/ui/FirstRunSetup.kt` — First-run setup, shown over the app until it's finished or skipped: Google Drive sync, torrent
-- 167 `shared/ui/LaunchIntro.kt` — Plays once per launch. 
+- 168 `shared/ui/LaunchIntro.kt` — Plays once per launch. 
 - 918 `shared/ui/LibraryScreen.kt` — The same library page, focused differently for each bottom tab. 
 - 53 `shared/ui/Licenses.kt` — Third-party software in the app, with licences (kept in step with THIRD_PARTY_NOTICES.md). 
 - 99 `shared/ui/LookSettings.kt` — 
-- 478 `shared/ui/Looks.kt` — How the player's controls look and are laid out. 
+- 481 `shared/ui/Looks.kt` — How the player's controls look and are laid out. 
 - 207 `shared/ui/MatchScreen.kt` — Manual matching: search TMDB and pick the right movie or show. 
 - 250 `shared/ui/NetworkSettings.kt` — U2: a proxy of your own. No list of free proxies is offered (they can read or change traffic). 
 - 208 `shared/ui/PlayerSettings.kt` — 
@@ -90,7 +90,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 77 `shared/ui/ShowVideoSettings.kt` — P13: a show's (or film's) own video settings, from its page's menu. "Default" follows Settings
 - 200 `shared/ui/SiteCatalog.kt` — Pick a site from the community's list (the definitions Jackett and Prowlarr use), then fill
 - 108 `shared/ui/SourceTorrents.kt` — The torrents a show or film's videos come from, each with a button to take it out of the
-- 241 `shared/ui/StorageScreen.kt` — 
+- 246 `shared/ui/StorageScreen.kt` — 
 - 403 `shared/ui/Theme.kt` — App theme state. Deliberately independent of the system's light/dark setting.
 - 404 `shared/ui/TorrentSearchScreen.kt` — Search the indexers set up in Jackett / Prowlarr and add results to the library. 
 - 209 `shared/ui/TransfersPage.kt` — Settings → Transfers: every torrent downloading or seeding, live. 
@@ -124,7 +124,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 810 `app/transcode/HlsTranscoder.kt` — Converts a torrent video into a live HLS stream (H.264 + AAC in MPEG-TS) that Apple TVs
 - 57 `app/transcode/SubtitleBurner.kt` — Draws subtitle cues into bitmaps with the very same SubtitleView (and settings) the phone's
 - 283 `app/transcode/TsMuxer.kt` — Minimal MPEG-TS muxer for H.264 (Annex B) + AAC (ADTS), written as HLS segments.
-- 311 `app/ui/PlatformUi.kt` — The system back gesture/button (same signature as the Windows app's own BackHandler). 
+- 316 `app/ui/PlatformUi.kt` — The system back gesture/button (same signature as the Windows app's own BackHandler). 
 - 422 `app/ui/PlayerCasting.kt` — Device list: Chromecasts and AirPlay receivers found on the Wi-Fi. 
 - 715 `app/ui/PlayerControls.kt` — Seek bar showing played (gradient), buffered (white) and downloaded torrent pieces (blue). 
 - 460 `app/ui/PlayerUi.kt` — The player's opening animation, 0 → 1: the seek bar folds out from the middle, the play button
@@ -151,11 +151,11 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 280 `desktop/cast/StreamServer.kt` — Tiny HTTP server that serves the video while it is still downloading: to the built-in
 - 115 `desktop/cast/VlcConverter.kt` — Converts the video on the fly into H.264/AAC HLS (2-second MPEG-TS segments) that any
 - 119 `desktop/player/Vlc.kt` — libVLC setup. The app ships its own copy of VLC (resources/vlc); an installed VLC is used
-- 194 `desktop/search/Cdp.kt` — Drives the PC's own Edge or Chrome through its DevTools protocol, so Riptide can load pages
+- 209 `desktop/search/Cdp.kt` — Drives the PC's own Edge or Chrome through its DevTools protocol, so Riptide can load pages
 - 100 `desktop/search/WebRenderer.kt` — Windows: loads pages in a hidden Edge (or Chrome) so sites built by JavaScript, and Cloudflare
 - 167 `desktop/sync/Drive.kt` — Google Drive's hidden app folder: a small "watched.json" only this app can see, shared by
 - 38 `desktop/ui/BackHandler.kt` — "Back" on desktop: Esc, the mouse's back button, Alt+Left and the title bar's back arrow.
-- 265 `desktop/ui/PlatformUi.kt` — A sheet over the current screen: a centred card on a PC. 
+- 290 `desktop/ui/PlatformUi.kt` — A sheet over the current screen: a centred card on a PC. 
 - 360 `desktop/ui/PlayerCasting.kt` — Device list: Chromecasts and AirPlay receivers found on the Wi-Fi. 
 - 662 `desktop/ui/PlayerControls.kt` — Seek bar showing played (gradient), buffered (white) and downloaded torrent pieces (blue). 
 - 466 `desktop/ui/PlayerUi.kt` — The video picture, scaled per the Fit / Zoom / Stretch setting. 

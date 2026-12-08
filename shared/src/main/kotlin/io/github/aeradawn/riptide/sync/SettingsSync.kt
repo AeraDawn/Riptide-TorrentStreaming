@@ -16,7 +16,8 @@ object SettingsSync {
     val local = setOf(
         "storageLimitGb", "listenPort", "wifiOnly", "enableUpnp", "maxConnections", "maxConnectionsPerTorrent",
         "uploadLimitKBps", "downloadLimitKBps", "readaheadMb", "bufferSeconds", "preferFfmpegAudio",
-        "castAudioOffsetMs", "orientation", "passiveSeeding", "showDiagnostics", "verboseLog", "setupDone",
+        "castAudioOffsetMs", "orientation", "passiveSeeding", "aggressiveSeeding", "pureStream", "showDiagnostics", "verboseLog", "setupDone",
+        "proxyType", "proxyHost", "proxyPort", "proxyUser", "proxyPassword", "proxyPeers", "proxyWeb",
     )
 
     /**

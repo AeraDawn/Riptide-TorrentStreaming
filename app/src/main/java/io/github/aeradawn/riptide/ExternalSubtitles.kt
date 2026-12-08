@@ -13,9 +13,7 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import org.libtorrent4j.Priority
 import java.io.File
 import java.util.Locale
 
@@ -31,7 +29,6 @@ data class ExternalSub(val path: String, val label: String, val language: String
  */
 @OptIn(UnstableApi::class)
 object ExternalSubtitles {
-    private val EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "ttml", "dfxp")
     /** Labels start with this so the player can tell loaded subtitles from built-in ones. */
     const val TAG = " "
 
@@ -42,7 +39,7 @@ object ExternalSubtitles {
         else -> MimeTypes.APPLICATION_SUBRIP
     }
 
-    fun isSubtitle(name: String) = name.substringAfterLast('.', "").lowercase() in EXTENSIONS
+    fun isSubtitle(name: String) = TorrentSubFiles.isSubtitle(name)
 
     /** Media for [stream] with [subs] attached as extra subtitle tracks; [ass]: styled ASS (see [AssSupport]). */
     fun mediaSource(stream: TorrentStream, uri: Uri, subs: List<ExternalSub>, ass: AssSupport? = null): MediaSource {
@@ -108,74 +105,27 @@ object ExternalSubtitles {
         ExternalSub(out.absolutePath, name.substringBeforeLast('.'), languageOf(name))
     }
 
-    // ---- Files that come with the torrent ----
+    // ---- Files that come with the torrent (found and fetched by the shared TorrentSubFiles) ----
 
-    private val EPISODE = Regex("(?i)s(\\d{1,2})[ ._-]?e(\\d{1,3})")
+    fun inTorrent(stream: TorrentStream): List<Pair<Int, String>> = TorrentSubFiles.inTorrent(stream)
 
-    /** Subtitle files in the torrent that belong to [stream]'s video, best matches first. */
-    fun inTorrent(stream: TorrentStream): List<Pair<Int, String>> {
-        val ti = TorrentEngine.infoOf(stream.infoHash) ?: return emptyList()
-        val fs = ti.files()
-        val videoPath = fs.filePath(stream.fileIndex)
-        val stem = File(videoPath).nameWithoutExtension.lowercase()
-        val episode = EPISODE.find(stem)?.let { it.groupValues[1].toInt() to it.groupValues[2].toInt() }
-        val videoCount = (0 until fs.numFiles()).count { fs.fileName(it).substringAfterLast('.').lowercase() in setOf("mkv", "mp4", "avi", "m4v", "webm", "mov", "ts") }
-        return (0 until fs.numFiles()).mapNotNull { i ->
-            val path = fs.filePath(i)
-            if (!isSubtitle(path)) return@mapNotNull null
-            val p = path.lowercase()
-            val score = when {
-                File(p).name.startsWith(stem) -> 3
-                File(p).parentFile?.name == stem -> 3
-                episode != null && EPISODE.find(File(p).name + " " + (File(p).parentFile?.name ?: ""))?.let { m ->
-                    m.groupValues[1].toInt() to m.groupValues[2].toInt()
-                } == episode -> 2
-                videoCount == 1 -> 1
-                else -> 0
-            }
-            if (score == 0) null else Triple(i, path, score)
-        }.sortedByDescending { it.third }.map { it.first to it.second }
+    suspend fun fetchFromTorrent(stream: TorrentStream, onStatus: (String) -> Unit): List<ExternalSub> =
+        TorrentSubFiles.fetch(stream, onStatus).map { ExternalSub(it.file.absolutePath, it.label, it.language) }
+
+    suspend fun fontsFromTorrent(stream: TorrentStream, download: Boolean): List<File> = TorrentSubFiles.fonts(stream, download)
+
+    fun isAss(path: String) = path.substringAfterLast('.').lowercase() in setOf("ass", "ssa")
+
+    /**
+     * The best of [subs] for [lang]: same language (or unknown), styled ASS first when
+     * [preferAss] (S4). Null when none is in that language.
+     */
+    fun best(subs: List<ExternalSub>, lang: String, preferAss: Boolean): ExternalSub? {
+        val same = subs.filter { SubtitleSearch.sameLanguage(it.language, lang) }.ifEmpty { subs.filter { it.language == null } }
+        return if (preferAss) same.firstOrNull { isAss(it.path) } ?: same.firstOrNull() else same.firstOrNull()
     }
 
-    /** Download (they're tiny) and return the torrent's subtitle files for this video. */
-    suspend fun fetchFromTorrent(stream: TorrentStream, onStatus: (String) -> Unit): List<ExternalSub> = withContext(Dispatchers.IO) {
-        val found = inTorrent(stream)
-        if (found.isEmpty()) return@withContext emptyList()
-        val dir = TorrentEngine.torrentDir(stream.infoHash)
-        val ti = TorrentEngine.infoOf(stream.infoHash)!!
-        val missing = found.filter { (i, path) -> File(dir, path).length() != ti.files().fileSize(i) }
-        if (missing.isNotEmpty()) {
-            onStatus("Downloading ${missing.size} subtitle file${if (missing.size == 1) "" else "s"} from the torrent…")
-            TorrentEngine.prioritize(stream.infoHash, missing.map { it.first }, Priority.TOP_PRIORITY)
-            val deadline = System.currentTimeMillis() + 90_000
-            while (System.currentTimeMillis() < deadline &&
-                missing.any { (i, path) -> File(dir, path).length() != ti.files().fileSize(i) || !TorrentEngine.fileComplete(stream.infoHash, i) }) delay(1000)
-        }
-        val ready = found.filter { (i, path) -> TorrentEngine.fileComplete(stream.infoHash, i) && File(dir, path).isFile }
-        TorrentEngine.note("PLAYER", "Subtitle files in the torrent for this video: ${found.size}, ready: ${ready.size}")
-        ready.map { (_, path) ->
-            val name = File(path).name
-            val folder = File(path).parentFile?.name
-            val label = if (folder != null && folder.equals("subs", true).not() && name.length < 12) "$folder/$name" else name.substringBeforeLast('.')
-            ExternalSub(File(dir, path).absolutePath, label, languageOf(name))
-        }
-    }
-
-    /** Guess a language from names like "2_English.srt" or "Show.S01E01.eng.srt". */
-    fun languageOf(name: String): String? {
-        val iso = Locale.getISOLanguages()
-        val byIso3 = iso.associateBy { runCatching { Locale(it).isO3Language }.getOrDefault("") }
-        val byName = iso.associateBy { Locale(it).getDisplayLanguage(Locale.ENGLISH).lowercase() }
-        val tokens = name.lowercase().substringBeforeLast('.').split(Regex("[^a-z]+")).filter { it.isNotBlank() }.reversed()
-        for (t in tokens) {
-            when {
-                t.length >= 4 -> byName[t]?.let { return it }
-                t.length == 3 -> byIso3[t]?.let { return it }
-                t.length == 2 && t in iso && tokens.size > 1 -> return t
-            }
-        }
-        return null
-    }
+    fun languageOf(name: String): String? = TorrentSubFiles.languageOf(name)
 
     fun isExternal(label: String?) = label?.startsWith(TAG) == true
     fun pathFor(subs: List<ExternalSub>, label: String?) = subs.firstOrNull { TAG + it.label == label }?.path

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -111,7 +112,7 @@ fun RatingBadges(media: MediaEntity, modifier: Modifier = Modifier) {
                         val rt = media.rottenTomatoes.orEmpty()
                         val score = rt.removeSuffix("%").toIntOrNull() ?: 0
                         Badge {
-                            Text(if (score >= 60) "🍅" else "🥀", fontSize = 14.sp)
+                            Text(if (score >= 60) "🍅" else "🥀", fontSize = 14.sp, lineHeight = 14.sp)
                             Spacer(Modifier.width(5.dp))
                             Text(rt, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             Spacer(Modifier.width(4.dp))
@@ -147,12 +148,15 @@ fun RatingBadges(media: MediaEntity, modifier: Modifier = Modifier) {
 
 @Composable
 private fun Badge(content: @Composable () -> Unit) {
+    // U9: one fixed height, content centred: the 🍅 emoji and Metacritic's score box are taller
+    // than plain text, so badges came out uneven and the row looked misaligned.
     Row(
         Modifier
+            .height(36.dp)
             .clip(RoundedCornerShape(r(10)))
             .background(Palette.glass(0.07f))
             .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(10)))
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }
 }

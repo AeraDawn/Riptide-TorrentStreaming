@@ -190,6 +190,22 @@ class PlayerController {
     @Volatile private var released = false
     private var pendingSeek: Long? = null
     private var preferencesApplied = false
+    // Declared before the init block below: its loops read them.
+    private var openedHash = ""
+    private var openedIndex = 0
+    /** Set when VLC (re)opens the video: put the saved subtitle pick back once it plays. */
+    private var restorePending = false
+    /** The opening, when TheIntroDB knows it (P12); looked up once the length is known. */
+    var introMs by mutableStateOf<LongRange?>(null)
+        private set
+    private var introLooked = false
+    private var introSkipped = false
+    /** Audio/subtitle languages for this video (anime can have its own, S7). */
+    private var langs = Settings.current.languagesFor(false)
+    /** Subtitle files that came with the torrent (S3); VLC forgets them on each reopen. */
+    private var torrentSubs: List<TorrentSubFiles.SubFile> = emptyList()
+    private var torrentSubsLooked = false
+    private var torrentSubShown: TorrentSubFiles.SubFile? = null
 
     val player = Facade()
 
@@ -240,6 +256,7 @@ class PlayerController {
                 tracksVersion++
                 pendingSeek?.let { pos -> pendingSeek = null; vlc("seek $pos") { mp.controls().setTime(pos) } }
                 applyPreferences()
+                if (restorePending) { restorePending = false; afterOpen() }
             }
             override fun paused(mediaPlayer: MediaPlayer) = ui { TorrentEngine.debug("PLAYER", "event: paused"); isPlaying = false }
             override fun stopped(mediaPlayer: MediaPlayer) = ui { TorrentEngine.debug("PLAYER", "event: stopped"); isPlaying = false }
@@ -266,6 +283,8 @@ class PlayerController {
                     stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
                     pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
                 }
+                lookUpIntro()
+                autoSkipIntro(player.currentPosition)
                 delay(1000)
             }
         }
@@ -312,12 +331,20 @@ class PlayerController {
 
     fun open(s: TorrentStream, hash: String, index: Int) {
         stream = s
+        openedHash = hash
+        openedIndex = index
         TestHooks.player = probe
         error = null
         stats = null
         pieces = BooleanArray(0)
         title = s.fileName
         subtitle = null
+        introMs = null
+        introLooked = false
+        introSkipped = false
+        torrentSubs = emptyList()
+        torrentSubsLooked = false
+        torrentSubShown = null
         playbackState = PState.BUFFERING
         scope.launch {
             // Database reads off the UI thread.
@@ -326,6 +353,7 @@ class PlayerController {
             if (stream !== s) return@launch // another video was opened meanwhile
             video = v
             media = m
+            applyShowPrefs(m)
             title = m?.title ?: s.fileName
             subtitle = v?.takeIf { it.episode != null }?.let { listOfNotNull(EpisodeGuide.label(it, m), it.episodeTitle).joinToString("  ·  ") }
             next = v?.let { Library.nextAfter(it) }
@@ -342,10 +370,12 @@ class PlayerController {
         val s = stream ?: return
         val p = Settings.current
         val options = mutableListOf<String>()
-        if (p.audioLanguage.isNotBlank()) options += ":audio-language=${p.audioLanguage.trim()}"
-        if (p.subtitleLanguage.isNotBlank()) options += ":sub-language=${p.subtitleLanguage.trim()}"
+        val l = langs
+        if (l.audio.isNotBlank()) options += ":audio-language=${l.audio}"
+        if (l.subtitle.isNotBlank() && !subtitlesForcedOff()) options += ":sub-language=${l.subtitle}"
         if (ms > 0) options += ":start-time=${ms / 1000.0}"
         playbackState = PState.BUFFERING
+        restorePending = true
         val url = StreamServer.localUrlFor(s)
         val vol = volume
         TorrentEngine.note("PLAYER", "Opening ${s.fileName} at ${ms}ms ${options.joinToString(" ")}")
@@ -360,11 +390,12 @@ class PlayerController {
         if (preferencesApplied) return
         preferencesApplied = true
         val p = Settings.current
-        changeSpeed(p.defaultSpeed)
-        resizeMode = when (p.defaultResize) { "ZOOM" -> "ZOOM"; "STRETCH" -> "STRETCH"; else -> "FIT" }
+        // The show's own (P13) when it has them: this runs once playback starts, after they were set.
+        changeSpeed(showPrefs.speed ?: p.defaultSpeed)
+        resizeMode = showPrefs.resize ?: when (p.defaultResize) { "ZOOM" -> "ZOOM"; "STRETCH" -> "STRETCH"; else -> "FIT" }
         scope.launch {
             delay(800) // tracks appear shortly after playback starts
-            if (!p.subtitlesOn && p.subtitleLanguage.isBlank()) runCatching { mp.subpictures().setTrack(-1) }
+            if (!langs.subtitlesOn && (langs.subtitle.isBlank() || subtitlesForcedOff())) runCatching { mp.subpictures().setTrack(-1) }
             tracksVersion++
         }
     }
@@ -489,6 +520,59 @@ class PlayerController {
     }
     private var seekToken = 0
 
+    /** Skip intro for this video: OFF, BUTTON or AUTO (the show's own, then anime's, then Settings). */
+    var introMode by mutableStateOf(Settings.current.skipIntro)
+        private set
+
+    /** This show's own video settings (P13); empty when it has none. */
+    var showPrefs by mutableStateOf(ShowPrefs())
+        private set
+
+    /** Languages, skip intro, speed and picture for the video being opened: the show's own on top of Settings. */
+    private fun applyShowPrefs(m: MediaEntity?) {
+        val choices = VideoChoices.forTitle(m?.anime == true, m?.let { ShowPrefs.key(it.id, it.imdbId, it.tmdbId) })
+        val show = choices.show
+        showPrefs = show
+        introMode = choices.introMode
+        langs = choices.languages
+        subsOff = choices.subtitlesOff
+        if (show.isEmpty) return
+        TorrentEngine.debug("PLAYER", "Show's own settings: ${show.toJson()}")
+        show.speed?.let { changeSpeed(it) }
+        show.resize?.let { resizeMode = it }
+    }
+
+    /** Subtitles set to "Off" for this show, or for anime. */
+    private var subsOff = false
+    private fun subtitlesForcedOff() = subsOff
+
+    /**
+     * P13: keep the current speed, picture, audio and subtitles as this show's own (player's
+     * More menu). Returns false when the video isn't in the library.
+     */
+    fun keepForShow(): Boolean {
+        val m = media ?: return false
+        val key = ShowPrefs.key(m.id, m.imdbId, m.tmdbId)
+        fun lang(descriptions: List<uk.co.caprica.vlcj.player.base.TrackDescription>, id: Int?) =
+            descriptions.firstOrNull { it.id() == id }?.let { vlcLanguage(it.description()) }?.takeIf { it.isNotBlank() }
+        val subId = runCatching { mp.subpictures().track() }.getOrNull()?.takeIf { it >= 0 }
+        val audioId = runCatching { mp.audio().track() }.getOrNull()?.takeIf { it >= 0 }
+        val subLang = runCatching { lang(mp.subpictures().trackDescriptions(), subId) }.getOrNull()
+        val audioLang = runCatching { lang(mp.audio().trackDescriptions(), audioId) }.getOrNull()
+        val old = ShowPrefsStore.get(key)
+        val next = old.copy(
+            speed = speed,
+            resize = resizeMode.takeIf { it in ShowPrefs.RESIZES } ?: "FIT",
+            audioLanguage = audioLang ?: old.audioLanguage,
+            subtitleLanguage = subLang ?: old.subtitleLanguage,
+            subtitles = if (subId != null) "ON" else "OFF",
+        )
+        ShowPrefsStore.set(key, next)
+        showPrefs = next
+        TorrentEngine.note("PLAYER", "Kept for this show: ${next.toJson()}")
+        return true
+    }
+
     fun changeSpeed(value: Float) {
         runCatching { mp.controls().setRate(value) }
         speed = value
@@ -530,14 +614,111 @@ class PlayerController {
     fun select(option: TrackOption) {
         // On VLC's own thread: VLC can hold its lock for a while (e.g. while opening), which
         // would freeze the window if called from it.
+        val (hash, index) = openedHash to openedIndex
         vlc("select track ${option.id}") {
-            if (option.type == TrackType.AUDIO) mp.audio().setTrack(option.id) else mp.subpictures().setTrack(option.id)
+            if (option.type == TrackType.AUDIO) mp.audio().setTrack(option.id) else {
+                mp.subpictures().setTrack(option.id)
+                // Saved per video (S1): reopening (stuck seek, unseekable stream) or leaving the player forgets it.
+                val list = mp.subpictures().trackDescriptions().filter { it.id() >= 0 }
+                val at = list.indexOfFirst { it.id() == option.id }
+                list.getOrNull(at)?.let { d -> SubtitlePicks.set(hash, index, SubtitlePicks.Pick(false, vlcLanguage(d.description()), d.description(), at)) }
+            }
             ui { tracksVersion++ }
         }
     }
 
     fun subtitlesOff() {
+        val (hash, index) = openedHash to openedIndex
         vlc("subtitles off") { mp.subpictures().setTrack(-1); ui { tracksVersion++ } }
+        SubtitlePicks.set(hash, index, SubtitlePicks.Pick(true, null, null, -1))
+    }
+
+    /** VLC's language code from a description like "English - [eng]". */
+    private fun vlcLanguage(d: String?) = d?.let { Regex("\\[(.+?)]").find(it)?.groupValues?.get(1) }
+
+    private fun lookUpIntro() {
+        if (introLooked || introMode == "OFF") return
+        val dur = player.duration.takeIf { it > 0 } ?: return
+        val v = video ?: return
+        introLooked = true
+        val m = media
+        scope.launch { introMs = runCatching { Credits.introMs(m, v, dur) }.getOrNull() }
+    }
+
+    /** "Skip intro" shows while playback is inside the opening. */
+    fun inIntro(positionMs: Long): Boolean = introMs?.let { positionMs in it.first until it.last - 1_000 } == true
+
+    fun skipIntro() {
+        val end = introMs?.last ?: return
+        introSkipped = true
+        TorrentEngine.note("PLAYER", "Skipped the intro to ${end / 1000}s")
+        seekTo(end)
+    }
+
+    private fun autoSkipIntro(positionMs: Long) {
+        if (introSkipped || introMode != "AUTO" || !player.isPlaying) return
+        val r = introMs ?: return
+        if (inIntro(positionMs) && positionMs < r.first + 5_000) skipIntro()
+    }
+
+    /** After VLC (re)opens the video: the torrent's subtitle files (S3), then your saved pick (S1). */
+    private fun afterOpen() {
+        val s = stream ?: return
+        if (torrentSubs.isNotEmpty()) { attachTorrentSubs(); restoreSubtitlePick(); return }
+        if (torrentSubsLooked) { restoreSubtitlePick(); return }
+        torrentSubsLooked = true
+        val has = runCatching { TorrentSubFiles.inTorrent(s).isNotEmpty() }.getOrDefault(false)
+        if (!has) { restoreSubtitlePick(); return }
+        restoreSubtitlePick()
+        scope.launch {
+            val subs = runCatching { TorrentSubFiles.fetch(s) { } }.getOrDefault(emptyList())
+            if (stream !== s || subs.isEmpty() || released) return@launch
+            val lang = langs.subtitle.ifBlank { java.util.Locale.getDefault().language }
+            val tracks = withContext(Dispatchers.IO) { runCatching { mp.subpictures().trackDescriptions().filter { it.id() >= 0 } }.getOrDefault(emptyList()) }
+            val hasFull = tracks.any { TorrentSubFiles.sameLanguage(vlcLanguage(it.description()), lang) }
+            val best = TorrentSubFiles.best(subs, lang, Settings.current.preferAss)
+            // Shown when subtitles are on, you haven't picked one for this video, and the video has none in your language.
+            torrentSubShown = best?.takeIf { langs.subtitlesOn && !hasFull && SubtitlePicks.get(openedHash, openedIndex) == null }
+            torrentSubs = subs
+            TorrentEngine.note("PLAYER", "Attached ${subs.size} subtitle file(s) from the torrent" + (torrentSubShown?.let { "; showing ${it.label}" } ?: ""))
+            attachTorrentSubs()
+            if (torrentSubShown == null) restoreSubtitlePick() // a pick may be one of these files
+        }
+    }
+
+    private fun attachTorrentSubs() {
+        val subs = torrentSubs
+        val show = torrentSubShown
+        vlc("torrent subtitles") {
+            for (f in subs) {
+                val uri = "file:///" + f.file.absolutePath.replace('\\', '/')
+                mp.media().addSlave(uk.co.caprica.vlcj.media.MediaSlaveType.SUBTITLE, uri, f == show)
+            }
+            ui { tracksVersion++ }
+        }
+    }
+
+    private fun restoreSubtitlePick() {
+        val pick = SubtitlePicks.get(openedHash, openedIndex) ?: return
+        scope.launch {
+            // Tracks appear shortly after playback starts (and after applyPreferences' own wait).
+            repeat(10) {
+                delay(1000)
+                if (released) return@launch
+                val list = withContext(Dispatchers.IO) { runCatching { mp.subpictures().trackDescriptions().filter { it.id() >= 0 } }.getOrDefault(emptyList()) }
+                if (list.isEmpty() && !pick.off) return@repeat
+                vlc("restore subtitles") {
+                    if (pick.off) { mp.subpictures().setTrack(-1); ui { tracksVersion++ }; return@vlc }
+                    val at = SubtitlePicks.match(pick, list.map { SubtitlePicks.Track(vlcLanguage(it.description()), it.description()) }) ?: return@vlc
+                    if (mp.subpictures().track() != list[at].id()) {
+                        mp.subpictures().setTrack(list[at].id())
+                        TorrentEngine.note("PLAYER", "Putting back your subtitles (${list[at].description()})")
+                    }
+                    ui { tracksVersion++ }
+                }
+                return@launch
+            }
+        }
     }
 
     val subtitlesDisabled: Boolean get() = selectedSubtitleId() == null
@@ -600,6 +781,9 @@ class PlayerController {
         if (released) return
         saveProgress()
         released = true
+        // Pure stream mode: delete what was viewed (T5).
+        stream?.let { TorrentEngine.afterViewing(it) }
+        runCatching { PlayLog.flush() }
         scope.cancel()
         val p = mp
         val f = factory

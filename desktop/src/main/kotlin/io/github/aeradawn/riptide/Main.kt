@@ -133,7 +133,7 @@ fun main(args: Array<String>) {
     VerboseLog.watchUiThread({ javax.swing.SwingUtilities.invokeLater(it) }) {
         Thread.getAllStackTraces().keys.firstOrNull { it.name.startsWith("AWT-EventQueue") }
     }
-    if ((Settings.current.keepSeeding || Settings.current.passiveSeeding || runCatching { DownloadPins.hashes().isNotEmpty() }.getOrDefault(false)) && !CrashLog.previousRunCrashed) SeedService.start()
+    if ((Settings.current.keepSeeding || Settings.current.sharesCache || runCatching { DownloadPins.hashes().isNotEmpty() }.getOrDefault(false)) && !CrashLog.previousRunCrashed) SeedService.start()
     SingleInstance.listen { handleArgs(it) }
     handleArgs(args.toList())
 

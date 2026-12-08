@@ -102,7 +102,7 @@ fun TransfersPage() {
                         )
                     }
                     if (t.files.size > 12) Text("and ${t.files.size - 12} more", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
-                    Text("Uploaded ${formatBytes(t.uploaded)}", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+                    Text("Uploaded ${formatBytes(t.uploaded)} · ${t.sourceLabel}", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
                 }
             }
         }
@@ -146,6 +146,7 @@ private fun TransferCard(t: Transfers.Transfer, onPause: () -> Unit, onResume: (
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = stateColor(t),
                 )
+                Text(t.sourceLabel, style = MaterialTheme.typography.labelSmall, color = if (t.isPrivate) Palette.Amber else Palette.TextFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             CircleIconButton(if (t.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (t.paused) "Resume" else "Pause") { if (t.paused) onResume() else onPause() }
             Spacer(Modifier.width(8.dp))

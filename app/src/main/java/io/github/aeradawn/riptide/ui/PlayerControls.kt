@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -176,7 +177,8 @@ internal fun BottomBar(
             TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek, thicknessScale = look.seekThickness)
         } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             // Play (and skip) beside the seek bar when the times are beside it, as in the preview.
-            inlinePlay()
+            // Their own row with the same slots and gap as the buttons below, so the two rows line up.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ButtonSlotGap)) { inlinePlay() }
             Text(left, color = Color.White, style = MaterialTheme.typography.labelLarge)
             Box(Modifier.weight(1f)) { TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek, thicknessScale = look.seekThickness) }
             Text(right, color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
@@ -184,9 +186,11 @@ internal fun BottomBar(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (look.timeLayout == "ABOVE") inlinePlay()
             if (look.buttonStyle == "ICONS") {
-                CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks)
-                CircleIconButton(Icons.Rounded.AspectRatio, c.resizeLabel, onClick = onResize)
-                PlayerMenu(c, onSpeed)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ButtonSlotGap)) {
+                    ButtonSlot { CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks) }
+                    ButtonSlot { CircleIconButton(Icons.Rounded.AspectRatio, c.resizeLabel, onClick = onResize) }
+                    ButtonSlot { PlayerMenu(c, onSpeed) }
+                }
                 if (c.speed != 1f) Text("${c.speed}×", color = Color.White, style = MaterialTheme.typography.labelLarge)
             } else {
                 PillButton("Audio & subtitles", Icons.Rounded.Subtitles, onClick = onTracks)
@@ -284,7 +288,8 @@ internal fun TorrentSeekBar(
 
 /**
  * The player's "More" menu: playback speed, and what's shown over the video (the file details
- * readout, download speed and peers). Changes are saved like the same switches in Settings.
+ * readout, download speed and peers), and keeping the current video settings for the show (P13).
+ * Changes are saved like the same switches in Settings.
  */
 @Composable
 internal fun PlayerMenu(c: PlayerController, onSpeed: () -> Unit) {
@@ -309,6 +314,13 @@ internal fun PlayerMenu(c: PlayerController, onSpeed: () -> Unit) {
                 leadingIcon = { Icon(Icons.Rounded.Groups, null) },
                 trailingIcon = { if (s.showPlayerStats) Icon(Icons.Rounded.Check, null, tint = Palette.Mint) },
                 onClick = { io.github.aeradawn.riptide.Settings.update { it.copy(showPlayerStats = !it.showPlayerStats) } },
+            )
+            // P13: this speed, picture, audio and subtitles for every episode of the show.
+            if (c.media != null) androidx.compose.material3.DropdownMenuItem(
+                text = { Text(if (c.showPrefs.isEmpty) "Keep these for this show" else "Update this show's settings") },
+                leadingIcon = { Icon(androidx.compose.material.icons.Icons.Rounded.Tune, null) },
+                trailingIcon = { if (!c.showPrefs.isEmpty) Icon(Icons.Rounded.Check, null, tint = Palette.Mint) },
+                onClick = { open = false; c.keepForShow() },
             )
         }
     }

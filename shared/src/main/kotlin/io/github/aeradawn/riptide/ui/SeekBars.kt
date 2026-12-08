@@ -61,18 +61,25 @@ fun DrawScope.drawSeekBar(
     val played = Brush.horizontalGradient(listOf(Palette.Coral, Palette.Violet), startX = 0f, endX = w)
     val x = w * fraction
 
-    fun background(alpha: Float = 1f) {
-        drawRoundRect(fg.copy(alpha = 0.16f * alpha), Offset(0f, y - r), Size(w, t), radius)
+    /** Track, pieces and buffered part, from [from] (px) to the end. */
+    fun background(alpha: Float = 1f, from: Float = 0f) {
+        if (from >= w) return
+        drawRoundRect(fg.copy(alpha = 0.16f * alpha), Offset(from, y - r), Size(w - from, t), radius)
         if (pieces.isNotEmpty()) {
             val seg = w / pieces.size
-            pieces.forEachIndexed { i, have -> if (have) drawRect(Palette.Sky.copy(alpha = 0.38f * alpha), Offset(i * seg, y - r), Size(seg + 0.6f, t)) }
+            pieces.forEachIndexed { i, have ->
+                val px = i * seg
+                if (have && px + seg > from) drawRect(Palette.Sky.copy(alpha = 0.38f * alpha), Offset(maxOf(px, from), y - r), Size(px + seg + 0.6f - maxOf(px, from), t))
+            }
         }
-        drawRoundRect(fg.copy(alpha = 0.38f * alpha), Offset(0f, y - r), Size(w * bufferedFraction, t), radius)
+        val bx = w * bufferedFraction
+        if (bx > from) drawRoundRect(fg.copy(alpha = 0.38f * alpha), Offset(from, y - r), Size(bx - from, t), radius)
     }
 
     when (style) {
         "WAVE" -> {
-            background()
+            // Only the wave shows the played part: the bar starts after it (P11).
+            background(from = x + t)
             // The played part is a travelling wave; it flattens while you drag for precision.
             val amp = if (dragging) t * 0.2f else t * 1.1f
             val wavelength = 30.dp.toPx()

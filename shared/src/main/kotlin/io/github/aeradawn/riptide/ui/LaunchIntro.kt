@@ -52,7 +52,7 @@ fun RiptideMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier
             Text(
                 "R",
                 color = Color.White,
-                style = TextStyle(fontSize = (size.value * 0.62f).sp, fontWeight = FontWeight.Black, lineHeight = (size.value * 0.62f).sp),
+                style = TextStyle(fontSize = (size.value * 0.58f).sp, fontFamily = BrandFont, fontWeight = FontWeight.Bold, lineHeight = (size.value * 0.58f).sp),
             )
         }
         // The beta app's mark carries a "B" badge, like its launcher icon.
@@ -72,7 +72,7 @@ fun RiptideMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier
 
 /**
  * Opening animation drawn over the app at launch, on black: the logo pops in, then the name folds
- * out from the centre of the screen ("rip" opening to the left, "tide" to the right, like a card
+ * out from the centre of the screen ("RIP" opening to the left, "TIDE" to the right, like a card
  * unfolding), holds for a moment and lifts away. Tap to skip; off with Reduce motion.
  */
 @Composable
@@ -130,10 +130,11 @@ fun LaunchIntro() {
                 },
             )
             // Name: two halves hinged at the centre line, swinging open towards the viewer.
-            val style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Black)
+            // The brand font is wide: a little smaller than displaySmall so the name fits a phone.
+            val style = MaterialTheme.typography.displaySmall.copy(fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = 30.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "rip",
+                    "RIP",
                     style = style,
                     color = Color.White,
                     modifier = Modifier.graphicsLayer {
@@ -144,7 +145,7 @@ fun LaunchIntro() {
                     },
                 )
                 Text(
-                    "tide",
+                    "TIDE",
                     style = style.merge(TextStyle(brush = BrandGradientH)),
                     modifier = Modifier.graphicsLayer {
                         transformOrigin = TransformOrigin(0f, 0.5f)

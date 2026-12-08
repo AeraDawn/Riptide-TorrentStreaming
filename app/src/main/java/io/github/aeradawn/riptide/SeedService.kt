@@ -70,7 +70,8 @@ class SeedService : Service() {
             var down = 0L
 
             for ((hash, th) in TorrentEngine.managedTorrents()) {
-                val passive = s.passiveSeeding
+                // Never stopped: sharing the cache, or a private torrent with "seed private forever" (T2).
+                val passive = s.sharesCache || (s.seedPrivateForever && TorrentEngine.isPrivateHash(hash))
                 if (TorrentStore.isDone(hash) && !passive) continue
                 val st = runCatching { th.status() }.getOrNull() ?: continue
 
@@ -100,7 +101,7 @@ class SeedService : Service() {
 
             runCatching { TorrentEngine.enforceStorageLimit(keepHash = streamingHash) }
             // Passive seeding: pick up anything newly cached every few minutes.
-            if (s.passiveSeeding && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
+            if (s.sharesCache && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
 
             // Wi-Fi only: pause on mobile data, pick up again on Wi-Fi. Apply the policy
             // on the first poll too: the service may have been recreated while the engine lives on.
