@@ -5,9 +5,9 @@ it says so; otherwise it's the best lead. Mark fixed only after the owner confir
 
 | ID | Problem | Evidence | Cause / lead | Status |
 |---|---|---|---|---|
-| A1 | Anime episodes 480, 720, 1080… never playable (greyed out) | Owner report, One Piece screenshot (480 greyed) | Proven: `NameParser` rejected 360–2160 as episode numbers | Fixed, waiting for build |
-| A2 | Anime resume button shows S/E | Owner report | Proven: `v.label` instead of `EpisodeGuide.label` | Fixed, waiting for build |
-| A3 | Episode names/pictures missing until re-match | GoT screenshot (file names, one backdrop) | Proven: only written at match/add; a failed listing fetch is silent | Fixed, waiting for build |
+| A1 | Anime episodes 480, 720, 1080… never playable (greyed out) | Owner report, One Piece screenshot (480 greyed) | Proven: `NameParser` rejected 360–2160 as episode numbers | Fixed in beta-73, owner to test |
+| A2 | Anime resume button shows S/E | Owner report | Proven: `v.label` instead of `EpisodeGuide.label` | Fixed in beta-73, owner to test |
+| A3 | Episode names/pictures missing until re-match | GoT screenshot (file names, one backdrop) | Proven: only written at match/add; a failed listing fetch is silent | Fixed in beta-73, owner to test |
 | A4 | Long anime: one picture repeated for every episode | One Piece screenshot | Cinemeta/metahub thumbnails; not diagnosed further | Open |
 | W1 | Windows layout previews broken | Owner report | — | Open |
 | W2 | Cloudflare check fails on Windows | Owner report | No embedded browser on Windows | Open |

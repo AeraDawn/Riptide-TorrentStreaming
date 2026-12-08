@@ -60,6 +60,7 @@ To bump: change native code → bump VERSION → push → update the pin + versi
 - Keep doc edits short: paths, symbols, findings. No long code excerpts.
 
 ## Saving tokens (agreed approach)
+- Warn the owner when it's time for a new chat and give the prompt in `NEXT_CHAT.md` (rules there).
 - One chat per area of work; when a chat gets long, write the state into `CURRENT_TASK.md` and start a new one.
 - Use `FILE_INDEX.md` and grep instead of opening files to find things.
 - Edit with exact-match replacements; don't re-read a file after editing it.

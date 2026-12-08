@@ -1,15 +1,13 @@
 # Current task
 
-Updated 2026-12-08. Branch `Riptide-Beta` at 1780830 (PR #5 merged). `main` = 1.7, build 128.
+Updated 2026-12-08. Branch `Riptide-Beta` at e8d681e = Riptide Beta 2-12-08-2026 (beta-73), CI green.
+`main` = 1.7, build 128.
 
 ## State
-- Committed on Riptide-Beta, not pushed (pushing = a build; waiting for "build"):
-  - A1 anime 480/720/1080 episodes + reparse v3; A2 anime labels; A3/A4 episode names/pictures from the
-    listing; H1 `WatchHistory.kt`; U6 quality picker 4K/1080/720/576/480 (no 2K).
-  - Diagnostics: share-bundle ZIP removed (`DiagnosticBundle.kt` deleted), upload row lined up with Copy,
-    link auto-copied; IPv4 redaction no longer eats the libtorrent version; repeated performance
-    warnings logged once per 30 s; bogus SOURCE close time fixed.
-- None of it is compiled yet (no Gradle in the AI workspace): the build's CI is the first compile.
+- Built in beta-73: anime 480/720/1080 episodes + reparse v3, anime labels, episode names/pictures from
+  the listing, `WatchHistory`, quality picker without 2K, Diagnostics tidy-up (bundle removed).
+  Owner to test on device.
+- Next: all remaining tasks, then one build — plan and split in `NEXT_CHAT.md` ("Now").
 
 ## Latest log (2026-12-06 self-test, beta 5-12-06)
 - Self-test passed except casting ("Self-test TV didn't respond").
