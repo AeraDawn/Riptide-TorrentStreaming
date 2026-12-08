@@ -4,10 +4,21 @@ Updated 2026-12-08. Branch `Riptide-Beta` at e8d681e = Riptide Beta 2-12-08-2026
 `main` = 1.7, build 128.
 
 ## State
+- **Unbuilt code is in `docs/ai/wip/groups-1-2-player-subtitles.patch`** (groups 1–2, 23 files,
+  checked to apply on 1fb7a1e). First step of the next chat: `git apply docs/ai/wip/groups-1-2-player-subtitles.patch`,
+  then keep working on top. At "build": one commit with all code, delete the patch file in it.
+  (`FILE_INDEX.md` already lists the patch's new files.)
 - Built in beta-73: anime 480/720/1080 episodes + reparse v3, anime labels, episode names/pictures from
   the listing, `WatchHistory`, quality picker without 2K, Diagnostics tidy-up (bundle removed).
   Owner to test on device.
 - Next: all remaining tasks, then one build — plan and split in `NEXT_CHAT.md` ("Now").
+- Group 1 (Player) done, uncommitted in the working tree, not built: S1, P5, P6, P7, P9, P10, P11, P12
+  (details in `TASKS.md`, status "ready"). New files: `SubtitlePicks.kt`, `SubtitlePicksTest.kt`.
+  New setting `skipIntro`. Not compiled (no local Gradle): CI checks at "build".
+- Group 2 (Subtitles) done, also uncommitted: S3–S7. New: `TorrentSubFiles.kt` (shared),
+  `TorrentSubFilesTest.kt`; settings `preferAss`, `subtitleBold`, `subtitleEdgeWidth`, `anime*`.
+  Proguard keep rules for Media3 subtitle painter fields.
+- Next: group 3 (Settings: U1 autosave + Undo, U2–U5 submenus, U7–U9, P13, P14).
 
 ## Latest log (2026-12-06 self-test, beta 5-12-06)
 - Self-test passed except casting ("Self-test TV didn't respond").

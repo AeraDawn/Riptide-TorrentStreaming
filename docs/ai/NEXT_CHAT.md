@@ -25,17 +25,20 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Updated 2026-12-08 after Riptide Beta 2-12-08-2026 (beta-73, commit e8d681e) built green.
+Updated 2026-12-08 03:25. Groups 1 (Player) and 2 (Subtitles) are done but not built; their code is in
+`docs/ai/wip/groups-1-2-player-subtitles.patch`. Apply it first (`git apply …`), check `git status`,
+then do group 3. Commit nothing until "build"; before switching chats again, refresh the patch
+(`git diff` of everything outside docs/, new files added with `git add -N`) and push docs only.
 
 Owner's request: do all remaining tasks in `TASKS.md` (everything not done/ready, except research and
 items waiting on the owner), then build once. After that, review the research items (shaders/LUTs,
 frame generation, watch profiles, proxies) with the owner and decide routes forward.
 
-Suggested split, one chat per group if context gets big (commit locally, build once at the end, or
-save unfinished code as a patch in `docs/ai/wip/` before switching):
-1. Player (both apps): S1 subtitle choice remembered, P9 button alignment, P10 tap to close menus,
-   P11 wave seek bar, P12 skip intro (TheIntroDB), P5 index before play, P6 credits timing, P7 cast skip.
-2. Subtitles: S3–S7 (torrent subs on, prefer ASS/fonts, bold/italic, edge thickness, anime languages).
-3. Settings: U1 autosave + Undo, U2–U5 submenus (+ proxy settings, no free-proxy list), U7, U8, U9, P13, P14.
+Groups (one chat per group if context gets big):
+1. ~~Player~~ — done (S1, P5–P7, P9–P12; "ready", in the patch).
+2. ~~Subtitles~~ — done (S3–S7; "ready", in the patch).
+3. **Next:** Settings: U1 autosave + Undo, U2–U5 submenus (+ proxy settings, no free-proxy list), U7, U8, U9,
+   P13, P14. Group 2 added settings rows (Subtitles → Anime group, Edge thickness, Bold text, Prefer
+   styled) and group 1 added Player → Skip intro; place them in the new submenus.
 4. Storage/torrents: T1–T5, H2 watch history viewer.
 5. Windows: W1 layout previews, W2 Cloudflare in-app browser. Then B2 README, P15 animations.

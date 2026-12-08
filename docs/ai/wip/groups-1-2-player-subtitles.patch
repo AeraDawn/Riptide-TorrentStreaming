@@ -1,0 +1,1646 @@
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index ae6f7da..867bbe4 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -19,3 +19,8 @@
+ # libass-android (styled ASS subtitles): its Kotlin classes are called from native code.
+ -keep class io.github.peerless2012.ass.** { *; }
+ -dontwarn io.github.peerless2012.ass.**
++
++# Subtitle edge thickness (ui/SubtitleStyle.kt) sets these Media3 fields by name.
++-keepclassmembers class androidx.media3.ui.SubtitleView { android.view.View innerSubtitleView; }
++-keepclassmembers class androidx.media3.ui.CanvasSubtitleOutput { java.util.List painters; }
++-keep class androidx.media3.ui.SubtitlePainter { <init>(android.content.Context); float outlineWidth; float shadowRadius; float shadowOffset; }
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/AssSupport.kt b/app/src/main/java/io/github/aeradawn/riptide/AssSupport.kt
+index 3245ffb..0e1be32 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/AssSupport.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/AssSupport.kt
+@@ -38,6 +38,13 @@ class AssSupport private constructor(type: AssRenderType) {
+ 
+     fun attach(player: ExoPlayer) = handler.init(player)
+ 
++    /**
++     * A font for ASS subtitles (S4: fonts that come as files with the torrent; an MKV's own are
++     * added by its reader). libass forgets them whenever the player's media changes, so the
++     * controller adds them again after each reload.
++     */
++    fun addFont(name: String, data: ByteArray) = handler.addFont(name, data)
++
+     /** Draws over the video in the player's subtitle view (the overlay types). */
+     fun attach(view: SubtitleView) = view.withAssSupport(handler)
+ 
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/ExternalSubtitles.kt b/app/src/main/java/io/github/aeradawn/riptide/ExternalSubtitles.kt
+index 57ab3c7..547d01c 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/ExternalSubtitles.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/ExternalSubtitles.kt
+@@ -13,9 +13,7 @@ import androidx.media3.datasource.TransferListener
+ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+ import androidx.media3.exoplayer.source.MediaSource
+ import kotlinx.coroutines.Dispatchers
+-import kotlinx.coroutines.delay
+ import kotlinx.coroutines.withContext
+-import org.libtorrent4j.Priority
+ import java.io.File
+ import java.util.Locale
+ 
+@@ -31,7 +29,6 @@ data class ExternalSub(val path: String, val label: String, val language: String
+  */
+ @OptIn(UnstableApi::class)
+ object ExternalSubtitles {
+-    private val EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "ttml", "dfxp")
+     /** Labels start with this so the player can tell loaded subtitles from built-in ones. */
+     const val TAG = " "
+ 
+@@ -42,7 +39,7 @@ object ExternalSubtitles {
+         else -> MimeTypes.APPLICATION_SUBRIP
+     }
+ 
+-    fun isSubtitle(name: String) = name.substringAfterLast('.', "").lowercase() in EXTENSIONS
++    fun isSubtitle(name: String) = TorrentSubFiles.isSubtitle(name)
+ 
+     /** Media for [stream] with [subs] attached as extra subtitle tracks; [ass]: styled ASS (see [AssSupport]). */
+     fun mediaSource(stream: TorrentStream, uri: Uri, subs: List<ExternalSub>, ass: AssSupport? = null): MediaSource {
+@@ -108,75 +105,28 @@ object ExternalSubtitles {
+         ExternalSub(out.absolutePath, name.substringBeforeLast('.'), languageOf(name))
+     }
+ 
+-    // ---- Files that come with the torrent ----
+-
+-    private val EPISODE = Regex("(?i)s(\\d{1,2})[ ._-]?e(\\d{1,3})")
+-
+-    /** Subtitle files in the torrent that belong to [stream]'s video, best matches first. */
+-    fun inTorrent(stream: TorrentStream): List<Pair<Int, String>> {
+-        val ti = TorrentEngine.infoOf(stream.infoHash) ?: return emptyList()
+-        val fs = ti.files()
+-        val videoPath = fs.filePath(stream.fileIndex)
+-        val stem = File(videoPath).nameWithoutExtension.lowercase()
+-        val episode = EPISODE.find(stem)?.let { it.groupValues[1].toInt() to it.groupValues[2].toInt() }
+-        val videoCount = (0 until fs.numFiles()).count { fs.fileName(it).substringAfterLast('.').lowercase() in setOf("mkv", "mp4", "avi", "m4v", "webm", "mov", "ts") }
+-        return (0 until fs.numFiles()).mapNotNull { i ->
+-            val path = fs.filePath(i)
+-            if (!isSubtitle(path)) return@mapNotNull null
+-            val p = path.lowercase()
+-            val score = when {
+-                File(p).name.startsWith(stem) -> 3
+-                File(p).parentFile?.name == stem -> 3
+-                episode != null && EPISODE.find(File(p).name + " " + (File(p).parentFile?.name ?: ""))?.let { m ->
+-                    m.groupValues[1].toInt() to m.groupValues[2].toInt()
+-                } == episode -> 2
+-                videoCount == 1 -> 1
+-                else -> 0
+-            }
+-            if (score == 0) null else Triple(i, path, score)
+-        }.sortedByDescending { it.third }.map { it.first to it.second }
+-    }
++    // ---- Files that come with the torrent (found and fetched by the shared TorrentSubFiles) ----
+ 
+-    /** Download (they're tiny) and return the torrent's subtitle files for this video. */
+-    suspend fun fetchFromTorrent(stream: TorrentStream, onStatus: (String) -> Unit): List<ExternalSub> = withContext(Dispatchers.IO) {
+-        val found = inTorrent(stream)
+-        if (found.isEmpty()) return@withContext emptyList()
+-        val dir = TorrentEngine.torrentDir(stream.infoHash)
+-        val ti = TorrentEngine.infoOf(stream.infoHash)!!
+-        val missing = found.filter { (i, path) -> File(dir, path).length() != ti.files().fileSize(i) }
+-        if (missing.isNotEmpty()) {
+-            onStatus("Downloading ${missing.size} subtitle file${if (missing.size == 1) "" else "s"} from the torrent…")
+-            TorrentEngine.prioritize(stream.infoHash, missing.map { it.first }, Priority.TOP_PRIORITY)
+-            val deadline = System.currentTimeMillis() + 90_000
+-            while (System.currentTimeMillis() < deadline &&
+-                missing.any { (i, path) -> File(dir, path).length() != ti.files().fileSize(i) || !TorrentEngine.fileComplete(stream.infoHash, i) }) delay(1000)
+-        }
+-        val ready = found.filter { (i, path) -> TorrentEngine.fileComplete(stream.infoHash, i) && File(dir, path).isFile }
+-        TorrentEngine.note("PLAYER", "Subtitle files in the torrent for this video: ${found.size}, ready: ${ready.size}")
+-        ready.map { (_, path) ->
+-            val name = File(path).name
+-            val folder = File(path).parentFile?.name
+-            val label = if (folder != null && folder.equals("subs", true).not() && name.length < 12) "$folder/$name" else name.substringBeforeLast('.')
+-            ExternalSub(File(dir, path).absolutePath, label, languageOf(name))
+-        }
+-    }
++    fun inTorrent(stream: TorrentStream): List<Pair<Int, String>> = TorrentSubFiles.inTorrent(stream)
+ 
+-    /** Guess a language from names like "2_English.srt" or "Show.S01E01.eng.srt". */
+-    fun languageOf(name: String): String? {
+-        val iso = Locale.getISOLanguages()
+-        val byIso3 = iso.associateBy { runCatching { Locale(it).isO3Language }.getOrDefault("") }
+-        val byName = iso.associateBy { Locale(it).getDisplayLanguage(Locale.ENGLISH).lowercase() }
+-        val tokens = name.lowercase().substringBeforeLast('.').split(Regex("[^a-z]+")).filter { it.isNotBlank() }.reversed()
+-        for (t in tokens) {
+-            when {
+-                t.length >= 4 -> byName[t]?.let { return it }
+-                t.length == 3 -> byIso3[t]?.let { return it }
+-                t.length == 2 && t in iso && tokens.size > 1 -> return t
+-            }
+-        }
+-        return null
++    suspend fun fetchFromTorrent(stream: TorrentStream, onStatus: (String) -> Unit): List<ExternalSub> =
++        TorrentSubFiles.fetch(stream, onStatus).map { ExternalSub(it.file.absolutePath, it.label, it.language) }
++
++    suspend fun fontsFromTorrent(stream: TorrentStream, download: Boolean): List<File> = TorrentSubFiles.fonts(stream, download)
++
++    fun isAss(path: String) = path.substringAfterLast('.').lowercase() in setOf("ass", "ssa")
++
++    /**
++     * The best of [subs] for [lang]: same language (or unknown), styled ASS first when
++     * [preferAss] (S4). Null when none is in that language.
++     */
++    fun best(subs: List<ExternalSub>, lang: String, preferAss: Boolean): ExternalSub? {
++        val same = subs.filter { SubtitleSearch.sameLanguage(it.language, lang) }.ifEmpty { subs.filter { it.language == null } }
++        return if (preferAss) same.firstOrNull { isAss(it.path) } ?: same.firstOrNull() else same.firstOrNull()
+     }
+ 
++    fun languageOf(name: String): String? = TorrentSubFiles.languageOf(name)
++
+     fun isExternal(label: String?) = label?.startsWith(TAG) == true
+     fun pathFor(subs: List<ExternalSub>, label: String?) = subs.firstOrNull { TAG + it.label == label }?.path
+ }
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt b/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
+index 4e1c4cc..00196f6 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
+@@ -107,9 +107,16 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+                 TorrentEngine.note("PLAYER", "First subtitle line shown at ${t / 60}:${"%02d".format(t % 60)}")
+             }
+ 
++            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
++                // libass dropped its fonts with the old media: add the torrent's again (S4).
++                fontsAdded = false
++            }
++
+             override fun onTracksChanged(tracks: Tracks) {
+                 tracksVersion++
++                addFontsIfNeeded()
+                 checkSubtitles(tracks)
++                restoreSubtitlePick(tracks)
+                 autoFindSubtitles(tracks)
+             }
+         })
+@@ -135,7 +142,18 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+         creditsStartMs = null
+         creditsReached = false
+         creditsLooked = false
++        creditsLookedFor = 0
++        seenBeforeCredits = false
++        // The last video's: a credits check or progress save before the new one loads would
++        // otherwise act on it with the new video's position, or the reverse (P7).
++        video = null
++        next = null
++        introMs = null
++        introSkipped = false
+         knownDurationMs = 0
++        torrentFonts = emptyList()
++        fontsAdded = false
++        fontsLooked = false
+         cancelCastUpNext()
+         applyPreferences()
+         scope.launch {
+@@ -145,6 +163,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+             val m = v?.let { withContext(Dispatchers.IO) { Library.dao.mediaNow(it.mediaId) } }
+             val resume = v?.takeIf { it.positionMs > 10_000 && !it.watched && Settings.current.resumeMode != "NEVER" }?.positionMs
+             if (stream !== s) return@launch // another video was opened meanwhile
++            applyLanguages(m?.anime == true)
+             // Starting part-way in (or for the TV) needs the MKV's seek index straight away.
+             if (forCast || (resume ?: 0L) > 0L) withContext(Dispatchers.IO) { s.revealIndex() }
+             player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs, ass), if (forCast) 0L else resume ?: 0L)
+@@ -187,18 +206,61 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+     }
+ 
+     private fun lookUpCredits() {
+-        if (creditsLooked) return
+         val dur = durationNow().takeIf { it > 0 } ?: return
++        // The length first used can be off (an early estimate, or the TV's): look again with the
++        // right one, or a credits time meant for another cut could stand (P6). Cached, so cheap.
++        if (creditsLooked && !creditsReached && kotlin.math.abs(dur - creditsLookedFor) > dur / 50) {
++            TorrentEngine.note("PLAYER", "Video length changed (${creditsLookedFor / 1000}s → ${dur / 1000}s); checking the credits time again")
++            creditsLooked = false
++            creditsStartMs = null
++        }
++        if (creditsLooked) return
+         val v = video ?: return
+         creditsLooked = true
++        creditsLookedFor = dur
+         val m = media
+-        scope.launch { creditsStartMs = runCatching { Credits.startMs(m, v, dur) }.getOrNull() }
++        scope.launch {
++            creditsStartMs = runCatching { Credits.startMs(m, v, dur) }.getOrNull()
++            if (Settings.current.skipIntro != "OFF") introMs = runCatching { Credits.introMs(m, v, dur) }.getOrNull()
++        }
++    }
++    private var creditsLookedFor = 0L
++    private var seenBeforeCredits = false
++
++    /** The opening, when TheIntroDB knows it (P12). */
++    var introMs by mutableStateOf<LongRange?>(null)
++        private set
++    private var introSkipped = false
++
++    /** "Skip intro" shows while playback is inside the opening (not while casting). */
++    fun inIntro(positionMs: Long): Boolean = !castSuspended && introMs?.let { positionMs in it.first until it.last - 1_000 } == true
++
++    fun skipIntro() {
++        val end = introMs?.last ?: return
++        introSkipped = true
++        TorrentEngine.note("PLAYER", "Skipped the intro to ${end / 1000}s")
++        seekTo(end)
++    }
++
++    /** With Skip intro set to automatic: skip once per video, when the opening starts. */
++    private fun autoSkipIntro(positionMs: Long) {
++        if (introSkipped || Settings.current.skipIntro != "AUTO" || !player.isPlaying) return
++        val r = introMs ?: return
++        if (inIntro(positionMs) && positionMs < r.first + 5_000) skipIntro()
+     }
+ 
+     /** Called every second: notices the credits starting (on the phone, or the TV's [positionMs]). */
+     fun checkCredits(positionMs: Long) {
+         val start = creditsStartMs ?: return
+-        if (creditsReached || positionMs < start) return
++        if (creditsReached) return
++        if (positionMs < start) { seenBeforeCredits = true; return }
++        // Only once playback has been seen before the credits: right after the next episode is
++        // sent to a TV, the TV still reports the last episode's position (past its credits) for a
++        // moment, which marked the new episode watched and counted down to the one after it (P7).
++        if (!seenBeforeCredits) return
++        // A position past the end is a stale reading (e.g. right after coming back from the background).
++        val dur = durationNow()
++        if (dur > 0 && positionMs > dur) return
+         creditsReached = true
+         val v = video ?: return
+         TorrentEngine.note("PLAYER", "Reached the end credits${if (castSuspended) " on the TV" else ""}; marked as watched")
+@@ -251,6 +313,33 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+     private var openedIndex = 0
+     private var firstCueLogged = false
+ 
++    /** Font files from the torrent for ASS subtitles (S4), added to libass after each reload. */
++    private var torrentFonts: List<java.io.File> = emptyList()
++    private var fontsAdded = false
++    private var fontsLooked = false
++
++    private fun loadTorrentFonts(s: TorrentStream, download: Boolean) {
++        if (ass == null || fontsLooked && !download) return
++        fontsLooked = true
++        scope.launch {
++            val fonts = runCatching { ExternalSubtitles.fontsFromTorrent(s, download) }.getOrDefault(emptyList())
++            if (stream !== s || fonts.isEmpty()) return@launch
++            torrentFonts = fonts
++            fontsAdded = false
++            addFontsIfNeeded()
++        }
++    }
++
++    private fun addFontsIfNeeded() {
++        val a = ass ?: return
++        if (fontsAdded || torrentFonts.isEmpty()) return
++        fontsAdded = true
++        val fonts = torrentFonts
++        ioScope.launch {
++            for (f in fonts) runCatching { a.addFont(f.name, f.readBytes()) }.onFailure { TorrentEngine.note("PLAYER", "Couldn't load font ${f.name}: ${it.message}") }
++        }
++    }
++
+     /** Subtitle files attached to this video (from the torrent or the phone). */
+     var externalSubs by mutableStateOf<List<ExternalSub>>(emptyList())
+         private set
+@@ -265,16 +354,19 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+     /** Attach [sub] and switch to it, keeping the playback position. */
+     fun addSubtitles(sub: ExternalSub) = addSubtitles(listOf(sub))
+ 
+-    private fun addSubtitles(subs: List<ExternalSub>) {
++    /** Attach [subs]; switch to [show] (null: attach only, e.g. torrent files while the video's own are fine). */
++    private fun addSubtitles(subs: List<ExternalSub>, show: ExternalSub? = subs.firstOrNull()) {
+         val s = stream ?: return
++        if (subs.isEmpty()) return
+         val merged = (externalSubs + subs).distinctBy { it.path }
+         if (merged.size == externalSubs.size) {
+             // Already attached: just switch to it.
+-            selectExternal(ExternalSubtitles.TAG + subs.first().label); return
++            show?.let { selectExternal(ExternalSubtitles.TAG + it.label) }; return
+         }
+         externalSubs = merged
+         ExternalSubtitles.save(activity, openedHash, openedIndex, merged)
+-        selectAfterReload = ExternalSubtitles.TAG + subs.first().label
++        selectAfterReload = show?.let { ExternalSubtitles.TAG + it.label }
++        if (merged.any { ExternalSubtitles.isAss(it.path) }) loadTorrentFonts(s, download = true)
+         val pos = player.currentPosition
+         // Reloading part-way into an MKV still playing without its index would restart it from
+         // the beginning: take the index first (the reload then carries the new subtitles).
+@@ -294,6 +386,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                     .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                     .build()
++                rememberSubtitle(g.getTrackFormat(i))
+                 return true
+             }
+         }
+@@ -341,7 +434,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+             episode = v?.episode ?: parsed.episode,
+             fileName = s.fileName,
+             hash = hash,
+-            language = SubtitleSearch.preferredLanguage(),
++            language = SubtitleSearch.preferredLanguage(langs.subtitle),
+         ).also { lastQuery = it }
+     }
+ 
+@@ -392,25 +485,46 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+         if (autoChecked || tracks.groups.none { it.type == C.TRACK_TYPE_VIDEO }) return
+         autoChecked = true
+         val p = Settings.current
+-        if (!p.subtitlesOn || !p.autoSubtitles || externalSubs.isNotEmpty()) return
+-        val lang = SubtitleSearch.preferredLanguage()
+-        val hasFull = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.any { g ->
+-            (0 until g.length).any { i -> val f = g.getTrackFormat(i); g.isTrackSupported(i) && !isForced(f) && (f.language == null || f.language == "und" || SubtitleSearch.sameLanguage(f.language, lang)) }
++        val s = stream ?: return
++        // ASS files attached earlier (saved for this video): their fonts, if already downloaded.
++        if (externalSubs.any { ExternalSubtitles.isAss(it.path) }) loadTorrentFonts(s, download = false)
++        if (!langs.subtitlesOn) return
++        val lang = SubtitleSearch.preferredLanguage(langs.subtitle)
++        val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
++        fun anyFull(ass: Boolean) = text.any { g ->
++            (0 until g.length).any { i -> val f = g.getTrackFormat(i); g.isTrackSupported(i) && !isForced(f) && (!ass || isAss(f)) && (f.language == null || f.language == "und" || SubtitleSearch.sameLanguage(f.language, lang)) }
+         }
+-        if (hasFull) return
+-        val key = "auto-tried:$openedHash:$openedIndex"
++        val hasFull = anyFull(false)
+         val prefs = activity.getSharedPreferences("external_subs", Context.MODE_PRIVATE)
+-        if (prefs.getBoolean(key, false)) return
+-        prefs.edit().putBoolean(key, true).apply()
+-        val s = stream ?: return
++        val torrentKey = "torrent-tried:$openedHash:$openedIndex"
++        val tryTorrent = externalSubs.isEmpty() && !prefs.getBoolean(torrentKey, false) && runCatching { ExternalSubtitles.inTorrent(s).isNotEmpty() }.getOrDefault(false)
++        val key = "auto-tried:$openedHash:$openedIndex"
++        val tryOnline = p.autoSubtitles && externalSubs.isEmpty() && !hasFull && !prefs.getBoolean(key, false)
++        if (!tryTorrent && !tryOnline) return
++        if (tryTorrent) prefs.edit().putBoolean(torrentKey, true).apply()
++        if (tryOnline) prefs.edit().putBoolean(key, true).apply()
+         scope.launch {
+-            subtitleStatus = "Finding subtitles…"
+-            TorrentEngine.note("PLAYER", "No full subtitles in your language in this video; looking for some")
+-            if (ExternalSubtitles.inTorrent(s).isNotEmpty()) {
++            // S3: subtitle files that come with the torrent are always attached (so they're in the
++            // list), and shown when the video has none in your language, or (Prefer styled) when
++            // they're ASS and the video's aren't. A track you picked for this video stays.
++            if (tryTorrent) {
++                subtitleStatus = "Loading the torrent's subtitles…"
+                 val fromTorrent = runCatching { ExternalSubtitles.fetchFromTorrent(s) { msg -> scope.launch { subtitleStatus = msg } } }.getOrElse { emptyList() }
+-                val pick = fromTorrent.firstOrNull { SubtitleSearch.sameLanguage(it.language, lang) } ?: fromTorrent.firstOrNull { it.language == null }
+-                if (pick != null) { subtitleStatus = null; addSubtitles(pick); return@launch }
++                subtitleStatus = null
++                if (stream !== s) return@launch
++                val best = ExternalSubtitles.best(fromTorrent, lang, p.preferAss)
++                val show = best?.takeIf {
++                    SubtitlePicks.get(openedHash, openedIndex) == null &&
++                        (!hasFull || (p.preferAss && ExternalSubtitles.isAss(it.path) && !anyFull(true)))
++                }
++                if (fromTorrent.isNotEmpty()) {
++                    TorrentEngine.note("PLAYER", "Attached ${fromTorrent.size} subtitle file(s) from the torrent" + (show?.let { "; showing ${it.label}" } ?: ""))
++                    addSubtitles(fromTorrent, show)
++                }
++                if (show != null || !tryOnline) return@launch
+             }
++            subtitleStatus = "Finding subtitles…"
++            TorrentEngine.note("PLAYER", "No full subtitles in your language in this video; looking for some")
+             val q = buildQuery() ?: run { subtitleStatus = null; return@launch }
+             val notes = mutableListOf<String>()
+             val hits = runCatching { SubtitleSearch.search(q) { notes += it } }.getOrElse { emptyList() }
+@@ -469,13 +583,13 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+                 "default".takeIf { f.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0 },
+                 "unsupported".takeIf { !g.isTrackSupported(i) }, "SELECTED".takeIf { g.isTrackSelected(i) }).joinToString(" ")
+         } + if (subtitlesDisabled) " (subtitles switched off)" else "")
+-        if (subtitlesDisabled || !Settings.current.subtitlesOn) return
++        if (subtitlesDisabled || !langs.subtitlesOn) return
+         val picked = all.firstOrNull { (g, i, _) -> g.isTrackSelected(i) }
+-        if (picked != null && !forced(picked.third)) return
++        if (picked != null && !forced(picked.third)) { preferAssTrack(all, picked); return }
+         val lang = picked?.third?.language
+         val full = all.filter { (g, i, f) -> g.isTrackSupported(i) && !forced(f) }
+         val best = full.firstOrNull { it.third.language == lang && lang != null }
+-            ?: full.firstOrNull { it.third.language?.let { l -> Locale(l).language == Locale(Settings.current.subtitleLanguage.trim().ifBlank { Locale.getDefault().language }).language } == true }
++            ?: full.firstOrNull { it.third.language?.let { l -> Locale(l).language == Locale(langs.subtitle.ifBlank { Locale.getDefault().language }).language } == true }
+             ?: full.firstOrNull().takeIf { picked != null }
+             ?: return
+         TorrentEngine.note("PLAYER", "Showing full subtitles (${best.third.label ?: best.third.language}) instead of " + (picked?.let { "the forced track" } ?: "none"))
+@@ -485,6 +599,23 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+             .build()
+     }
+ 
++    private fun isAss(f: Format) = f.sampleMimeType == MimeTypes.TEXT_SSA || f.codecs == MimeTypes.TEXT_SSA
++
++    /**
++     * S4: the player picked plain subtitles while a styled ASS track in the same language
++     * exists; show that instead (unless you picked a track for this video yourself).
++     */
++    private fun preferAssTrack(all: List<Triple<Tracks.Group, Int, Format>>, picked: Triple<Tracks.Group, Int, Format>) {
++        if (!Settings.current.preferAss || isAss(picked.third) || SubtitlePicks.get(openedHash, openedIndex) != null) return
++        val lang = picked.third.language
++        val ass = all.firstOrNull { (g, i, f) -> g.isTrackSupported(i) && !isForced(f) && isAss(f) && f.language == lang } ?: return
++        TorrentEngine.note("PLAYER", "Showing styled subtitles (${ass.third.label ?: ass.third.language}) instead of ${picked.third.label ?: picked.third.language}")
++        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
++            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
++            .setOverrideForType(TrackSelectionOverride(ass.first.mediaTrackGroup, ass.second))
++            .build()
++    }
++
+     /** Default speed, zoom and language/subtitle preferences from Settings (once per screen). */
+     private fun applyPreferences() {
+         if (preferencesApplied) return
+@@ -496,16 +627,29 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+             "STRETCH" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+             else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+         }
++    }
++
++    /** Audio/subtitle languages for the video being opened (anime can have its own, S7). */
++    private var langs = Settings.current.languagesFor(false)
++
++    private fun applyLanguages(anime: Boolean) {
++        val p = Settings.current
++        val l = p.languagesFor(anime)
++        langs = l
++        if (anime) TorrentEngine.debug("PLAYER", "Anime: audio ${l.audio.ifBlank { "any" }}, subtitles ${if (l.subtitlesOn) l.subtitle.ifBlank { "on" } else "off"}")
+         val b = player.trackSelectionParameters.buildUpon()
+-        if (p.audioLanguage.isNotBlank()) b.setPreferredAudioLanguage(p.audioLanguage.trim())
++        b.setPreferredAudioLanguage(l.audio.ifBlank { null })
+         // Forced tracks only show foreign-language lines; prefer full subtitles when they're on.
+         b.setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED)
+-        if (p.subtitlesOn) {
++        if (l.subtitlesOn) {
+             b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+-            b.setPreferredTextLanguage(p.subtitleLanguage.trim().ifBlank { Locale.getDefault().language })
++            b.setPreferredTextLanguage(l.subtitle.ifBlank { Locale.getDefault().language })
+             b.setSelectUndeterminedTextLanguage(true)
+-        } else if (p.subtitleLanguage.isNotBlank()) {
+-            b.setPreferredTextLanguage(p.subtitleLanguage.trim())
++        } else {
++            // Anime set to "Off" turns them off; otherwise as before (only flagged tracks).
++            if (anime && p.animeSubtitles == "OFF") b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
++            b.setPreferredTextLanguage(l.subtitle.ifBlank { null })
++            b.setSelectUndeterminedTextLanguage(false)
+         }
+         player.trackSelectionParameters = b.build()
+     }
+@@ -825,12 +969,43 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+             .setTrackTypeDisabled(option.group.type, false)
+             .setOverrideForType(TrackSelectionOverride(option.group.mediaTrackGroup, option.index))
+             .build()
++        if (option.group.type == C.TRACK_TYPE_TEXT) rememberSubtitle(option.group.getTrackFormat(option.index))
+     }
+ 
+     fun subtitlesOff() {
+         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+             .build()
++        SubtitlePicks.set(openedHash, openedIndex, SubtitlePicks.Pick(true, null, null, -1))
++    }
++
++    private fun textFormats(): List<Format> =
++        player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it) } }
++
++    /** Save the subtitle track you picked for this video (S1): a reload rebuilds the tracks and drops it. */
++    private fun rememberSubtitle(f: Format) {
++        val ordinal = textFormats().indexOfFirst { it.id == f.id && it.label == f.label }
++        SubtitlePicks.set(openedHash, openedIndex, SubtitlePicks.Pick(false, f.language, f.label, ordinal))
++    }
++
++    /** Put back the saved subtitle pick when the tracks change (reload, new subtitles, reopening). */
++    private fun restoreSubtitlePick(tracks: Tracks) {
++        if (selectAfterReload != null) return
++        val pick = SubtitlePicks.get(openedHash, openedIndex) ?: return
++        if (pick.off) {
++            if (!subtitlesDisabled) player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
++            return
++        }
++        val all = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMap { g -> (0 until g.length).map { g to it } }
++        if (all.isEmpty()) return
++        val at = SubtitlePicks.match(pick, all.map { (g, i) -> g.getTrackFormat(i).let { SubtitlePicks.Track(it.language, it.label) } }) ?: return
++        val (g, i) = all[at]
++        if (g.isTrackSelected(i) && !subtitlesDisabled) return
++        TorrentEngine.note("PLAYER", "Putting back your subtitles (${pick.label ?: pick.language ?: "track ${pick.ordinal + 1}"})")
++        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
++            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
++            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
++            .build()
+     }
+ 
+     val subtitlesDisabled: Boolean
+@@ -890,6 +1065,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+             while (isActive) {
+                 lookUpCredits()
+                 checkCredits(positionNow())
++                autoSkipIntro(player.currentPosition)
+                 probeState = Triple(player.currentPosition, player.duration.coerceAtLeast(0), player.isPlaying)
+                 probeSubs = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+                 if (TestHooks.muted && player.volume != 0f) player.volume = 0f
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/SubtitleSearch.kt b/app/src/main/java/io/github/aeradawn/riptide/SubtitleSearch.kt
+index 8e106dd..3c4c78f 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/SubtitleSearch.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/SubtitleSearch.kt
+@@ -309,8 +309,9 @@ object SubtitleSearch {
+     // ---- Helpers ----
+ 
+     /** Two-letter code for the language the user reads ("en" for "eng", "en-US" or blank on an English phone). */
+-    fun preferredLanguage(): String {
+-        val raw = Settings.current.subtitleLanguage.trim().lowercase().ifBlank { Locale.getDefault().language }.substringBefore('-').substringBefore('_')
++    /** [setting]: the language chosen in Settings (anime can have its own, S7); blank = the phone's. */
++    fun preferredLanguage(setting: String = Settings.current.subtitleLanguage): String {
++        val raw = setting.trim().lowercase().ifBlank { Locale.getDefault().language }.substringBefore('-').substringBefore('_')
+         if (raw.length == 3) Locale.getISOLanguages().firstOrNull { runCatching { Locale(it).isO3Language }.getOrNull() == raw }?.let { return it }
+         return raw
+     }
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/ui/PlayerControls.kt b/app/src/main/java/io/github/aeradawn/riptide/ui/PlayerControls.kt
+index 445708b..bd94d70 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/ui/PlayerControls.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/ui/PlayerControls.kt
+@@ -176,7 +176,8 @@ internal fun BottomBar(
+             TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek, thicknessScale = look.seekThickness)
+         } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+             // Play (and skip) beside the seek bar when the times are beside it, as in the preview.
+-            inlinePlay()
++            // Their own row with the same slots and gap as the buttons below, so the two rows line up.
++            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ButtonSlotGap)) { inlinePlay() }
+             Text(left, color = Color.White, style = MaterialTheme.typography.labelLarge)
+             Box(Modifier.weight(1f)) { TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek, thicknessScale = look.seekThickness) }
+             Text(right, color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
+@@ -184,9 +185,11 @@ internal fun BottomBar(
+         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+             if (look.timeLayout == "ABOVE") inlinePlay()
+             if (look.buttonStyle == "ICONS") {
+-                CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks)
+-                CircleIconButton(Icons.Rounded.AspectRatio, c.resizeLabel, onClick = onResize)
+-                PlayerMenu(c, onSpeed)
++                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ButtonSlotGap)) {
++                    ButtonSlot { CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks) }
++                    ButtonSlot { CircleIconButton(Icons.Rounded.AspectRatio, c.resizeLabel, onClick = onResize) }
++                    ButtonSlot { PlayerMenu(c, onSpeed) }
++                }
+                 if (c.speed != 1f) Text("${c.speed}×", color = Color.White, style = MaterialTheme.typography.labelLarge)
+             } else {
+                 PillButton("Audio & subtitles", Icons.Rounded.Subtitles, onClick = onTracks)
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/ui/PlayerUi.kt b/app/src/main/java/io/github/aeradawn/riptide/ui/PlayerUi.kt
+index 35b751b..8118b3d 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/ui/PlayerUi.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/ui/PlayerUi.kt
+@@ -170,7 +170,8 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
+                 .fillMaxSize()
+                 .pointerInput(c.locked) {
+                     detectTapGestures(
+-                        onTap = { if (controls) controls = false else poke() },
++                        // An open side panel (tracks, speed, cast) closes first, as on Windows (P10).
++                        onTap = { if (panel != null) { panel = null; poke() } else if (controls) controls = false else poke() },
+                         onDoubleTap = { o ->
+                             if (c.locked || !prefs.doubleTapSeek) return@detectTapGestures
+                             val forward = o.x > size.width / 2
+@@ -277,9 +278,9 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
+                 onNext = { c.playNext(); poke() },
+                 inlinePlay = {
+                     if (!look.centerControls) {
+-                        if (look.skipButtons) CircleIconButton(replayIcon, "Back ${prefs.skipSeconds} seconds") { c.seekBy(-skipMs); poke() }
+-                        BarPlayButton(c.isPlaying, ended = c.playbackState == Player.STATE_ENDED) { c.togglePlay(); poke() }
+-                        if (look.skipButtons) CircleIconButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds") { c.seekBy(skipMs); poke() }
++                        if (look.skipButtons) ButtonSlot { CircleIconButton(replayIcon, "Back ${prefs.skipSeconds} seconds") { c.seekBy(-skipMs); poke() } }
++                        ButtonSlot { BarPlayButton(c.isPlaying, ended = c.playbackState == Player.STATE_ENDED) { c.togglePlay(); poke() } }
++                        if (look.skipButtons) ButtonSlot { CircleIconButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds") { c.seekBy(skipMs); poke() } }
+                     }
+                 },
+             )
+@@ -360,6 +361,10 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
+             }
+         }
+ 
++        if (Settings.current.skipIntro != "OFF" && c.inIntro(position) && !c.locked) {
++            SkipIntroButton(Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = if (showUi) 150.dp else 32.dp)) { c.skipIntro(); poke() }
++        }
++
+         // At the end, or as soon as the end credits start (when their time is known).
+         val atCredits = c.creditsReached && Settings.current.upNextAtCredits
+         if ((c.playbackState == Player.STATE_ENDED || atCredits) && c.next != null && Settings.current.autoPlayNext) {
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/ui/SubtitleStyle.kt b/app/src/main/java/io/github/aeradawn/riptide/ui/SubtitleStyle.kt
+index 5412a5c..9e84c2b 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/ui/SubtitleStyle.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/ui/SubtitleStyle.kt
+@@ -28,7 +28,32 @@ fun SubtitleView.applySubtitleSettings(prefs: AppSettings) {
+             android.graphics.Color.TRANSPARENT,
+             edge,
+             SubtitleColors.argb(prefs.subtitleEdgeColor, 1f, 0x000000),
+-            null,
++            // Bold only when asked: a bold typeface hid the subtitles' own bold (S5). Their
++            // italics and bold come through as spans either way (setApplyEmbeddedStyles).
++            if (prefs.subtitleBold) android.graphics.Typeface.DEFAULT_BOLD else null,
+         )
+     )
++    setEdgeWidth(prefs.subtitleEdgeWidth)
++}
++
++/**
++ * Edge thickness (S6). Media3 draws outlines and shadows 2 dp wide, fixed in each of its
++ * painters, with no setting for it; this sets them by reflection (names kept in
++ * proguard-rules.pro). The painters are made ahead, so none is made later at the fixed width.
++ * If Media3 changes, the edge simply stays at its normal width.
++ */
++@androidx.annotation.OptIn(UnstableApi::class)
++private fun SubtitleView.setEdgeWidth(scale: Float) {
++    runCatching {
++        val inner = SubtitleView::class.java.getDeclaredField("innerSubtitleView").apply { isAccessible = true }.get(this) ?: return
++        @Suppress("UNCHECKED_CAST")
++        val painters = inner.javaClass.getDeclaredField("painters").apply { isAccessible = true }.get(inner) as MutableList<Any?>
++        val painter = Class.forName("androidx.media3.ui.SubtitlePainter")
++        val make = painter.getDeclaredConstructor(android.content.Context::class.java).apply { isAccessible = true }
++        while (painters.size < 8) painters.add(make.newInstance(context))
++        val px = Math.round(2f * resources.displayMetrics.densityDpi / android.util.DisplayMetrics.DENSITY_DEFAULT) * scale.coerceIn(0.25f, 4f)
++        val fields = listOf("outlineWidth", "shadowRadius", "shadowOffset").map { painter.getDeclaredField(it).apply { isAccessible = true } }
++        for (p in painters) for (f in fields) f.setFloat(p, px)
++        invalidate()
++    }.onFailure { io.github.aeradawn.riptide.TorrentEngine.debug("PLAYER", "Subtitle edge thickness not applied: ${it.message}") }
+ }
+diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt
+index 504e8c3..fb6586a 100644
+--- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt
++++ b/desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt
+@@ -190,6 +190,22 @@ class PlayerController {
+     @Volatile private var released = false
+     private var pendingSeek: Long? = null
+     private var preferencesApplied = false
++    // Declared before the init block below: its loops read them.
++    private var openedHash = ""
++    private var openedIndex = 0
++    /** Set when VLC (re)opens the video: put the saved subtitle pick back once it plays. */
++    private var restorePending = false
++    /** The opening, when TheIntroDB knows it (P12); looked up once the length is known. */
++    var introMs by mutableStateOf<LongRange?>(null)
++        private set
++    private var introLooked = false
++    private var introSkipped = false
++    /** Audio/subtitle languages for this video (anime can have its own, S7). */
++    private var langs = Settings.current.languagesFor(false)
++    /** Subtitle files that came with the torrent (S3); VLC forgets them on each reopen. */
++    private var torrentSubs: List<TorrentSubFiles.SubFile> = emptyList()
++    private var torrentSubsLooked = false
++    private var torrentSubShown: TorrentSubFiles.SubFile? = null
+ 
+     val player = Facade()
+ 
+@@ -240,6 +256,7 @@ class PlayerController {
+                 tracksVersion++
+                 pendingSeek?.let { pos -> pendingSeek = null; vlc("seek $pos") { mp.controls().setTime(pos) } }
+                 applyPreferences()
++                if (restorePending) { restorePending = false; afterOpen() }
+             }
+             override fun paused(mediaPlayer: MediaPlayer) = ui { TorrentEngine.debug("PLAYER", "event: paused"); isPlaying = false }
+             override fun stopped(mediaPlayer: MediaPlayer) = ui { TorrentEngine.debug("PLAYER", "event: stopped"); isPlaying = false }
+@@ -266,6 +283,8 @@ class PlayerController {
+                     stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
+                     pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
+                 }
++                lookUpIntro()
++                autoSkipIntro(player.currentPosition)
+                 delay(1000)
+             }
+         }
+@@ -312,12 +331,20 @@ class PlayerController {
+ 
+     fun open(s: TorrentStream, hash: String, index: Int) {
+         stream = s
++        openedHash = hash
++        openedIndex = index
+         TestHooks.player = probe
+         error = null
+         stats = null
+         pieces = BooleanArray(0)
+         title = s.fileName
+         subtitle = null
++        introMs = null
++        introLooked = false
++        introSkipped = false
++        torrentSubs = emptyList()
++        torrentSubsLooked = false
++        torrentSubShown = null
+         playbackState = PState.BUFFERING
+         scope.launch {
+             // Database reads off the UI thread.
+@@ -326,6 +353,7 @@ class PlayerController {
+             if (stream !== s) return@launch // another video was opened meanwhile
+             video = v
+             media = m
++            langs = Settings.current.languagesFor(m?.anime == true)
+             title = m?.title ?: s.fileName
+             subtitle = v?.takeIf { it.episode != null }?.let { listOfNotNull(EpisodeGuide.label(it, m), it.episodeTitle).joinToString("  ·  ") }
+             next = v?.let { Library.nextAfter(it) }
+@@ -342,10 +370,12 @@ class PlayerController {
+         val s = stream ?: return
+         val p = Settings.current
+         val options = mutableListOf<String>()
+-        if (p.audioLanguage.isNotBlank()) options += ":audio-language=${p.audioLanguage.trim()}"
+-        if (p.subtitleLanguage.isNotBlank()) options += ":sub-language=${p.subtitleLanguage.trim()}"
++        val l = langs
++        if (l.audio.isNotBlank()) options += ":audio-language=${l.audio}"
++        if (l.subtitle.isNotBlank() && !(media?.anime == true && p.animeSubtitles == "OFF")) options += ":sub-language=${l.subtitle}"
+         if (ms > 0) options += ":start-time=${ms / 1000.0}"
+         playbackState = PState.BUFFERING
++        restorePending = true
+         val url = StreamServer.localUrlFor(s)
+         val vol = volume
+         TorrentEngine.note("PLAYER", "Opening ${s.fileName} at ${ms}ms ${options.joinToString(" ")}")
+@@ -364,7 +394,7 @@ class PlayerController {
+         resizeMode = when (p.defaultResize) { "ZOOM" -> "ZOOM"; "STRETCH" -> "STRETCH"; else -> "FIT" }
+         scope.launch {
+             delay(800) // tracks appear shortly after playback starts
+-            if (!p.subtitlesOn && p.subtitleLanguage.isBlank()) runCatching { mp.subpictures().setTrack(-1) }
++            if (!langs.subtitlesOn && (langs.subtitle.isBlank() || media?.anime == true && p.animeSubtitles == "OFF")) runCatching { mp.subpictures().setTrack(-1) }
+             tracksVersion++
+         }
+     }
+@@ -530,14 +560,111 @@ class PlayerController {
+     fun select(option: TrackOption) {
+         // On VLC's own thread: VLC can hold its lock for a while (e.g. while opening), which
+         // would freeze the window if called from it.
++        val (hash, index) = openedHash to openedIndex
+         vlc("select track ${option.id}") {
+-            if (option.type == TrackType.AUDIO) mp.audio().setTrack(option.id) else mp.subpictures().setTrack(option.id)
++            if (option.type == TrackType.AUDIO) mp.audio().setTrack(option.id) else {
++                mp.subpictures().setTrack(option.id)
++                // Saved per video (S1): reopening (stuck seek, unseekable stream) or leaving the player forgets it.
++                val list = mp.subpictures().trackDescriptions().filter { it.id() >= 0 }
++                val at = list.indexOfFirst { it.id() == option.id }
++                list.getOrNull(at)?.let { d -> SubtitlePicks.set(hash, index, SubtitlePicks.Pick(false, vlcLanguage(d.description()), d.description(), at)) }
++            }
+             ui { tracksVersion++ }
+         }
+     }
+ 
+     fun subtitlesOff() {
++        val (hash, index) = openedHash to openedIndex
+         vlc("subtitles off") { mp.subpictures().setTrack(-1); ui { tracksVersion++ } }
++        SubtitlePicks.set(hash, index, SubtitlePicks.Pick(true, null, null, -1))
++    }
++
++    /** VLC's language code from a description like "English - [eng]". */
++    private fun vlcLanguage(d: String?) = d?.let { Regex("\\[(.+?)]").find(it)?.groupValues?.get(1) }
++
++    private fun lookUpIntro() {
++        if (introLooked || Settings.current.skipIntro == "OFF") return
++        val dur = player.duration.takeIf { it > 0 } ?: return
++        val v = video ?: return
++        introLooked = true
++        val m = media
++        scope.launch { introMs = runCatching { Credits.introMs(m, v, dur) }.getOrNull() }
++    }
++
++    /** "Skip intro" shows while playback is inside the opening. */
++    fun inIntro(positionMs: Long): Boolean = introMs?.let { positionMs in it.first until it.last - 1_000 } == true
++
++    fun skipIntro() {
++        val end = introMs?.last ?: return
++        introSkipped = true
++        TorrentEngine.note("PLAYER", "Skipped the intro to ${end / 1000}s")
++        seekTo(end)
++    }
++
++    private fun autoSkipIntro(positionMs: Long) {
++        if (introSkipped || Settings.current.skipIntro != "AUTO" || !player.isPlaying) return
++        val r = introMs ?: return
++        if (inIntro(positionMs) && positionMs < r.first + 5_000) skipIntro()
++    }
++
++    /** After VLC (re)opens the video: the torrent's subtitle files (S3), then your saved pick (S1). */
++    private fun afterOpen() {
++        val s = stream ?: return
++        if (torrentSubs.isNotEmpty()) { attachTorrentSubs(); restoreSubtitlePick(); return }
++        if (torrentSubsLooked) { restoreSubtitlePick(); return }
++        torrentSubsLooked = true
++        val has = runCatching { TorrentSubFiles.inTorrent(s).isNotEmpty() }.getOrDefault(false)
++        if (!has) { restoreSubtitlePick(); return }
++        restoreSubtitlePick()
++        scope.launch {
++            val subs = runCatching { TorrentSubFiles.fetch(s) { } }.getOrDefault(emptyList())
++            if (stream !== s || subs.isEmpty() || released) return@launch
++            val lang = langs.subtitle.ifBlank { java.util.Locale.getDefault().language }
++            val tracks = withContext(Dispatchers.IO) { runCatching { mp.subpictures().trackDescriptions().filter { it.id() >= 0 } }.getOrDefault(emptyList()) }
++            val hasFull = tracks.any { TorrentSubFiles.sameLanguage(vlcLanguage(it.description()), lang) }
++            val best = TorrentSubFiles.best(subs, lang, Settings.current.preferAss)
++            // Shown when subtitles are on, you haven't picked one for this video, and the video has none in your language.
++            torrentSubShown = best?.takeIf { langs.subtitlesOn && !hasFull && SubtitlePicks.get(openedHash, openedIndex) == null }
++            torrentSubs = subs
++            TorrentEngine.note("PLAYER", "Attached ${subs.size} subtitle file(s) from the torrent" + (torrentSubShown?.let { "; showing ${it.label}" } ?: ""))
++            attachTorrentSubs()
++            if (torrentSubShown == null) restoreSubtitlePick() // a pick may be one of these files
++        }
++    }
++
++    private fun attachTorrentSubs() {
++        val subs = torrentSubs
++        val show = torrentSubShown
++        vlc("torrent subtitles") {
++            for (f in subs) {
++                val uri = "file:///" + f.file.absolutePath.replace('\\', '/')
++                mp.media().addSlave(uk.co.caprica.vlcj.media.MediaSlaveType.SUBTITLE, uri, f == show)
++            }
++            ui { tracksVersion++ }
++        }
++    }
++
++    private fun restoreSubtitlePick() {
++        val pick = SubtitlePicks.get(openedHash, openedIndex) ?: return
++        scope.launch {
++            // Tracks appear shortly after playback starts (and after applyPreferences' own wait).
++            repeat(10) {
++                delay(1000)
++                if (released) return@launch
++                val list = withContext(Dispatchers.IO) { runCatching { mp.subpictures().trackDescriptions().filter { it.id() >= 0 } }.getOrDefault(emptyList()) }
++                if (list.isEmpty() && !pick.off) return@repeat
++                vlc("restore subtitles") {
++                    if (pick.off) { mp.subpictures().setTrack(-1); ui { tracksVersion++ }; return@vlc }
++                    val at = SubtitlePicks.match(pick, list.map { SubtitlePicks.Track(vlcLanguage(it.description()), it.description()) }) ?: return@vlc
++                    if (mp.subpictures().track() != list[at].id()) {
++                        mp.subpictures().setTrack(list[at].id())
++                        TorrentEngine.note("PLAYER", "Putting back your subtitles (${list[at].description()})")
++                    }
++                    ui { tracksVersion++ }
++                }
++                return@launch
++            }
++        }
+     }
+ 
+     val subtitlesDisabled: Boolean get() = selectedSubtitleId() == null
+diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/player/Vlc.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/player/Vlc.kt
+index 1557415..c7e2553 100644
+--- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/player/Vlc.kt
++++ b/desktop/src/main/kotlin/io/github/aeradawn/riptide/player/Vlc.kt
+@@ -47,8 +47,9 @@ object Vlc {
+             "--network-caching=${(s.bufferSeconds.coerceIn(1, 30) * 1000).coerceAtMost(5000)}",
+             "--freetype-rel-fontsize=$rel",
+             "--freetype-color=$color",
+-            "--freetype-bold",
+         )
++        // Forcing bold on everything hid the subtitles' own bold (S5): only when asked for.
++        if (s.subtitleBold) list += "--freetype-bold"
+         if (s.subtitleBackground) {
+             list += listOf(
+                 "--freetype-background-opacity=${(s.subtitleBackgroundOpacity.coerceIn(0f, 1f) * 255).toInt()}",
+@@ -56,10 +57,14 @@ object Vlc {
+             )
+         }
+         val edgeColor = SubtitleColors.rgb(s.subtitleEdgeColor, 0)
++        // Edge thickness (S6): VLC's outline is 0-50 (normal 4), its shadow distance 0-1.
++        val w = s.subtitleEdgeWidth.coerceIn(0.25f, 4f)
++        val outline = (4 * w).toInt().coerceIn(1, 16)
++        val shadow = "%.2f".format(java.util.Locale.US, (0.06f * w).coerceIn(0.02f, 0.25f))
+         list += when (s.subtitleEdge) {
+             "NONE" -> listOf("--freetype-outline-thickness=0", "--freetype-shadow-opacity=0")
+-            "SHADOW", "RAISED", "DEPRESSED" -> listOf("--freetype-outline-thickness=0", "--freetype-shadow-opacity=200", "--freetype-shadow-color=$edgeColor", "--freetype-shadow-distance=0.06")
+-            else -> listOf("--freetype-outline-thickness=4", "--freetype-outline-color=$edgeColor", "--freetype-outline-opacity=255", "--freetype-shadow-opacity=0")
++            "SHADOW", "RAISED", "DEPRESSED" -> listOf("--freetype-outline-thickness=0", "--freetype-shadow-opacity=200", "--freetype-shadow-color=$edgeColor", "--freetype-shadow-distance=$shadow")
++            else -> listOf("--freetype-outline-thickness=$outline", "--freetype-outline-color=$edgeColor", "--freetype-outline-opacity=255", "--freetype-shadow-opacity=0")
+         }
+         if (!s.verboseLog) list += "--quiet"
+         if (forConverter) list += listOf("--sout-keep", "--no-sout-display")
+diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerControls.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerControls.kt
+index 397d57a..c509283 100644
+--- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerControls.kt
++++ b/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerControls.kt
+@@ -173,7 +173,8 @@ internal fun BottomBar(
+             TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek, thicknessScale = look.seekThickness)
+         } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+             // Play (and skip) beside the seek bar when the times are beside it, as in the preview.
+-            inlinePlay()
++            // Their own row with the same slots and gap as the buttons below, so the two rows line up.
++            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ButtonSlotGap)) { inlinePlay() }
+             Text(left, color = Color.White, style = MaterialTheme.typography.labelLarge)
+             Box(Modifier.weight(1f)) { TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek, thicknessScale = look.seekThickness) }
+             Text(right, color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
+@@ -181,9 +182,11 @@ internal fun BottomBar(
+         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+             if (look.timeLayout == "ABOVE") inlinePlay()
+             if (look.buttonStyle == "ICONS") {
+-                CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks)
+-                CircleIconButton(Icons.Rounded.AspectRatio, c.resizeLabel, onClick = onResize)
+-                PlayerMenu(c, onSpeed)
++                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ButtonSlotGap)) {
++                    ButtonSlot { CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks) }
++                    ButtonSlot { CircleIconButton(Icons.Rounded.AspectRatio, c.resizeLabel, onClick = onResize) }
++                    ButtonSlot { PlayerMenu(c, onSpeed) }
++                }
+                 if (c.speed != 1f) Text("${c.speed}×", color = Color.White, style = MaterialTheme.typography.labelLarge)
+             } else {
+                 PillButton("Audio & subtitles", Icons.Rounded.Subtitles, onClick = onTracks)
+diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerUi.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerUi.kt
+index d2a1ec4..0e52906 100644
+--- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerUi.kt
++++ b/desktop/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerUi.kt
+@@ -251,9 +251,9 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
+                 onNext = { c.playNext(); poke() },
+                 inlinePlay = {
+                     if (!look.centerControls) {
+-                        if (look.skipButtons) CircleIconButton(replayIcon, "Back ${prefs.skipSeconds} seconds") { c.seekBy(-skipMs); poke() }
+-                        BarPlayButton(c.isPlaying, ended = c.playbackState == PState.ENDED) { c.togglePlay(); poke() }
+-                        if (look.skipButtons) CircleIconButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds") { c.seekBy(skipMs); poke() }
++                        if (look.skipButtons) ButtonSlot { CircleIconButton(replayIcon, "Back ${prefs.skipSeconds} seconds") { c.seekBy(-skipMs); poke() } }
++                        ButtonSlot { BarPlayButton(c.isPlaying, ended = c.playbackState == PState.ENDED) { c.togglePlay(); poke() } }
++                        if (look.skipButtons) ButtonSlot { CircleIconButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds") { c.seekBy(skipMs); poke() } }
+                     }
+                 },
+             )
+@@ -334,6 +334,10 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
+             }
+         }
+ 
++        if (Settings.current.skipIntro != "OFF" && c.inIntro(position)) {
++            SkipIntroButton(Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = if (showUi) 150.dp else 32.dp)) { c.skipIntro(); poke() }
++        }
++
+         if (c.playbackState == PState.ENDED && c.next != null && Settings.current.autoPlayNext) {
+             UpNext(c, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(24.dp))
+         }
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/Credits.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/Credits.kt
+index 4629f08..130349d 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/Credits.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/Credits.kt
+@@ -10,15 +10,19 @@ import java.net.URL
+ /**
+  * When the end credits start, from TheIntroDB (theintrodb.org): a free, community-built
+  * database of intro / recap / credits timestamps for shows and films, readable without an
+- * account. Used to mark a video watched once its credits begin, and to offer the next
+- * episode right there. Answers are cached on the device (including "not known").
++ * account. Used to mark a video watched once its credits begin, to offer the next episode
++ * right there, and to skip the intro. Answers are cached on the device (including "not known").
+  */
+ object Credits {
+     private const val API = "https://api.theintrodb.org/v4/media"
+-    /** Cached results: key → credits start in ms, or -1 when the database has none. */
+-    private val cache = java.util.concurrent.ConcurrentHashMap<String, Long>()
++
++    /** What TheIntroDB knows for one video; -1 = it has nothing for that part. */
++    private data class Times(val credits: Long, val introStart: Long, val introEnd: Long)
++
++    /** Cached results by video. The old credits-only cache (credits-cache.json) is left unread. */
++    private val cache = java.util.concurrent.ConcurrentHashMap<String, Times>()
+     @Volatile private var loaded = false
+-    private val file get() = File(TorrentEngine.saveDir.absoluteFile.parentFile ?: TorrentEngine.saveDir, "credits-cache.json")
++    private val file get() = File(TorrentEngine.saveDir.absoluteFile.parentFile ?: TorrentEngine.saveDir, "introdb-cache.json")
+ 
+     private fun key(m: MediaEntity, v: VideoEntity) = "${m.tmdbId ?: m.imdbId}:${v.season ?: 0}:${v.episode ?: 0}"
+ 
+@@ -26,19 +30,39 @@ object Credits {
+         if (loaded) return
+         synchronized(this) {
+             if (loaded) return
+-            runCatching { val j = JSONObject(file.readText()); j.keys().forEach { cache[it] = j.getLong(it) } }
++            runCatching {
++                val j = JSONObject(file.readText())
++                j.keys().forEach { k -> j.optJSONObject(k)?.let { cache[k] = Times(it.optLong("c", -1), it.optLong("is", -1), it.optLong("ie", -1)) } }
++            }
+             loaded = true
+         }
+     }
+ 
+-    private fun save() = runCatching { file.writeText(JSONObject(cache as Map<*, *>).toString()) }
++    private fun save() = runCatching {
++        val j = JSONObject()
++        cache.forEach { (k, t) -> j.put(k, JSONObject().put("c", t.credits).put("is", t.introStart).put("ie", t.introEnd)) }
++        SafeFiles.write(file, j.toString())
++    }
+ 
+     /** Credits start in ms for [v], or null when unknown. [durationMs] picks the right cut of a film. */
+-    suspend fun startMs(m: MediaEntity?, v: VideoEntity?, durationMs: Long): Long? = withContext(Dispatchers.IO) {
++    suspend fun startMs(m: MediaEntity?, v: VideoEntity?, durationMs: Long): Long? =
++        times(m, v, durationMs)?.credits?.takeIf { it > 0 }?.let { creditsPlausible(it, durationMs) }
++
++    /** The opening (intro) as start..end in ms, or null when unknown (P12: Skip intro). */
++    suspend fun introMs(m: MediaEntity?, v: VideoEntity?, durationMs: Long): LongRange? {
++        val t = times(m, v, durationMs) ?: return null
++        if (t.introEnd <= 0 || t.introEnd <= t.introStart) return null
++        val start = t.introStart.coerceAtLeast(0)
++        // An intro ending past the middle is a bad entry or a different cut.
++        if (durationMs > 0 && t.introEnd > durationMs / 2) return null
++        return start..t.introEnd
++    }
++
++    private suspend fun times(m: MediaEntity?, v: VideoEntity?, durationMs: Long): Times? = withContext(Dispatchers.IO) {
+         if (m == null || v == null || (m.tmdbId == null && m.imdbId == null)) return@withContext null
+         load()
+         val k = key(m, v)
+-        cache[k]?.let { return@withContext it.takeIf { ms -> ms > 0 }?.let { ms -> plausible(ms, durationMs) } }
++        cache[k]?.let { return@withContext it }
+         val q = buildList {
+             if (m.tmdbId != null) add("tmdb_id=${m.tmdbId}") else add("imdb_id=${m.imdbId}")
+             if (v.episode != null) { add("season=${v.season ?: 1}"); add("episode=${v.episode}") }
+@@ -51,18 +75,8 @@ object Credits {
+                 c.setRequestProperty("User-Agent", "Riptide")
+                 c.setRequestProperty("Accept", "application/json")
+                 when (c.responseCode) {
+-                    200 -> {
+-                        val j = JSONObject(c.inputStream.bufferedReader().readText())
+-                        val arr = j.optJSONArray("credits")
+-                        // The earliest valid credits segment (start set; 0/0 means "no credits").
+-                        (0 until (arr?.length() ?: 0)).mapNotNull { i ->
+-                            val s = arr!!.optJSONObject(i) ?: return@mapNotNull null
+-                            val start = if (s.isNull("start_ms")) null else s.optLong("start_ms")
+-                            val end = if (s.isNull("end_ms")) null else s.optLong("end_ms")
+-                            start?.takeIf { it > 0 && (end == null || end > it) }
+-                        }.minOrNull() ?: -1L
+-                    }
+-                    404 -> -1L
++                    200 -> parse(JSONObject(c.inputStream.bufferedReader().readText()))
++                    404 -> Times(-1, -1, -1)
+                     else -> null // rate-limited or down: ask again next time
+                 }
+             } finally { c.disconnect() }
+@@ -70,12 +84,39 @@ object Credits {
+         if (result != null) {
+             cache[k] = result
+             save()
+-            TorrentEngine.note("PLAYER", if (result > 0) "Credits start at ${result / 60_000}:${"%02d".format(result / 1000 % 60)} (TheIntroDB)" else "TheIntroDB has no credits time for this video")
++            fun t(ms: Long) = "${ms / 60_000}:${"%02d".format(ms / 1000 % 60)}"
++            TorrentEngine.note("PLAYER", listOf(
++                if (result.credits > 0) "credits start at ${t(result.credits)}" else "no credits time",
++                if (result.introEnd > 0) "intro ${t(result.introStart.coerceAtLeast(0))}–${t(result.introEnd)}" else "no intro time",
++            ).joinToString(", ", prefix = "TheIntroDB: ") + if (durationMs > 0) " (video ${t(durationMs)})" else "")
+         }
+-        result?.takeIf { it > 0 }?.let { plausible(it, durationMs) }
++        result
+     }
+ 
+-    /** Ignore times that can't be right for this file (a different cut, or a bad entry). */
+-    private fun plausible(ms: Long, durationMs: Long): Long? =
+-        if (durationMs <= 0) ms else ms.takeIf { it in (durationMs / 2) until durationMs }
++    /** Segments are {start_ms, end_ms}; an intro's null start means "from the beginning", 0/0 means none. */
++    private fun parse(j: JSONObject): Times {
++        fun segs(name: String) = j.optJSONArray(name).let { a ->
++            (0 until (a?.length() ?: 0)).mapNotNull { i ->
++                val s = a!!.optJSONObject(i) ?: return@mapNotNull null
++                (if (s.isNull("start_ms")) null else s.optLong("start_ms")) to (if (s.isNull("end_ms")) null else s.optLong("end_ms"))
++            }
++        }
++        // The earliest valid credits segment (start set; 0/0 means "no credits").
++        val credits = segs("credits").mapNotNull { (start, end) -> start?.takeIf { it > 0 && (end == null || end > it) } }.minOrNull() ?: -1L
++        // The first intro with an end.
++        val intro = segs("intro").filter { (start, end) -> end != null && end > (start ?: 0) }.minByOrNull { it.first ?: 0 }
++        return Times(credits, intro?.first ?: if (intro != null) 0L else -1L, intro?.second ?: -1L)
++    }
++
++    /**
++     * Ignore credits times that can't be right for this file (a different cut, or a bad entry).
++     * End credits sit in the last 15 % of a video (8 minutes for short episodes); half the video
++     * let a wrong entry put the up-next countdown 15 minutes before the end (P6).
++     */
++    fun creditsPlausible(ms: Long, durationMs: Long): Long? {
++        if (durationMs <= 0) return ms
++        val window = maxOf(durationMs * 15 / 100, 8 * 60_000L)
++        return ms.takeIf { it in (durationMs - window).coerceAtLeast(durationMs / 2) until durationMs }
++            ?: run { TorrentEngine.debug("PLAYER", "Ignoring credits time ${ms / 1000}s for a ${durationMs / 1000}s video"); null }
++    }
+ }
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt
+index 0b6d5be..ac5365e 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt
+@@ -116,6 +116,8 @@ data class AppSettings(
+     val upNextSeconds: Int = 5,
+     /** Offer the next episode as soon as the end credits start (when their time is known). */
+     val upNextAtCredits: Boolean = true,
++    /** The opening (times from TheIntroDB): OFF, BUTTON (a "Skip intro" button) or AUTO. */
++    val skipIntro: String = "BUTTON",
+     /** ALWAYS or NEVER resume from the last position. */
+     val resumeMode: String = "ALWAYS",
+     val skipSeconds: Int = 10,
+@@ -159,6 +161,16 @@ data class AppSettings(
+     /** NONE, OUTLINE, SHADOW, RAISED or DEPRESSED. */
+     val subtitleEdge: String = "OUTLINE",
+     val subtitleEdgeColor: String = "#000000",
++    /** Edge thickness, 1 = normal (S6). */
++    val subtitleEdgeWidth: Float = 1f,
++    /** All subtitle text bold. Off, so bold and italic in the subtitles themselves show (S5). */
++    val subtitleBold: Boolean = false,
++    /** Among subtitles in your language, pick styled ASS/SSA ones (anime/fansubs) first (S4). */
++    val preferAss: Boolean = true,
++    /** Anime only (S7): audio and subtitle language ("" = as for other videos); subtitles SAME, ON or OFF. */
++    val animeAudioLanguage: String = "",
++    val animeSubtitleLanguage: String = "",
++    val animeSubtitles: String = "SAME",
+ 
+     // ---- Streaming engine ----
+     val readaheadMb: Int = 16,
+@@ -212,6 +224,17 @@ data class AppSettings(
+     /** First-run setup finished or skipped (saved settings from before it existed count as done). */
+     val setupDone: Boolean = false,
+ ) {
++    /** Audio/subtitle choices for one video: anime can have its own (S7). */
++    data class Languages(val audio: String, val subtitle: String, val subtitlesOn: Boolean)
++
++    fun languagesFor(anime: Boolean): Languages =
++        if (!anime) Languages(audioLanguage.trim(), subtitleLanguage.trim(), subtitlesOn)
++        else Languages(
++            animeAudioLanguage.trim().ifBlank { audioLanguage.trim() },
++            animeSubtitleLanguage.trim().ifBlank { subtitleLanguage.trim() },
++            when (animeSubtitles) { "ON" -> true; "OFF" -> false; else -> subtitlesOn },
++        )
++
+     val storageLimitBytes: Long get() = storageLimitGb.toLong() * 1024 * 1024 * 1024
+     val dhtOn get() = enableDht && !privateOnlyMode
+     val lsdOn get() = enableLsd && !privateOnlyMode
+@@ -315,7 +338,7 @@ data class AppSettings(
+         put("partialPieces", partialPieces); put("styledAss", styledAss); put("blockRequests", blockRequests); put("resumeData", resumeData); put("keepMagnetPeers", keepMagnetPeers); put("webPeers", webPeers); put("rememberPeers", rememberPeers); put("prepareAhead", prepareAhead); put("prepareCount", prepareCount)
+         put("combinedLibrary", combinedLibrary)
+         put("animeCategory", animeCategory); put("animeJapaneseTitle", animeJapaneseTitle)
+-        put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("upNextAtCredits", upNextAtCredits); put("resumeMode", resumeMode)
++        put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("upNextAtCredits", upNextAtCredits); put("skipIntro", skipIntro); put("resumeMode", resumeMode)
+         put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize)
+         put("orientation", orientation); put("gestureBrightness", gestureBrightness); put("gestureVolume", gestureVolume)
+         put("doubleTapSeek", doubleTapSeek); put("controlsTimeoutSec", controlsTimeoutSec)
+@@ -327,6 +350,8 @@ data class AppSettings(
+         put("subtitleScale", subtitleScale.toDouble()); put("subtitleBackground", subtitleBackground); put("subtitleColor", subtitleColor)
+         put("subtitleBackgroundColor", subtitleBackgroundColor); put("subtitleBackgroundOpacity", subtitleBackgroundOpacity.toDouble())
+         put("subtitleEdge", subtitleEdge); put("subtitleEdgeColor", subtitleEdgeColor)
++        put("subtitleEdgeWidth", subtitleEdgeWidth.toDouble()); put("subtitleBold", subtitleBold); put("preferAss", preferAss)
++        put("animeAudioLanguage", animeAudioLanguage); put("animeSubtitleLanguage", animeSubtitleLanguage); put("animeSubtitles", animeSubtitles)
+         put("readaheadMb", readaheadMb); put("sequential", sequential); put("prioritizeEdges", prioritizeEdges)
+         put("maxConnections", maxConnections); put("maxConnectionsPerTorrent", maxConnectionsPerTorrent)
+         put("uploadLimitKBps", uploadLimitKBps); put("downloadLimitKBps", downloadLimitKBps); put("wifiOnly", wifiOnly)
+@@ -405,6 +430,7 @@ data class AppSettings(
+                 autoPlayNext = j.optBoolean("autoPlayNext", d.autoPlayNext),
+                 upNextSeconds = j.optInt("upNextSeconds", d.upNextSeconds),
+                 upNextAtCredits = j.optBoolean("upNextAtCredits", d.upNextAtCredits),
++                skipIntro = j.optString("skipIntro", d.skipIntro).takeIf { it in setOf("OFF", "BUTTON", "AUTO") } ?: d.skipIntro,
+                 resumeMode = j.optString("resumeMode", d.resumeMode),
+                 skipSeconds = j.optInt("skipSeconds", d.skipSeconds),
+                 defaultSpeed = j.optDouble("defaultSpeed", d.defaultSpeed.toDouble()).toFloat(),
+@@ -435,6 +461,12 @@ data class AppSettings(
+                 subtitleBackgroundOpacity = j.optDouble("subtitleBackgroundOpacity", d.subtitleBackgroundOpacity.toDouble()).toFloat(),
+                 subtitleEdge = j.optString("subtitleEdge", d.subtitleEdge),
+                 subtitleEdgeColor = j.optString("subtitleEdgeColor", d.subtitleEdgeColor),
++                subtitleEdgeWidth = j.optDouble("subtitleEdgeWidth", d.subtitleEdgeWidth.toDouble()).toFloat().coerceIn(0.25f, 4f),
++                subtitleBold = j.optBoolean("subtitleBold", d.subtitleBold),
++                preferAss = j.optBoolean("preferAss", d.preferAss),
++                animeAudioLanguage = j.optString("animeAudioLanguage", d.animeAudioLanguage),
++                animeSubtitleLanguage = j.optString("animeSubtitleLanguage", d.animeSubtitleLanguage),
++                animeSubtitles = j.optString("animeSubtitles", d.animeSubtitles).takeIf { it in setOf("SAME", "ON", "OFF") } ?: d.animeSubtitles,
+                 readaheadMb = j.optInt("readaheadMb", d.readaheadMb),
+                 sequential = j.optBoolean("sequential", d.sequential),
+                 prioritizeEdges = j.optBoolean("prioritizeEdges", d.prioritizeEdges),
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/SubtitlePicks.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/SubtitlePicks.kt
+new file mode 100644
+index 0000000..0d06916
+--- /dev/null
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/SubtitlePicks.kt
+@@ -0,0 +1,73 @@
++package io.github.aeradawn.riptide
++
++import org.json.JSONObject
++import java.io.File
++
++/**
++ * The subtitle track you picked for each video ("hash:fileIndex"), so it comes back after the
++ * player reloads the video (index fetch, bad-read reload, added subtitles), after switching apps,
++ * and when the video is opened again. Players forget a pick whenever the tracks are rebuilt.
++ */
++object SubtitlePicks {
++    /** [off]: subtitles switched off. Otherwise the track's language and label, and its place among the text tracks. */
++    data class Pick(val off: Boolean, val language: String?, val label: String?, val ordinal: Int)
++
++    /** A text track as the player lists it. */
++    data class Track(val language: String?, val label: String?)
++
++    private const val MAX = 500
++    private val picks = LinkedHashMap<String, Pick>()
++    @Volatile private var loaded = false
++    internal var file: () -> File = { File(Platform.dataDir, "subtitle-picks.json") }
++
++    private fun ensure() {
++        if (loaded) return
++        synchronized(this) {
++            if (loaded) return
++            runCatching {
++                val f = SafeFiles.readable(file()) ?: return@runCatching
++                val o = JSONObject(f.readText())
++                for (k in o.keys()) {
++                    val p = o.getJSONObject(k)
++                    picks[k] = Pick(p.optBoolean("off"), p.optString("lang").ifEmpty { null }, p.optString("label").ifEmpty { null }, p.optInt("ordinal", -1))
++                }
++            }
++            loaded = true
++        }
++    }
++
++    private fun save() {
++        val o = JSONObject()
++        synchronized(this) {
++            picks.forEach { (k, p) ->
++                o.put(k, JSONObject().put("off", p.off).put("lang", p.language ?: "").put("label", p.label ?: "").put("ordinal", p.ordinal))
++            }
++        }
++        runCatching { SafeFiles.write(file(), o.toString()) }
++    }
++
++    fun get(hash: String, index: Int): Pick? { ensure(); return synchronized(this) { picks["$hash:$index"] } }
++
++    fun set(hash: String, index: Int, pick: Pick) {
++        if (hash.isEmpty()) return
++        ensure()
++        synchronized(this) {
++            val k = "$hash:$index"
++            if (picks[k] == pick) return
++            picks.remove(k)
++            picks[k] = pick // newest last, so the oldest go first
++            while (picks.size > MAX) picks.remove(picks.keys.first())
++        }
++        save()
++    }
++
++    /** Which of [tracks] the pick means: same label and language, then same label, then same place and language. */
++    fun match(pick: Pick, tracks: List<Track>): Int? {
++        if (pick.off) return null
++        fun same(a: String?, b: String?) = a.orEmpty().equals(b.orEmpty(), ignoreCase = true)
++        tracks.indexOfFirst { pick.label != null && same(it.label, pick.label) && same(it.language, pick.language) }.takeIf { it >= 0 }?.let { return it }
++        tracks.indexOfFirst { pick.label != null && same(it.label, pick.label) }.takeIf { it >= 0 }?.let { return it }
++        if (pick.ordinal in tracks.indices && same(tracks[pick.ordinal].language, pick.language)) return pick.ordinal
++        return tracks.indexOfFirst { pick.language != null && same(it.language, pick.language) }.takeIf { it >= 0 }
++    }
++}
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStream.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStream.kt
+index 2538b21..6954b84 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStream.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStream.kt
+@@ -713,6 +713,8 @@ class TorrentStream(
+         private val expectRunner = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "stream-expect").apply { isDaemon = true } }
+         private const val HEAD_BYTES = 6L * 1024 * 1024
+         private const val TAIL_BYTES = 2L * 1024 * 1024
++        /** How long the first read waits for an MKV's index before playing without it (P5). */
++        private const val INDEX_FIRST_WAIT_MS = 3_000L
+     }
+ 
+     private var cuesDecided = false
+@@ -753,6 +755,20 @@ class TorrentStream(
+             return null
+         }
+         indexAt = found.second
++        // Index first (P5): its exact bytes are small, so ask for them now and give them a
++        // moment. Arrived → the player gets the real index from the start, and a later seek or
++        // cast doesn't need a reload (which stuttered). Not yet → play without it, as before;
++        // the fetch carries on, so revealing it later is quick.
++        if (exactRanges) {
++            fetchIndex()
++            val until = System.currentTimeMillis() + INDEX_FIRST_WAIT_MS
++            while (!released && System.currentTimeMillis() < until && !(indexRange != null && indexReady())) Thread.sleep(50)
++            if (!released && indexRange != null && indexReady()) {
++                indexHidden = false
++                TorrentEngine.debug("STREAM") { "$fileName: seek index fetched before playing (byte $indexAt)" }
++                return MkvCues.patchFor(file, isComplete())
++            }
++        }
+         TorrentEngine.debug("STREAM") { "$fileName: playing without the seek index for now (it's at byte $indexAt, piece ${pieceAt(indexAt)}); fetched once playing is steady" }
+         return found.first
+     }
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentSubFiles.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentSubFiles.kt
+new file mode 100644
+index 0000000..fe4ad25
+--- /dev/null
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentSubFiles.kt
+@@ -0,0 +1,141 @@
++package io.github.aeradawn.riptide
++
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.withContext
++import org.libtorrent4j.Priority
++import java.io.File
++import java.util.Locale
++
++/**
++ * Subtitle and font files that come with a torrent, next to its videos: which belong to a
++ * video, and fetching them (they're tiny). Shared by both players (S3); each attaches them its
++ * own way (Android: ExternalSubtitles, Windows: VLC).
++ */
++object TorrentSubFiles {
++    data class SubFile(val file: File, val label: String, val language: String?)
++
++    private val EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "ttml", "dfxp")
++
++    fun isSubtitle(name: String) = name.substringAfterLast('.', "").lowercase() in EXTENSIONS
++
++    private val EPISODE = Regex("(?i)s(\\d{1,2})[ ._-]?e(\\d{1,3})")
++
++    /** Subtitle files in the torrent that belong to [stream]'s video, best matches first. */
++    fun inTorrent(stream: TorrentStream): List<Pair<Int, String>> {
++        val ti = TorrentEngine.infoOf(stream.infoHash) ?: return emptyList()
++        val fs = ti.files()
++        val videoPath = fs.filePath(stream.fileIndex)
++        val stem = File(videoPath).nameWithoutExtension.lowercase()
++        val episode = EPISODE.find(stem)?.let { it.groupValues[1].toInt() to it.groupValues[2].toInt() }
++        val videoCount = (0 until fs.numFiles()).count { fs.fileName(it).substringAfterLast('.').lowercase() in setOf("mkv", "mp4", "avi", "m4v", "webm", "mov", "ts") }
++        return (0 until fs.numFiles()).mapNotNull { i ->
++            val path = fs.filePath(i)
++            if (!isSubtitle(path)) return@mapNotNull null
++            val p = path.lowercase()
++            val score = when {
++                File(p).name.startsWith(stem) -> 3
++                File(p).parentFile?.name == stem -> 3
++                episode != null && EPISODE.find(File(p).name + " " + (File(p).parentFile?.name ?: ""))?.let { m ->
++                    m.groupValues[1].toInt() to m.groupValues[2].toInt()
++                } == episode -> 2
++                videoCount == 1 -> 1
++                else -> 0
++            }
++            if (score == 0) null else Triple(i, path, score)
++        }.sortedByDescending { it.third }.map { it.first to it.second }
++    }
++
++    /** Download (they're tiny) and return the torrent's subtitle files for this video. */
++    suspend fun fetch(stream: TorrentStream, onStatus: (String) -> Unit): List<SubFile> = withContext(Dispatchers.IO) {
++        val found = inTorrent(stream)
++        if (found.isEmpty()) return@withContext emptyList()
++        val dir = TorrentEngine.torrentDir(stream.infoHash)
++        val ti = TorrentEngine.infoOf(stream.infoHash)!!
++        val missing = found.filter { (i, path) -> File(dir, path).length() != ti.files().fileSize(i) }
++        if (missing.isNotEmpty()) {
++            onStatus("Downloading ${missing.size} subtitle file${if (missing.size == 1) "" else "s"} from the torrent…")
++            TorrentEngine.prioritize(stream.infoHash, missing.map { it.first }, Priority.TOP_PRIORITY)
++            val deadline = System.currentTimeMillis() + 90_000
++            while (System.currentTimeMillis() < deadline &&
++                missing.any { (i, path) -> File(dir, path).length() != ti.files().fileSize(i) || !TorrentEngine.fileComplete(stream.infoHash, i) }) delay(1000)
++        }
++        val ready = found.filter { (i, path) -> TorrentEngine.fileComplete(stream.infoHash, i) && File(dir, path).isFile }
++        TorrentEngine.note("PLAYER", "Subtitle files in the torrent for this video: ${found.size}, ready: ${ready.size}")
++        ready.map { (_, path) ->
++            val name = File(path).name
++            val folder = File(path).parentFile?.name
++            val label = if (folder != null && folder.equals("subs", true).not() && name.length < 12) "$folder/$name" else name.substringBeforeLast('.')
++            SubFile(File(dir, path), label, languageOf(name))
++        }
++    }
++
++    fun isAss(path: String) = path.substringAfterLast('.').lowercase() in setOf("ass", "ssa")
++
++    /** Same language, whether written as "en", "eng" or "English". */
++    fun sameLanguage(a: String?, b: String?): Boolean {
++        if (a.isNullOrBlank() || b.isNullOrBlank()) return false
++        fun iso3(x: String) = x.lowercase().substringBefore('-').let { t ->
++            runCatching { Locale(t).isO3Language }.getOrNull()?.takeIf { it.isNotEmpty() }
++                ?: Locale.getISOLanguages().firstOrNull { Locale(it).getDisplayLanguage(Locale.ENGLISH).equals(t, true) }?.let { Locale(it).isO3Language }
++                ?: t
++        }
++        return iso3(a) == iso3(b)
++    }
++
++    /** The best of [subs] for [lang]: same language (else unknown), ASS first when [preferAss]. */
++    fun best(subs: List<SubFile>, lang: String, preferAss: Boolean): SubFile? {
++        val same = subs.filter { sameLanguage(it.language, lang) }.ifEmpty { subs.filter { it.language == null } }
++        return if (preferAss) same.firstOrNull { isAss(it.file.name) } ?: same.firstOrNull() else same.firstOrNull()
++    }
++
++    private val FONT_EXTENSIONS = setOf("ttf", "otf", "ttc")
++    private const val FONTS_MAX_BYTES = 80L * 1024 * 1024
++
++    /** Font files in the torrent (fansub releases ship them in a "Fonts" folder), up to 80 MB in all. */
++    private fun fontsInTorrent(stream: TorrentStream): List<Pair<Int, String>> {
++        val fs = TorrentEngine.infoOf(stream.infoHash)?.files() ?: return emptyList()
++        var total = 0L
++        return (0 until fs.numFiles()).filter { fs.filePath(it).substringAfterLast('.').lowercase() in FONT_EXTENSIONS }
++            .sortedBy { fs.fileSize(it) }
++            .takeWhile { total += fs.fileSize(it); total <= FONTS_MAX_BYTES }
++            .map { it to fs.filePath(it) }
++    }
++
++    /**
++     * The torrent's font files that are on disk; with [download], fetches the missing ones first
++     * (at most 60 s). Only worth it when ASS subtitles are shown.
++     */
++    suspend fun fonts(stream: TorrentStream, download: Boolean): List<File> = withContext(Dispatchers.IO) {
++        val found = runCatching { fontsInTorrent(stream) }.getOrDefault(emptyList())
++        if (found.isEmpty()) return@withContext emptyList()
++        val dir = TorrentEngine.torrentDir(stream.infoHash)
++        fun done(i: Int) = runCatching { TorrentEngine.fileComplete(stream.infoHash, i) }.getOrDefault(false)
++        val missing = found.filter { (i, _) -> !done(i) }
++        if (download && missing.isNotEmpty()) {
++            TorrentEngine.prioritize(stream.infoHash, missing.map { it.first }, Priority.TOP_PRIORITY)
++            val deadline = System.currentTimeMillis() + 60_000
++            while (System.currentTimeMillis() < deadline && missing.any { (i, _) -> !done(i) }) delay(1000)
++        }
++        val ready = found.filter { (i, path) -> done(i) && File(dir, path).isFile }.map { (_, path) -> File(dir, path) }
++        TorrentEngine.note("PLAYER", "Fonts in the torrent: ${found.size}, ready: ${ready.size}")
++        ready
++    }
++
++    /** Guess a language from names like "2_English.srt" or "Show.S01E01.eng.srt". */
++    fun languageOf(name: String): String? {
++        val iso = Locale.getISOLanguages()
++        val byIso3 = iso.associateBy { runCatching { Locale(it).isO3Language }.getOrDefault("") }
++        val byName = iso.associateBy { Locale(it).getDisplayLanguage(Locale.ENGLISH).lowercase() }
++        val tokens = name.lowercase().substringBeforeLast('.').split(Regex("[^a-z]+")).filter { it.isNotBlank() }.reversed()
++        for (t in tokens) {
++            when {
++                t.length >= 4 -> byName[t]?.let { return it }
++                t.length == 3 -> byIso3[t]?.let { return it }
++                t.length == 2 && t in iso && tokens.size > 1 -> return t
++            }
++        }
++        return null
++    }
++
++}
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Buttons.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Buttons.kt
+index 3086f4d..bee66f7 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Buttons.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Buttons.kt
+@@ -30,6 +30,35 @@ import androidx.compose.ui.unit.dp
+ 
+ // The app's buttons: round icon, back, gradient (primary) and ghost (secondary).
+ 
++/**
++ * The player's round buttons each sit in a slot this wide, so a row beside the seek bar
++ * (back, play, forward) lines up with the row under it (subtitles, aspect, more): the play
++ * button is a little bigger than the others.
++ */
++@Composable
++fun ButtonSlot(content: @Composable () -> Unit) = Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) { content() }
++
++/** Space between slotted player buttons (same in both rows). */
++val ButtonSlotGap = 10.dp
++
++/** "Skip intro" over the video while the opening plays (P12). */
++@Composable
++fun SkipIntroButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
++    Row(
++        modifier
++            .clip(RoundedCornerShape(50))
++            .background(Color.Black.copy(alpha = 0.6f))
++            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(50))
++            .bouncyClickable(onClick = onClick)
++            .padding(horizontal = 18.dp, vertical = 11.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Icon(androidx.compose.material.icons.Icons.Rounded.SkipNext, null, tint = Color.White, modifier = Modifier.size(20.dp))
++        Spacer(Modifier.width(8.dp))
++        Text("Skip intro", color = Color.White, style = MaterialTheme.typography.labelLarge)
++    }
++}
++
+ @Composable
+ fun CircleIconButton(icon: ImageVector, contentDescription: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+     Box(
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SeekBars.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SeekBars.kt
+index aeb6e06..3d0c2ec 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SeekBars.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SeekBars.kt
+@@ -61,18 +61,25 @@ fun DrawScope.drawSeekBar(
+     val played = Brush.horizontalGradient(listOf(Palette.Coral, Palette.Violet), startX = 0f, endX = w)
+     val x = w * fraction
+ 
+-    fun background(alpha: Float = 1f) {
+-        drawRoundRect(fg.copy(alpha = 0.16f * alpha), Offset(0f, y - r), Size(w, t), radius)
++    /** Track, pieces and buffered part, from [from] (px) to the end. */
++    fun background(alpha: Float = 1f, from: Float = 0f) {
++        if (from >= w) return
++        drawRoundRect(fg.copy(alpha = 0.16f * alpha), Offset(from, y - r), Size(w - from, t), radius)
+         if (pieces.isNotEmpty()) {
+             val seg = w / pieces.size
+-            pieces.forEachIndexed { i, have -> if (have) drawRect(Palette.Sky.copy(alpha = 0.38f * alpha), Offset(i * seg, y - r), Size(seg + 0.6f, t)) }
++            pieces.forEachIndexed { i, have ->
++                val px = i * seg
++                if (have && px + seg > from) drawRect(Palette.Sky.copy(alpha = 0.38f * alpha), Offset(maxOf(px, from), y - r), Size(px + seg + 0.6f - maxOf(px, from), t))
++            }
+         }
+-        drawRoundRect(fg.copy(alpha = 0.38f * alpha), Offset(0f, y - r), Size(w * bufferedFraction, t), radius)
++        val bx = w * bufferedFraction
++        if (bx > from) drawRoundRect(fg.copy(alpha = 0.38f * alpha), Offset(from, y - r), Size(bx - from, t), radius)
+     }
+ 
+     when (style) {
+         "WAVE" -> {
+-            background()
++            // Only the wave shows the played part: the bar starts after it (P11).
++            background(from = x + t)
+             // The played part is a travelling wave; it flattens while you drag for precision.
+             val amp = if (dragging) t * 0.2f else t * 1.1f
+             val wavelength = 30.dp.toPx()
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsPickers.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsPickers.kt
+index bb4bc98..c95de37 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsPickers.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsPickers.kt
+@@ -96,10 +96,11 @@ internal fun SubtitlePreview(s: AppSettings) {
+             color = Color(0xFF000000 or io.github.aeradawn.riptide.SubtitleColors.rgb(s.subtitleColor).toLong()),
+             style = MaterialTheme.typography.bodyLarge.copy(
+                 fontSize = MaterialTheme.typography.bodyLarge.fontSize * s.subtitleScale,
++                fontWeight = if (s.subtitleBold) androidx.compose.ui.text.font.FontWeight.Bold else null,
+                 shadow = if (s.subtitleEdge == "NONE") null else androidx.compose.ui.graphics.Shadow(
+                     Color(0xFF000000 or io.github.aeradawn.riptide.SubtitleColors.rgb(s.subtitleEdgeColor, 0).toLong()),
+-                    if (s.subtitleEdge == "OUTLINE") Offset.Zero else if (s.subtitleEdge == "DEPRESSED") Offset(-2f, -2f) else Offset(3f, 3f),
+-                    if (s.subtitleEdge == "OUTLINE") 6f else 3f,
++                    if (s.subtitleEdge == "OUTLINE") Offset.Zero else if (s.subtitleEdge == "DEPRESSED") Offset(-2f, -2f) * s.subtitleEdgeWidth else Offset(3f, 3f) * s.subtitleEdgeWidth,
++                    (if (s.subtitleEdge == "OUTLINE") 6f else 3f) * s.subtitleEdgeWidth,
+                 ),
+             ),
+             modifier = Modifier
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt
+index 9cf3ea7..1cccad2 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt
+@@ -158,6 +158,9 @@ internal fun PlayerSettings(d: SettingsDraft) {
+             ) { s = s.copy(upNextAtCredits = it) }
+             Steps("Countdown before next episode", listOf(3, 5, 8, 10, 15), s.upNextSeconds, { "${it}s" }) { s = s.copy(upNextSeconds = it) }
+         }
++        Label("Skip intro")
++        Choice(listOf("OFF" to "Off", "BUTTON" to "Button", "AUTO" to "Automatically"), s.skipIntro) { s = s.copy(skipIntro = it) }
++        Hint("Intro times come from TheIntroDB, when someone has added them.")
+         Steps("Default speed", listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f), s.defaultSpeed, { if (it == 1f) "Normal" else "${it}×" }) { s = s.copy(defaultSpeed = it) }
+         Label("Default picture")
+         Choice(listOf("FIT" to "Fit", "ZOOM" to "Zoom to fill", "STRETCH" to "Stretch"), s.defaultResize) { s = s.copy(defaultResize = it) }
+@@ -222,13 +225,30 @@ internal fun SubtitlesSettings(d: SettingsDraft) {
+             "Anime and fansub subtitles (ASS/SSA) shown as their files style them: their fonts, sizes, colours, positions and signs. The size and colours here are for other subtitles. Off: their text only, in your style.",
+             s.styledAss,
+         ) { s = s.copy(styledAss = it) }
++        Toggle(
++            "Prefer styled (ASS) subtitles",
++            "When a video has several subtitles in your language, pick ASS/SSA ones first (anime and fansubs), including ones that come as files with the torrent. Fonts in the torrent are used too.",
++            s.preferAss,
++        ) { s = s.copy(preferAss = it) }
++    }
++    Group("Anime") {
++        Hint("For shows and films marked as anime. \"Same\" uses the choices above.")
++        Label("Subtitles for anime")
++        Choice(listOf("SAME" to "Same", "ON" to "On", "OFF" to "Off"), s.animeSubtitles) { s = s.copy(animeSubtitles = it) }
++        Label("Anime subtitle language")
++        LanguagePicker(s.animeSubtitleLanguage) { s = s.copy(animeSubtitleLanguage = it) }
++        Label("Anime audio language")
++        LanguagePicker(s.animeAudioLanguage) { s = s.copy(animeAudioLanguage = it) }
++        Hint("E.g. Japanese audio with English subtitles for anime, dubbed audio for everything else.")
+     }
+     Group("Subtitle colours") {
+         Label("Text colour")
+         ColorPicker(s.subtitleColor) { s = s.copy(subtitleColor = it) }
++        Toggle("Bold text", "All subtitle text in bold. Off: bold and italic show where the subtitles use them.", s.subtitleBold) { s = s.copy(subtitleBold = it) }
+         Label("Edge")
+         Choice(listOf("OUTLINE" to "Outline", "SHADOW" to "Drop shadow", "RAISED" to "Raised", "DEPRESSED" to "Depressed", "NONE" to "None"), s.subtitleEdge) { s = s.copy(subtitleEdge = it) }
+         if (s.subtitleEdge != "NONE") {
++            Steps("Edge thickness", listOf(0.5f, 1f, 1.5f, 2f, 3f), s.subtitleEdgeWidth, { when (it) { 0.5f -> "Thin"; 1f -> "Normal"; 1.5f -> "Thick"; 2f -> "Heavy"; else -> "Extra heavy" } }) { s = s.copy(subtitleEdgeWidth = it) }
+             Label("Edge colour")
+             ColorPicker(s.subtitleEdgeColor) { s = s.copy(subtitleEdgeColor = it) }
+         }
+@@ -240,7 +260,7 @@ internal fun SubtitlesSettings(d: SettingsDraft) {
+         }
+         SubtitlePreview(s)
+         LinkText("Reset to white") {
+-            s = s.copy(subtitleColor = "#FFFFFF", subtitleEdge = "OUTLINE", subtitleEdgeColor = "#000000", subtitleBackground = false, subtitleBackgroundColor = "#000000", subtitleBackgroundOpacity = 0.63f)
++            s = s.copy(subtitleColor = "#FFFFFF", subtitleEdge = "OUTLINE", subtitleEdgeColor = "#000000", subtitleEdgeWidth = 1f, subtitleBold = false, subtitleBackground = false, subtitleBackgroundColor = "#000000", subtitleBackgroundOpacity = 0.63f)
+         }
+     }
+     if (!Platform.isDesktop) Group("Find subtitles online") {
+diff --git a/shared/src/test/kotlin/io/github/aeradawn/riptide/SubtitlePicksTest.kt b/shared/src/test/kotlin/io/github/aeradawn/riptide/SubtitlePicksTest.kt
+new file mode 100644
+index 0000000..9e12fd9
+--- /dev/null
++++ b/shared/src/test/kotlin/io/github/aeradawn/riptide/SubtitlePicksTest.kt
+@@ -0,0 +1,17 @@
++package io.github.aeradawn.riptide
++
++import io.github.aeradawn.riptide.SubtitlePicks.Pick
++import io.github.aeradawn.riptide.SubtitlePicks.Track
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertNull
++
++class SubtitlePicksTest {
++    private val tracks = listOf(Track("eng", "Signs"), Track("eng", "Full"), Track("spa", null), Track("eng", null))
++
++    @Test fun sameLabelAndLanguage() = assertEquals(1, SubtitlePicks.match(Pick(false, "eng", "Full", 0), tracks))
++    @Test fun samePlaceWhenNoLabel() = assertEquals(3, SubtitlePicks.match(Pick(false, "eng", null, 3), tracks))
++    @Test fun placeMovedFallsBackToLanguage() = assertEquals(2, SubtitlePicks.match(Pick(false, "spa", null, 0), tracks))
++    @Test fun offMatchesNothing() = assertNull(SubtitlePicks.match(Pick(true, null, null, -1), tracks))
++    @Test fun goneTrack() = assertNull(SubtitlePicks.match(Pick(false, "fre", "French", 5), tracks))
++}
+diff --git a/shared/src/test/kotlin/io/github/aeradawn/riptide/TorrentSubFilesTest.kt b/shared/src/test/kotlin/io/github/aeradawn/riptide/TorrentSubFilesTest.kt
+new file mode 100644
+index 0000000..9d93e86
+--- /dev/null
++++ b/shared/src/test/kotlin/io/github/aeradawn/riptide/TorrentSubFilesTest.kt
+@@ -0,0 +1,32 @@
++package io.github.aeradawn.riptide
++
++import io.github.aeradawn.riptide.TorrentSubFiles.SubFile
++import java.io.File
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertFalse
++import kotlin.test.assertNull
++import kotlin.test.assertTrue
++
++class TorrentSubFilesTest {
++    private val srt = SubFile(File("Show.S01E01.eng.srt"), "eng srt", "en")
++    private val ass = SubFile(File("Show.S01E01.eng.ass"), "eng ass", "en")
++    private val spa = SubFile(File("Show.S01E01.spa.srt"), "spa", "es")
++
++    @Test fun sameLanguageAcrossCodes() {
++        assertTrue(TorrentSubFiles.sameLanguage("en", "eng"))
++        assertTrue(TorrentSubFiles.sameLanguage("English", "en"))
++        assertFalse(TorrentSubFiles.sameLanguage("en", "es"))
++        assertFalse(TorrentSubFiles.sameLanguage(null, "en"))
++    }
++
++    @Test fun prefersAss() = assertEquals(ass, TorrentSubFiles.best(listOf(srt, ass, spa), "en", preferAss = true))
++    @Test fun firstWithoutPreference() = assertEquals(srt, TorrentSubFiles.best(listOf(srt, ass, spa), "en", preferAss = false))
++    @Test fun noneInLanguage() = assertNull(TorrentSubFiles.best(listOf(spa), "en", preferAss = true))
++
++    @Test fun animeLanguages() {
++        val s = AppSettings(audioLanguage = "en", subtitleLanguage = "en", subtitlesOn = false, animeAudioLanguage = "ja", animeSubtitles = "ON")
++        assertEquals(AppSettings.Languages("ja", "en", true), s.languagesFor(anime = true))
++        assertEquals(AppSettings.Languages("en", "en", false), s.languagesFor(anime = false))
++    }
++}

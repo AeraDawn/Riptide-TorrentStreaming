@@ -30,14 +30,14 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 | P2 | 4K stutter | todo | Needs a log with Verbose on (decoder, dropped frames). |
 | P3 | Frame-rate issues (log promised) | owner | Waiting on the log. |
 | P4 | Crash log (SIGABRT returning to app while playing) | owner | Waiting on the crash text shown at next start, or Diagnostics → Upload log. |
-| P5 | Force-fetch the index blocks first (reload stutters casting) | todo | Startup already fetches the MKV Cues by exact range (`TorrentStream`); the reload is `seekWithIndex` when the index wasn't revealed yet. Fetch + reveal before first play instead of on first seek. |
-| P6 | GoT S01E03: credits prompt too early, after the player sat in the background | cause found (likely) | `Credits.startMs` takes the earliest TheIntroDB credits segment and accepts anything past half the duration; the duration used may be stale (`knownDurationMs`, or the TV's while casting). Check log for "Credits start at". |
-| P7 | Casting skips the next episode (plays the one after) | todo | Suspect a double advance: credits reached → watched + cast up-next, then end of video advances again. Check `startCastUpNext` and the end-of-video path. |
+| P5 | Force-fetch the index blocks first (reload stutters casting) | ready | `TorrentStream.hiddenIndexPatch`: once the header shows where the Cues are, their exact bytes are fetched at once and the first read waits up to 3 s (`INDEX_FIRST_WAIT_MS`); if they arrive the player gets the real index from the start (no reload on seek/cast). Otherwise as before. Watch startup time in the log. |
+| P6 | GoT S01E03: credits prompt too early, after the player sat in the background | ready | `Credits.creditsPlausible`: credits must be in the last 15 % (8 min for short videos), not just past half. Android re-asks when the video length changes by >2 % (stale length), and ignores positions past the end. Log line now `TheIntroDB: credits start at …, intro …`. |
+| P7 | Casting skips the next episode (plays the one after) | ready | Cause: right after `castNext`, the TV still reports the last episode's position (past its credits); with `video`/`next` already the new episode's, that marked it watched and counted down again. Fix: `open()` clears `video`/`next` at once; credits only count after a position before them was seen (`seenBeforeCredits`). |
 | P8 | Private trackers: stalls with 0 peers on well-seeded torrents | todo | Re-announce on zero peers exists. New risk from PR #3: `resumeStreamIfAllowed` only resumes when the handle is the current stream's managed handle. |
-| P9 | Play buttons don't line up with the row below when beside the seek bar | cause found | Screenshot: the big play button is wider than the slot of the button under it, so forward-10 sits right of "more". Give each top button the same slot width as the row below. Both `PlayerControls.kt`. |
-| P10 | Tap the video to close an open player menu | todo | Both players. |
-| P11 | Wave seek bar: the played part should be only the wave, no bar behind | todo | `ui/SeekBars.kt`. |
-| P12 | Skip opening option | todo | `Credits.kt` already asks TheIntroDB, which also has intro times. |
+| P9 | Play buttons don't line up with the row below when beside the seek bar | ready | `ButtonSlot` (48 dp) + `ButtonSlotGap` in `ui/Buttons.kt`; top row (back/play/forward) and icon row (subtitles/aspect/more) use them. Both apps. Pill buttons unchanged. |
+| P10 | Tap the video to close an open player menu | ready | Android tap now closes the side panel first (Windows already did). The More dropdown already closes on an outside tap. |
+| P11 | Wave seek bar: the played part should be only the wave, no bar behind | ready | `SeekBars.kt`: track/pieces/buffered start after the wave (`background(from = x + t)`). |
+| P12 | Skip opening option | ready | `Credits.introMs` (TheIntroDB intro segment, new cache `introdb-cache.json`). Setting `skipIntro` OFF/BUTTON/AUTO (Settings → Player). `SkipIntroButton` bottom-right during the intro; AUTO skips once per video. Both apps (not while casting). |
 | P13 | Custom video settings per show (player + show menu) | todo | |
 | P14 | Anime-only player/subtitle settings in a player-settings submenu | todo | |
 | P15 | Better background animations | todo | Longer term. |
@@ -45,13 +45,13 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 ## Subtitles
 | # | Item | Status | Notes |
 |---|---|---|---|
-| S1 | Chosen subtitles forgotten after switching apps / leaving the player | cause found (likely) | The choice is a `TrackSelectionOverride` tied to the current track groups; every `setMediaSource` (index reload, bad-read reload, adding subs) makes new groups and the choice drops. Nothing is saved per video. Fix: save the choice per video (language + label + external/embedded) and reapply on `onTracksChanged`. Both players. |
-| S2 | Auto-find subtitles | partly | Android: `autoFindSubtitles` uses the torrent's subtitle files, then online, when the video has none in your language. Windows: check. |
-| S3 | Torrent has subtitle files → select and turn them on | partly | Only happens when no embedded track matches your language. |
-| S4 | Subtitle preferences: prefer ASS, use supplied fonts | todo | libass already respects file fonts. |
-| S5 | Respect bold/italic | todo | Check the non-libass (SRT) path. |
-| S6 | Better edge settings (thickness etc.) | todo | `subtitleEdge` / `subtitleEdgeColor` exist; no thickness. |
-| S7 | Different language/subtitle options for anime | todo | Ties in with P14. |
+| S1 | Chosen subtitles forgotten after switching apps / leaving the player | ready | New `SubtitlePicks.kt` (JSON, last 500 videos): pick saved on select/off; Android reapplies on `onTracksChanged`, Windows after each VLC (re)open. Test `SubtitlePicksTest`. |
+| S2 | Auto-find subtitles | partly | Android: torrent files, then online. Windows: now attaches the torrent's subtitle files (S3); no online search yet. |
+| S3 | Torrent has subtitle files → select and turn them on | ready | Shared `TorrentSubFiles` (moved from Android `ExternalSubtitles`). Once per video (pref `torrent-tried:`), the torrent's files are attached; shown when subtitles are on, you haven't picked one, and the video has none in your language (Android also: Prefer styled and only the file is ASS). Windows attaches them as VLC slaves after each (re)open. Respects "subtitles off". |
+| S4 | Subtitle preferences: prefer ASS, use supplied fonts | ready | Setting `preferAss` (default on). Android: switches to an ASS track in the same language (`preferAssTrack`), ASS torrent files first; torrent fonts (.ttf/.otf/.ttc, ≤80 MB) fetched and added to libass after every reload (`AssSupport.addFont`, `onMediaItemTransition`). Windows: ASS torrent files first; VLC fonts from the torrent not done. |
+| S5 | Respect bold/italic | ready | Cause on Windows: `--freetype-bold` made all text bold. Now setting `subtitleBold` (off). Android already kept spans (`setApplyEmbeddedStyles`); `subtitleBold` uses a bold typeface. Without libass, Media3 still drops inline ASS tags like `{\i1}`. |
+| S6 | Better edge settings (thickness etc.) | ready | Setting `subtitleEdgeWidth` (Thin…Extra heavy). Windows: VLC outline thickness / shadow distance. Android: Media3 `SubtitlePainter` widths set by reflection (`SubtitleStyle.setEdgeWidth`, keep rules in proguard-rules.pro); falls back to normal if Media3 changes. |
+| S7 | Different language/subtitle options for anime | ready | Settings `animeSubtitles` (Same/On/Off), `animeSubtitleLanguage`, `animeAudioLanguage`; `AppSettings.languagesFor(anime)` used per video by both players (Settings → Subtitles → Anime). Test `TorrentSubFilesTest`. |
 | S8 | Subtitle settings moved into player settings | todo | Part of the settings reorganisation. |
 
 ## Watch history and profiles
