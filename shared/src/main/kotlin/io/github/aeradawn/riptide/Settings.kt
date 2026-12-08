@@ -66,7 +66,7 @@ data class AppSettings(
     val searchDisabled: String = "",
     val searchVideoOnly: Boolean = true,
     val searchMinSeeders: Int = 0,
-    /** Resolution to prefer when Riptide picks torrents for missing episodes: 2160, 1080, 720 or 480. */
+    /** Resolution to prefer when Riptide picks torrents for missing episodes: one of ReleaseInfo.CHOICES. */
     val preferredResolution: Int = 1080,
     /** Sites searched directly by the app (JSON list); empty = the built-in defaults. */
     val searchSites: String = "",

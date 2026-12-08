@@ -568,7 +568,7 @@ internal fun UpNext(
     ) {
         SectionCaption(if (left > 0) "Playing next episode in $left" else "Up next")
         Text(
-            listOfNotNull(n.label, n.episodeTitle).joinToString(" · "),
+            listOfNotNull(io.github.aeradawn.riptide.EpisodeGuide.label(n, c.media), n.episodeTitle).joinToString(" · "),
             style = MaterialTheme.typography.titleSmall,
             color = Palette.Text,
             maxLines = 2,

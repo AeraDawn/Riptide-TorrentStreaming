@@ -45,4 +45,4 @@ bounds it. Watch state lives on library videos; when torrents are removed it's l
 
 ## Diagnostics
 `VerboseLog` writes full + split logs (app/peers/torrent). `PublicLogUploader` uploads them redacted to
-pastes.dev (fallbacks paste.rs, dpaste.com). Android also builds a redacted ZIP with the last crash report.
+pastes.dev (fallbacks paste.rs, dpaste.com) from Diagnostics and the beta self-test; the link is copied.

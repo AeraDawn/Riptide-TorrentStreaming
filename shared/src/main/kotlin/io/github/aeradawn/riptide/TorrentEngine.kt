@@ -176,7 +176,18 @@ object TorrentEngine {
     /** Add a line to the diagnostics log from elsewhere in the app (casting, conversion). */
     fun note(tag: String, message: String) = log(tag, message)
 
+    // libtorrent repeats some performance warnings twice a second for hours (seen filling the
+    // whole Diagnostics view on a finished torrent): each one at most every 30 s.
+    private val lastWarning = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     private fun log(tag: String, message: String) {
+        if (tag == "PERFORMANCE") {
+            val now = System.currentTimeMillis()
+            val last = lastWarning[message]
+            if (last != null && now - last < 30_000) return
+            if (lastWarning.size > 200) lastWarning.clear()
+            lastWarning[message] = now
+        }
         val v = verbose
         // SimpleDateFormat isn't thread-safe; log() runs on the alert, heartbeat and server threads.
         val stamp = (if (v) verboseTime else timeFormat).let { f -> synchronized(f) { f.format(Date()) } }

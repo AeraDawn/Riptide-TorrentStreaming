@@ -5,16 +5,16 @@ it says so; otherwise it's the best lead. Mark fixed only after the owner confir
 
 | ID | Problem | Evidence | Cause / lead | Status |
 |---|---|---|---|---|
-| A1 | Anime episodes 480, 720, 1080… never playable (greyed out) | Owner report, One Piece screenshot (480 greyed) | Proven: `NameParser` rejected 360–2160 as episode numbers | Fix in wip patch |
-| A2 | Anime resume button shows S/E | Owner report | Proven: `v.label` instead of `EpisodeGuide.label` | Fix in wip patch |
-| A3 | Episode names/pictures missing until re-match | GoT screenshot (file names, one backdrop) | Proven: only written at match/add; a failed listing fetch is silent | Fix in wip patch |
+| A1 | Anime episodes 480, 720, 1080… never playable (greyed out) | Owner report, One Piece screenshot (480 greyed) | Proven: `NameParser` rejected 360–2160 as episode numbers | Fixed, waiting for build |
+| A2 | Anime resume button shows S/E | Owner report | Proven: `v.label` instead of `EpisodeGuide.label` | Fixed, waiting for build |
+| A3 | Episode names/pictures missing until re-match | GoT screenshot (file names, one backdrop) | Proven: only written at match/add; a failed listing fetch is silent | Fixed, waiting for build |
 | A4 | Long anime: one picture repeated for every episode | One Piece screenshot | Cinemeta/metahub thumbnails; not diagnosed further | Open |
 | W1 | Windows layout previews broken | Owner report | — | Open |
 | W2 | Cloudflare check fails on Windows | Owner report | No embedded browser on Windows | Open |
 | P1 | Stutter on fully downloaded episodes | Logs; 2026-12-06 self-test log (pastes.dev kwTIx41NnO) | PR #3 confirmed: Wi-Fi-only pause/resume behaves (the 20 s pause at 18:08:54 was the owner leaving Wi-Fi). Stutter cause not found yet | Needs a stutter log |
 | P2 | 4K stutter | Owner report | — | Needs log |
 | P3 | Frame-rate problems | Log promised | — | Waiting on owner |
-| P4 | SIGABRT when returning to the app during playback | Partial native trace | — | Waiting on diagnostic bundle |
+| P4 | SIGABRT when returning to the app during playback | Partial native trace | — | Waiting on a log (Diagnostics → Upload log, or the crash text) |
 | P6 | GoT S01E03 up-next prompt too early after time in background | Owner report | Lead: `Credits.startMs` (earliest TheIntroDB segment, accepts > half duration) with a stale duration | Open |
 | P7 | Casting skips an episode | Owner report | Lead: next episode started twice (credits + end) | Open |
 | P8 | Private trackers: 0 peers on well-seeded torrents | Owner report | Re-announce exists; PR #3 resume guard is a new suspect | Open |

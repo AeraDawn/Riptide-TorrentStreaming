@@ -3,8 +3,10 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## Waiting for the next build
-- Fixes in `wip/2026-12-04-anime-history-fixes.patch`: anime 480/720/1080 episodes (A1), anime resume label (A2),
-  episode names/pictures filled from the listing (A3/A4), watch history kept after removal (H1), 576p choice + frame-size resolutions (U6; 2K left out).
+- Anime 480/720/1080 episodes (A1), anime resume label (A2), episode names/pictures filled from the listing
+  (A3/A4), watch history kept after removal (H1), 576p choice + frame-size resolutions (U6; no 2K).
+- Diagnostics: ZIP bundle removed; upload button lined up, link copied automatically; version number no
+  longer redacted as an IP; repeated performance warnings throttled; bogus SOURCE close time fixed.
 
 ## 2026-12-08 (docs only)
 - AI docs reviewed: wrong paths fixed, owner rules added, task list given statuses, generated `FILE_INDEX.md`

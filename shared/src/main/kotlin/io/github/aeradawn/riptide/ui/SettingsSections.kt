@@ -489,7 +489,7 @@ internal fun SearchSettings(d: SettingsDraft) {
         Toggle("Filter Pornography", "Leaves out results from adult categories and with explicit names. Films and shows with adult ratings (R, M, 18) aren't affected.", s.hideAdult) { s = s.copy(hideAdult = it) }
         Steps("Minimum seeders", listOf(0, 1, 3, 5, 10, 25), s.searchMinSeeders, { if (it == 0) "Any" else "$it+" }) { s = s.copy(searchMinSeeders = it) }
         Label("Preferred quality")
-        Choice(listOf("2160" to "4K", "1080" to "1080p", "720" to "720p", "480" to "480p"), s.preferredResolution.toString()) { s = s.copy(preferredResolution = it.toInt()) }
+        Choice(io.github.aeradawn.riptide.search.ReleaseInfo.CHOICES.map { it.toString() to io.github.aeradawn.riptide.search.ReleaseInfo.label(it) }, s.preferredResolution.toString()) { s = s.copy(preferredResolution = it.toInt()) }
         Hint("When Riptide picks torrents for missing episodes, it goes for this resolution first, then the closest one that's well seeded.")
     }
 }

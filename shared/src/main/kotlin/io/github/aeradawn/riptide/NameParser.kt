@@ -22,7 +22,7 @@ object NameParser {
     private val episodeOnly = Regex("""(?i)\b(?:Ep?|Episode)[ ._-]?(\d{1,3})\b""")
     private val year = Regex("""(?<!\d)(19[2-9]\d|20[0-4]\d)(?!\d)""")
     private val junk = Regex(
-        """(?i)\b(2160p|1080p|1080i|720p|576p|480p|4k|uhd|bluray|blu-ray|bdrip|brrip|bdremux|web-?dl|webrip|web|hdtv|""" +
+        """(?i)\b(2160p|1440p|1080p|1080i|720p|576p|480p|360p|\d{3,4}x\d{3,4}|4k|uhd|bluray|blu-ray|bdrip|brrip|bdremux|web-?dl|webrip|web|hdtv|""" +
             """dvdrip|dvd|remux|x264|x265|h ?264|h ?265|hevc|avc|av1|10 ?bit|8 ?bit|hdr10\+?|hdr|dv|dovi|""" +
             """atmos|ddp?\d*|eac3|ac3|aac\d*|dts(?:-?hd)?|truehd|flac|opus|proper|repack|extended|unrated|""" +
             """remastered|imax|complete|multi|subs?|dubbed|internal|limited|amzn|nf|dsnp|hmax|atvp)\b"""
@@ -66,12 +66,13 @@ object NameParser {
                 cuts += m.range.first
             }
             // Anime numbering: "Title - 01", "第01話", or a bare number after a fansub tag
-            // ("[Group] Title 01"). Numbers that look like resolutions or years don't count.
+            // ("[Group] Title 01"). A year doesn't count; a resolution always has its "p"
+            // ("1080p", never matched here), so "One Piece - 480" or "- 1080" is an episode.
             if (episode == null) {
                 val m = dashEpisode.find(clean) ?: kanjiEpisode.find(clean)
                     ?: if (hadGroup) Regex("""\s(\d{2,4})(?:v\d)?$""").find(clean) else null
                 val n = m?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toIntOrNull()
-                if (m != null && n != null && n !in setOf(480, 576, 720, 1080, 2160) && !(n in 1920..2049 && m.groupValues[0].trim().length == 4)) {
+                if (m != null && n != null && !(n in 1920..2049 && m.groupValues[0].trim().length == 4)) {
                     episode = n
                     cuts += m.range.first
                 }

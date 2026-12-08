@@ -20,7 +20,7 @@ Paths below are under `shared/src/main/kotlin/io/github/aeradawn/riptide/` unles
 | Downloads chosen by the user, storage screen | `DownloadPins.kt`, `ui/StorageScreen.kt` |
 | Android background service (seeding, Wi-Fi-only poll) | `app/SeedService.kt` |
 | Logs, self-test hooks, public log upload | `VerboseLog.kt` (+ `PublicLogUploader`), `TestHooks.kt`, `shared/src/beta/.../selftest/` |
-| Android diagnostic ZIP, crash capture | `app/DiagnosticBundle.kt`, `app/CrashLog.kt` |
+| Crash capture | `app/CrashLog.kt`, `desktop/CrashLog.kt` |
 
 ## Library and metadata
 | Feature | Files |

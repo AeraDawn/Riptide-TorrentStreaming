@@ -147,22 +147,6 @@ object Platform {
             context.startActivity(Intent.createChooser(send, "Share log").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
-
-    /** Creates a filtered ZIP and opens Android's share sheet for it. */
-    fun createDiagnosticsBundle(): File? = DiagnosticBundle.create(context)
-
-    fun shareDiagnosticsBundle(file: File) {
-        runCatching {
-            val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "application/zip"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                clipData = android.content.ClipData.newUri(context.contentResolver, file.name, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(send, "Share Riptide diagnostics").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
-    }
 }
 
 /** A named key/value store: SharedPreferences here, a JSON file on Windows. */

@@ -61,11 +61,11 @@ object Metadata {
     /** Cinemeta gives small posters in lists; ask for the sharper size. */
     private fun sharpen(url: String?) = url?.replace("/poster/small/", "/poster/medium/")
 
-    private fun httpGet(url: String): String {
+    private fun httpGet(url: String, readMs: Int = 20_000): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 10_000
-            conn.readTimeout = 20_000
+            conn.readTimeout = readMs
             conn.setRequestProperty("Accept", "application/json")
             val code = conn.responseCode
             if (code !in 200..299) throw IOException(if (code == 404) "Not found." else "Metadata service error (HTTP $code).")
@@ -159,7 +159,10 @@ object Metadata {
     }
 
     suspend fun details(id: String, kind: String): Details = withContext(Dispatchers.IO) {
-        val m = JSONObject(httpGet("$CINEMETA/meta/${cinemetaType(kind)}/$id.json")).optJSONObject("meta")
+        // Long anime listings are over a megabyte (One Piece): more time, and a second try.
+        val url = "$CINEMETA/meta/${cinemetaType(kind)}/$id.json"
+        val body = runCatching { httpGet(url, 45_000) }.getOrElse { e -> if (e.message == "Not found.") throw e; kotlinx.coroutines.delay(2_000); httpGet(url, 60_000) }
+        val m = JSONObject(body).optJSONObject("meta")
             ?: throw IOException("No details found for this title.")
         val genres = (m.optJSONArray("genres") ?: m.optJSONArray("genre"))?.let { a ->
             (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }

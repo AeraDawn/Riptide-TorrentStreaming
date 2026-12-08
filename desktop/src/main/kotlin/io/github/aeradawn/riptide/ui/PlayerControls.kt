@@ -545,7 +545,7 @@ internal fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
     ) {
         SectionCaption("Up next")
         Text(
-            listOfNotNull(n.label, n.episodeTitle).joinToString(" · "),
+            listOfNotNull(io.github.aeradawn.riptide.EpisodeGuide.label(n, c.media), n.episodeTitle).joinToString(" · "),
             style = MaterialTheme.typography.titleSmall,
             color = Palette.Text,
             maxLines = 2,

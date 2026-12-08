@@ -139,8 +139,9 @@ fun DetailsScreen(
     // Episodes no torrent has (and ones still to air), from the show's listing, greyed out.
     val showMissing = io.github.aeradawn.riptide.Settings.current.showMissingEpisodes
     var guide by remember(currentId) { mutableStateOf<List<io.github.aeradawn.riptide.EpisodeGuide.Entry>>(emptyList()) }
-    // Also for anime shown in groups of episodes: the listing numbers them straight through.
-    val needGuide = showMissing || (m.anime && io.github.aeradawn.riptide.Settings.current.animeEpisodeGroups)
+    // Every show: the listing names the episodes and gives their pictures (filled in below when
+    // they didn't come at match time), numbers anime straight through, and lists what's missing.
+    val needGuide = m.kind == Kind.SHOW
     // Keyed by the page's id too: adding a previewed title gives it a new id (and a fresh,
     // empty guide) while its IMDb id stays the same. A long listing that doesn't come (One
     // Piece's is over a thousand episodes) is asked for again a few times.
@@ -152,6 +153,18 @@ fun DetailsScreen(
             if (m.kind != Kind.SHOW || m.imdbId == null) return@LaunchedEffect
             kotlinx.coroutines.delay(5_000L * (attempt + 1))
         }
+    }
+    // Episodes without their name or picture (the listing didn't come when they were added or
+    // matched): filled in from it now. Only what's different is written.
+    val episodeKeys = remember(episodes) { episodes.map { Triple(it.key, it.season, it.episode) to (it.episodeTitle to it.stillUrl) } }
+    LaunchedEffect(guide, episodeKeys) {
+        if (preview || guide.isEmpty() || episodes.isEmpty()) return@LaunchedEffect
+        val byKey = guide.associateBy { it.season to it.episode }
+        val stale = episodes.any { v ->
+            val e = byKey[(v.season ?: 1) to v.episode] ?: return@any (v.season ?: 1) == 1 // anime numbered straight through, not yet mapped
+            v.episodeTitle != e.title || (e.stillUrl != null && v.stillUrl != e.stillUrl)
+        }
+        if (stale) runCatching { Library.fillEpisodesFromGuide(m.id, guide) }
     }
     val missing = remember(guide, episodes, showMissing) {
         if (!showMissing) return@remember emptyList()
@@ -298,7 +311,7 @@ fun DetailsScreen(
                         } else {
                         val label = when {
                             v == null -> "No video"
-                            v.positionMs > 0 -> "Resume ${if (m.kind == Kind.SHOW) v.label + " · " else ""}${formatDuration(v.positionMs)}"
+                            v.positionMs > 0 -> "Resume ${if (m.kind == Kind.SHOW) io.github.aeradawn.riptide.EpisodeGuide.label(v, m) + " · " else ""}${formatDuration(v.positionMs)}"
                             m.kind == Kind.SHOW -> "Play ${io.github.aeradawn.riptide.EpisodeGuide.label(v, m)}"
                             else -> "Play"
                         }
@@ -1149,7 +1162,11 @@ private fun MissingEpisodeRow(
             Text("EPISODE ${if (m.anime) e.absolute else e.episode}", style = CaptionStyle, color = Palette.TextFaint)
             Text(e.title, style = MaterialTheme.typography.titleSmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                if (e.aired) "Not in your torrents" + (e.airDate?.let { " · aired $it" } ?: "") else "Airs ${e.airDate}",
+                if (!e.aired) "Airs ${e.airDate}"
+                else io.github.aeradawn.riptide.WatchHistory.mark(m, e.season, e.episode)?.let { k ->
+                    // Watched before its torrent was removed: kept for when it's added again.
+                    if (k.watched) "Watched · not in your torrents" else "Stopped at ${formatDuration(k.positionMs)} · not in your torrents"
+                } ?: ("Not in your torrents" + (e.airDate?.let { " · aired $it" } ?: "")),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (e.aired) Palette.TextFaint else Palette.Amber,
             )

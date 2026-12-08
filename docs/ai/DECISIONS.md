@@ -26,12 +26,12 @@ Lasting decisions. Add new ones at the end: date, decision, why.
 - **D-3 New small stores are JSON files via `SafeFiles`** (e.g. `WatchHistory`), not Room tables,
   so Android needs no migration and Windows shares the code.
 - **D-4 Diagnostics are user-started and redacted** (2026-12-07, PR #5). Public log links go through
-  `PublicLogUploader`, which strips trackers, keys, hashes, IPs and URLs. The Android ZIP adds device
-  info and the last crash report. Windows keeps its log-folder button.
+  `PublicLogUploader`, which strips trackers, keys, hashes, IPs and URLs. The ZIP bundle was removed
+  2026-12-08 (owner: uploading is easier).
 - **D-5 Change-aware CI** (2026-12-06, PR #4). Docs-only pushes run the quick check only.
 
 ## Workflow (2026-12-08)
 - **W-1 AI docs live in `docs/ai/`**, read in the order given in `AI_INSTRUCTIONS.md`.
 - **W-2 One commit per build**, not per file.
 - **W-3 `FILE_INDEX.md` is generated** by `scripts/file-index.sh`; use it instead of exploring.
-- **W-4 Unbuilt code is kept as a patch in `docs/ai/wip/`** until the next build.
+- **W-4 Unbuilt code is committed on Riptide-Beta but not pushed** until "build" (a push is a build). If a session must end first, save it as a patch in `docs/ai/wip/`.

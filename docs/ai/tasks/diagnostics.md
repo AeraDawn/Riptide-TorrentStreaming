@@ -1,3 +1,5 @@
+> 2026-12-08: the ZIP bundle (`DiagnosticBundle.kt`, Share bundle button) was removed at the owner's request; only the public log link remains. Notes below about the ZIP are history.
+
 # Task Context: Diagnostic Bundle Export
 
 ## User workflow

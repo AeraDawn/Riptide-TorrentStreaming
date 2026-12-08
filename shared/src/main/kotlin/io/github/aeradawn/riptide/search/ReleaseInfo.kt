@@ -7,7 +7,7 @@ import kotlin.math.ln
  * torrents of the same episodes and to pick good ones automatically.
  */
 data class ReleaseInfo(
-    /** 2160, 1080, 720, 480, or null when the name doesn't say. */
+    /** 2160, 1440, 1080, 720, 576, 480, 360, or null when the name doesn't say. */
     val resolution: Int?,
     /** "REMUX", "BLURAY", "WEB-DL", "WEBRIP", "HDTV", "DVD", "CAM", or null. */
     val source: String?,
@@ -17,13 +17,21 @@ data class ReleaseInfo(
     /** "1080p · BluRay · x265" (what's known). */
     val label: String
         get() = listOfNotNull(
-            resolution?.let { if (it == 2160) "4K" else "${it}p" },
+            resolution?.let { label(it) },
             source?.let { SOURCE_LABELS[it] ?: it },
             codec,
         ).joinToString(" · ")
 
     companion object {
-        private val res = Regex("""(?i)(?<![\d])(2160|1080|720|576|480)[pi]\b|\b(4k|uhd)\b""")
+        private val res = Regex("""(?i)(?<![\d])(2160|1440|1080|720|576|480|360)[pi]\b|\b(4k|uhd)\b|\b(2k|qhd)\b""")
+        /** Anime groups often write the frame size: "1920x1080", "[3840x2160]". */
+        private val frame = Regex("""(?i)\b(?:3840|2560|1920|1440|1280|1024|960|854|848|720|640)\s?[x×]\s?(2160|1600|1440|1080|1088|816|800|720|576|540|480|360)\b""")
+
+        /** "4K", "1440p (2K)", "1080p". */
+        fun label(r: Int): String = when (r) { 2160 -> "4K"; 1440 -> "1440p (2K)"; else -> "${r}p" }
+
+        /** Resolutions a preference can be set to, best first (1440p is read in names but isn't a choice). */
+        val CHOICES = listOf(2160, 1080, 720, 576, 480)
         private val sources = listOf(
             "CAM" to Regex("""(?i)\b(cam|camrip|hdcam|telesync|ts|hdts|tc|telecine|scr|screener)\b"""),
             "REMUX" to Regex("""(?i)\bremux\b"""),
@@ -42,7 +50,10 @@ data class ReleaseInfo(
 
         fun of(title: String): ReleaseInfo {
             val t = title.replace('_', ' ').replace('.', ' ')
-            val r = res.find(t)?.let { m -> m.groupValues[1].toIntOrNull() ?: 2160 }
+            val r = res.find(t)?.let { m -> m.groupValues[1].toIntOrNull() ?: if (m.groupValues[2].isNotEmpty()) 2160 else 1440 }
+                ?: frame.find(t)?.groupValues?.get(1)?.toIntOrNull()?.let { h ->
+                    when { h >= 2000 -> 2160; h >= 1400 -> 1440; h >= 800 -> 1080; h >= 700 -> 720; h >= 540 -> 576; h >= 400 -> 480; else -> 360 }
+                }
             val s = sources.firstOrNull { it.second.containsMatchIn(t) }?.first
             val c = codecs.firstOrNull { it.second.containsMatchIn(t) }?.first
             return ReleaseInfo(r, s, c)

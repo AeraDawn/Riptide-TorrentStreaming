@@ -17,9 +17,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,7 +54,6 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
     var shown by remember { mutableStateOf("Loading…") }
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    var exporting by remember { mutableStateOf(false) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
     var uploading by remember { mutableStateOf(false) }
     var uploadLink by remember { mutableStateOf<String?>(null) }
@@ -73,22 +75,13 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
             Text("Diagnostics", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             GradientButton("Copy", icon = Icons.Rounded.ContentCopy) { clipboard.setText(AnnotatedString(text)) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (TorrentEngine.verbose) GhostButton(if (Platform.isDesktop) "Log folder" else "Log files") {
+        // Full width, so both edges line up with the Copy button above.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (TorrentEngine.verbose) GhostButton(if (Platform.isDesktop) "Log folder" else "Log files", icon = Icons.Rounded.FolderOpen, modifier = Modifier.weight(1f)) {
                 VerboseLog.flush()
                 VerboseLog.file?.takeIf { it.exists() }?.let { Platform.shareLog(it) }
             }
-            if (!Platform.isDesktop) GhostButton(if (exporting) "Preparing…" else "Share bundle") {
-                if (!exporting) scope.launch {
-                    exporting = true
-                    exportMessage = null
-                    val bundle = withContext(Dispatchers.IO) { Platform.createDiagnosticsBundle() }
-                    if (bundle != null) Platform.shareDiagnosticsBundle(bundle)
-                    else exportMessage = "Couldn't create the diagnostic bundle. Try again."
-                    exporting = false
-                }
-            }
-            GhostButton(if (uploading) "Uploading…" else "Upload log (public link)") {
+            GhostButton(if (uploading) "Uploading…" else "Upload log", icon = Icons.Rounded.CloudUpload, modifier = Modifier.weight(1f)) {
                 if (!uploading) scope.launch {
                     uploading = true
                     uploadLink = null
@@ -118,7 +111,9 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
                             )
                         }
                         uploadLink = result.url
-                        exportMessage = if (result.url != null) "Public log link ready." else
+                        // Copied straight away: the link is what gets pasted into a message.
+                        result.url?.let { Platform.copy(it) }
+                        exportMessage = if (result.url != null) null else
                             "Couldn't upload the log. ${result.errors.joinToString("; ")}"
                     } catch (e: Throwable) {
                         exportMessage = "Couldn't upload the log: ${e.message ?: "unexpected error"}"
@@ -130,11 +125,13 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
         }
         exportMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
         uploadLink?.let { link ->
-            Text(link, style = MaterialTheme.typography.bodySmall, color = Palette.Coral)
-            GhostButton("Copy public link") { Platform.copy(link) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Copied: $link", style = MaterialTheme.typography.bodySmall, color = Palette.Coral, modifier = Modifier.weight(1f))
+                TextButton(onClick = { Platform.copy(link) }) { Text("Copy again", color = Palette.Coral) }
+            }
         }
         Text(
-            "Exports redact tracker URLs, passkeys, API tokens, IP addresses and torrent hashes. Public links can be viewed by anyone who has the URL; media/file names may remain. Review before sharing.",
+            "Uploads hide tracker addresses, passkeys, keys, IP addresses and torrent hashes. Anyone with the link can read it; file names stay in.",
             style = MaterialTheme.typography.bodySmall,
             color = Palette.TextDim,
         )

@@ -138,7 +138,8 @@ object PublicLogUploader {
     )
     private val bearer = Regex("""(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+""")
     private val url = Regex("""(?i)\b(?:https?|udp|wss?)://[^\s"'<>]+""")
-    private val ipv4 = Regex("""(?<![\w.])\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\w.])""")
+    // Not a version number ("libtorrent 2.1.0.0").
+    private val ipv4 = Regex("""(?<![\w.])(?<!libtorrent )\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\w.])""")
     private val ipv6 = Regex("""\[(?:[0-9a-fA-F]{1,4}:){2,}[0-9a-fA-F:]*]""")
     private val longHex = Regex("""(?i)\b[0-9a-f]{24,}\b""")
     private val hashLabel = Regex("""(?i)\b(?:torrent|infohash|hash)(?:\s+|=|:)\s*[0-9a-f]{6,40}\b""")

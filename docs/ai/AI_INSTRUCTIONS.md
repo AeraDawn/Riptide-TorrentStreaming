@@ -63,4 +63,4 @@ To bump: change native code → bump VERSION → push → update the pin + versi
 - One chat per area of work; when a chat gets long, write the state into `CURRENT_TASK.md` and start a new one.
 - Use `FILE_INDEX.md` and grep instead of opening files to find things.
 - Edit with exact-match replacements; don't re-read a file after editing it.
-- Unfinished code that can't be pushed yet goes in `docs/ai/wip/` as a patch, listed in `CURRENT_TASK.md`.
+- Code waiting for "build" is committed locally; if the chat may end first, push nothing and save it as a patch in `docs/ai/wip/`, listed in `CURRENT_TASK.md`.

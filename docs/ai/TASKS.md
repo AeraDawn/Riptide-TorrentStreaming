@@ -4,7 +4,7 @@ The full list from the owner, with status. Pick work from here; copy the active 
 `CURRENT_TASK.md`. Update the status in the same change that does the work.
 
 Status: **done** (in a beta build) · **built, test** (in beta, owner to check on device) ·
-**patch** (code written, in `wip/`, not built) · **cause found** · **partly** (some of it exists) ·
+**ready** (committed on Riptide-Beta, waiting for the next build) · **cause found** · **partly** (some of it exists) ·
 **todo** · **research** (write-up only, no code until approved) · **owner** (waiting on the owner).
 
 Last reviewed: 2026-12-08, against Riptide-Beta at 1780830 (after PR #5).
@@ -12,10 +12,10 @@ Last reviewed: 2026-12-08, against Riptide-Beta at 1780830 (after PR #5).
 ## Anime and metadata
 | # | Item | Status | Notes |
 |---|---|---|---|
-| A1 | Anime episodes numbered like a resolution (One Piece 480, 720, 1080) always greyed out | patch | `NameParser` refused 360–2160 as episode numbers. Patch accepts them (a resolution always has its "p"), reruns the one-time reparse (v3) so existing files get their numbers. Test in `NameParserTest`. |
-| A2 | Anime resume button shows S/E | patch | `DetailsScreen` used `v.label`; patch uses `EpisodeGuide.label`. Same fix in both players' up-next card. |
-| A3 | Episode names and pictures missing until re-match (GoT screenshot: file names + show backdrop) | patch | Names/pictures were only written at match time; a failed or slow listing left them blank for good. Patch: show page always loads the listing and fills in what's missing; Cinemeta listing gets 45 s + a retry. |
-| A4 | Anime episode previews don't work, even after re-match | patch / cause found | Same cause as A3 for long anime (One Piece listing ≈1.3 MB timed out at 20 s). Separate: long anime show one repeated picture (One Piece screenshot) — Cinemeta's metahub thumbnails; not fixed. Option: per-episode pictures from another metadata source for anime. |
+| A1 | Anime episodes numbered like a resolution (One Piece 480, 720, 1080) always greyed out | ready | `NameParser` refused 360–2160 as episode numbers. Patch accepts them (a resolution always has its "p"), reruns the one-time reparse (v3) so existing files get their numbers. Test in `NameParserTest`. |
+| A2 | Anime resume button shows S/E | ready | `DetailsScreen` used `v.label`; patch uses `EpisodeGuide.label`. Same fix in both players' up-next card. |
+| A3 | Episode names and pictures missing until re-match (GoT screenshot: file names + show backdrop) | ready | Names/pictures were only written at match time; a failed or slow listing left them blank for good. Patch: show page always loads the listing and fills in what's missing; Cinemeta listing gets 45 s + a retry. |
+| A4 | Anime episode previews don't work, even after re-match | ready / cause found | Same cause as A3 for long anime (One Piece listing ≈1.3 MB timed out at 20 s). Separate: long anime show one repeated picture (One Piece screenshot) — Cinemeta's metahub thumbnails; not fixed. Option: per-episode pictures from another metadata source for anime. |
 
 ## Windows
 | # | Item | Status | Notes |
@@ -29,7 +29,7 @@ Last reviewed: 2026-12-08, against Riptide-Beta at 1780830 (after PR #5).
 | P1 | Stutter here and there, even fully downloaded | todo | PR #3 confirmed working: log 2026-12-06 (beta 5-12-06) shows the policy pausing when the owner left Wi-Fi on purpose (18:08:54) and resuming on return (18:09:14), with no stream read undoing it. The stutter cause is still unknown; needs a log of a stutter with Verbose on. Minor: `Platform.onUnmeteredNetwork` treats "no network" as metered. |
 | P2 | 4K stutter | todo | Needs a log with Verbose on (decoder, dropped frames). |
 | P3 | Frame-rate issues (log promised) | owner | Waiting on the log. |
-| P4 | Crash log (SIGABRT returning to app while playing) | owner | Waiting on a diagnostic bundle (Settings → Diagnostics → Share bundle). |
+| P4 | Crash log (SIGABRT returning to app while playing) | owner | Waiting on the crash text shown at next start, or Diagnostics → Upload log. |
 | P5 | Force-fetch the index blocks first (reload stutters casting) | todo | Startup already fetches the MKV Cues by exact range (`TorrentStream`); the reload is `seekWithIndex` when the index wasn't revealed yet. Fetch + reveal before first play instead of on first seek. |
 | P6 | GoT S01E03: credits prompt too early, after the player sat in the background | cause found (likely) | `Credits.startMs` takes the earliest TheIntroDB credits segment and accepts anything past half the duration; the duration used may be stale (`knownDurationMs`, or the TV's while casting). Check log for "Credits start at". |
 | P7 | Casting skips the next episode (plays the one after) | todo | Suspect a double advance: credits reached → watched + cast up-next, then end of video advances again. Check `startCastUpNext` and the end-of-video path. |
@@ -57,7 +57,7 @@ Last reviewed: 2026-12-08, against Riptide-Beta at 1780830 (after PR #5).
 ## Watch history and profiles
 | # | Item | Status | Notes |
 |---|---|---|---|
-| H1 | Keep watched marks and stop points when all torrents for a title are removed | patch | New `WatchHistory.kt` (JSON file): saved on every removal, put back when the episode/film is added again; missing-episode rows show "Watched" / "Stopped at". |
+| H1 | Keep watched marks and stop points when all torrents for a title are removed | ready | New `WatchHistory.kt` (JSON file): saved on every removal, put back when the episode/film is added again; missing-episode rows show "Watched" / "Stopped at". |
 | H2 | Watch history viewer (shows → episodes → dates, from/to times) | todo | Needs a play log (start/stop positions per session); H1 only keeps the last state. |
 | H3 | Watch profiles (my watch-through vs. a shared one) | research | Write-up only. |
 
@@ -78,7 +78,7 @@ Last reviewed: 2026-12-08, against Riptide-Beta at 1780830 (after PR #5).
 | U3 | Appearance settings in submenus | todo | |
 | U4 | Finding-torrents settings in submenus | todo | |
 | U5 | Player settings in submenus, subtitles moved in, anime submenu | todo | |
-| U6 | Preferred quality range | patch | 2K dropped by the owner (misunderstanding). Choices 4K, 1080p, 720p, 576p, 480p (576p new). Release names with "1440p"/"2K" or a frame size ("1920x1080") are now read for scoring. |
+| U6 | Preferred quality range | ready | 2K dropped by the owner (misunderstanding). Choices 4K, 1080p, 720p, 576p, 480p (576p new). Release names with "1440p"/"2K" or a frame size ("1920x1080") are now read for scoring. |
 | U7 | Dropdowns open on the same side as their option (screenshot) | todo | Dropdown in `ui/SettingsControls.kt` (settings) / `ui/Selection.kt`. |
 | U8 | Long setting descriptions: 2 lines, tap the left side to expand | todo | `ui/SettingsControls.kt`. |
 | U9 | Tomatometer / Metacritic misaligned with an OMDb key (screenshot) | todo | Badges are `ui/Posters.kt` (rating badges), used on the title page. |
@@ -95,12 +95,13 @@ Last reviewed: 2026-12-08, against Riptide-Beta at 1780830 (after PR #5).
 | D1 | AI docs in `docs/ai/` | done | PR #1–#2; reviewed and corrected 2026-12-08. |
 | D2b | Wi-Fi-only fix (PR #3) | done | Confirmed by the 2026-12-06 log. |
 | D2 | Change-aware CI (docs-only pushes skip Gradle) | built, test | PR #4. Check the next docs-only push skips the build. |
-| D3 | Diagnostic ZIP + public log link | built, test | PR #5. Device test pending. |
+| D3 | Public log link (Diagnostics) | ready | PR #5; ZIP bundle removed by the owner (upload is easier). Button row lined up with Copy; the link copies itself. |
 | D4 | File index so files aren't opened to find code | done | `FILE_INDEX.md` from `scripts/file-index.sh`. |
 | D5 | Fewer, bigger commits | done (rule) | PRs #1–#5 used ~100 one-file commits; now one commit per build. |
 | D6 | Fewer files and lines overall | todo | Merge duplicated app/desktop code into `shared/`; split `DetailsScreen.kt`, `TorrentEngine.kt`, `PlayerController.kt`. One area at a time. |
-| D7 | Redaction fixes | todo | `DiagnosticBundle.kt` copies `PublicLogUploader`'s regexes (share one). The IPv4 rule also eats version numbers ("Client: libtorrent [IPv4 redacted]"). |
-| D8 | `SOURCE: close … in 1796598488345ms` | todo | `TorrentDataSource.close` logs when `opened` is 0 (closed before open); skip the time then. |
+| D7 | Redaction eats "libtorrent 2.1.0.0" as an IP | ready | Fixed in `PublicLogUploader`; the duplicate rules went with the ZIP. |
+| D8 | `SOURCE: close … in 1796598488345ms` | ready | Not logged when the source was never opened. |
+| D9 | "performance warning: max outstanding…" fills Diagnostics twice a second (finished torrent) | ready | Same warning logged at most every 30 s. The setting it complains about is already tuned for streaming (`Settings.kt`). |
 
 ## Research only (write-up, no code)
 - R1 Full shader + LUT support — how it would work per player (ExoPlayer GL effects / VLC), cost.

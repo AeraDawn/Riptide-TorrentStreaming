@@ -100,7 +100,7 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
     private var readTotal = 0L
 
     override fun close() {
-        if (!closed) TorrentEngine.debug("SOURCE") { "close at $position after ${readTotal}B in ${System.currentTimeMillis() - opened}ms" }
+        if (!closed && opened > 0) TorrentEngine.debug("SOURCE") { "close at $position after ${readTotal}B in ${System.currentTimeMillis() - opened}ms" }
         closed = true
         try {
             raf?.close()

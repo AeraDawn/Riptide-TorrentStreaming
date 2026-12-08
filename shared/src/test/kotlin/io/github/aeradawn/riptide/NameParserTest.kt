@@ -65,6 +65,16 @@ class NameParserTest {
         assertEquals(87, q.episode)
     }
 
+    @Test fun animeEpisodesNumberedLikeResolutions() {
+        for (n in listOf(480, 576, 720, 1080)) {
+            val p = NameParser.parse("[SubsPlease] One Piece - $n (1080p) [A1B2C3D4].mkv")
+            assertEquals("One Piece", p.title)
+            assertEquals(n, p.episode)
+        }
+        assertEquals(720, NameParser.parse("[Group] One Piece 720 [480p].mkv").episode)
+        assertEquals("One Piece", NameParser.parse("One Piece - 1080 [1920x1080].mkv").title)
+    }
+
     @Test fun animeSeasonAndFormats() {
         val p = NameParser.parse("Death Note - 01x01 - Rebirth.mkv")
         assertEquals("Death Note", p.title)
