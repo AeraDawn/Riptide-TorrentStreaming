@@ -3,6 +3,13 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-08 — next beta (R5 backgrounds, A4, A5, U9, U10)
+- R mark (Home, opening animation) now matches the app icon exactly: R from the font's outline (`R_OUTLINE` in
+  LaunchIntro.kt) and the wave at the icon's measured positions (within edge pixels of `ic_launcher_glyph.png`).
+- Home wordmark: gradient across all of RIPTIDE ("RIP" was white).
+- Player stats light (both apps, `StreamLight.kt`): red solid = no peers (stalled), red blink = finding peers,
+  yellow blink = too slow, orange = too slow and no new peers for 45 s, green blink = fast enough but seek index
+  not here, green = fine, blue = whole file, blue blink = whole file and uploading. Needed rate = file size /
+  duration +10%, rate averaged over 5 s. `Stats` gained `fileLength`, `indexReady`, `complete` (read-only).
 - Watch history: each title looks like its library list row (poster, year, type, genres); the poster is kept
   with each sitting (`PlayLog` "p") so removed titles keep theirs (sittings from before this have none).
 - Logo: in-app R mark (Home, opening animation) gets the launcher icon's wave; BETA is orange text in the

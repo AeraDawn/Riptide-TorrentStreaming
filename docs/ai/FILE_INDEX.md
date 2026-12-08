@@ -7,11 +7,13 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 
 - 214 `shared/beta:selftest/PretendTv.kt` — The self-test's pretend TV: a minimal AirPlay video receiver on this device. The app casts to
 - 625 `shared/beta:selftest/SelfTest.kt` — The beta's self-test (Settings → Advanced, beta builds only): plays two public-domain films
+- 54 `shared/AnimeOrder.kt` — Anime packs numbered without the specials the listing counts (crossovers): such a pack's
+- 133 `shared/AnimeStills.kt` — Episode pictures for anime from Kitsu (public, no key). Cinemeta's come from metahub, which
 - 141 `shared/Backup.kt` — Backup to a single file: the library's torrents (with any manual matches), settings, and
 - 122 `shared/Credits.kt` — When the end credits start, from TheIntroDB (theintrodb.org): a free, community-built
 - 64 `shared/DownloadPins.kt` — Videos you chose to download (an episode, a season, a show or a film), as "hash:fileIndex".
 - 98 `shared/Duplicates.kt` — The same episode (or film) added more than once, from different torrents.
-- 103 `shared/EpisodeGuide.kt` — Every episode a show has (or will have), from its IMDb listing: so a show's page can show
+- 119 `shared/EpisodeGuide.kt` — Every episode a show has (or will have), from its IMDb listing: so a show's page can show
 - 31 `shared/Favorites.kt` — Favourite shows, films and anime: shown in their own row at the top of the Shows, Movies and
 - 594 `shared/Library.kt` — The library: torrents grouped into movies and shows, with metadata and watch progress. 
 - 63 `shared/LifetimeStats.kt` — All-time totals of data downloaded and uploaded (across app restarts), for the
@@ -22,7 +24,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 100 `shared/NameParser.kt` — Pulls title / year / season / episode out of scene-style release names, e.g.
 - 146 `shared/PeerMemory.kt` — Remembers which peers sent each torrent's data fastest, so the next time anything from that
 - 169 `shared/PieceTrace.kt` — Verbose-log summary of block traffic. libtorrent sends an alert for every 16 KB block
-- 119 `shared/PlayLog.kt` — H2: every sitting with a video — when it started and ended, and from where to where in the
+- 122 `shared/PlayLog.kt` — H2: every sitting with a video — when it started and ended, and from where to where in the
 - 57 `shared/PrepareAhead.kt` — Prepare episodes ahead (Settings → Streaming; off by default): while an episode plays, the
 - 59 `shared/Previews.kt` — Shows and films opened from the catalogue (search) that aren't in the library: their page
 - 34 `shared/SafeFiles.kt` — Saving small JSON files so a crash or power cut mid-save never loses them. 
@@ -33,7 +35,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 68 `shared/TestHooks.kt` — What the beta's self-test (Settings → Advanced, beta builds only) uses to drive and watch the
 - 1565 `shared/TorrentEngine.kt` — App-wide wrapper around a single libtorrent session.
 - 92 `shared/TorrentStore.kt` — Keeps the original .torrent files (the library is built on them) plus per-torrent seeding
-- 823 `shared/TorrentStream.kt` — One file inside a torrent, exposed as a byte range that can be read while it downloads.
+- 831 `shared/TorrentStream.kt` — One file inside a torrent, exposed as a byte range that can be read while it downloads.
 - 141 `shared/TorrentSubFiles.kt` — Subtitle and font files that come with a torrent, next to its videos: which belong to a
 - 116 `shared/Transfers.kt` — Live view of every torrent the app is downloading or seeding (Settings → Transfers). 
 - 166 `shared/UpdateCheck.kt` — Finds newer builds on the project's GitHub releases (each push makes one, tagged build-N) and
@@ -65,13 +67,13 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 605 `shared/ui/Backdrops.kt` — Vaporwave: a striped sun sinking behind a scrolling perspective grid. 
 - 135 `shared/ui/Buttons.kt` — The player's round buttons each sit in a slot this wide, so a row beside the seek bar
 - 67 `shared/ui/CombinedLibrary.kt` — The Library tab (Settings → Library → "One Library button"): shows, movies and anime as three
-- 276 `shared/ui/Components.kt` — Which library grid a poster was opened from. Only that grid's posters share keys with the
+- 272 `shared/ui/Components.kt` — Which library grid a poster was opened from. Only that grid's posters share keys with the
 - 643 `shared/ui/DetailsParts.kt` — Episodes as a list, or two columns when the window is wide. 
-- 669 `shared/ui/DetailsScreen.kt` — The video the big Play button plays: in-progress first, then the next unwatched episode. 
+- 674 `shared/ui/DetailsScreen.kt` — The video the big Play button plays: in-progress first, then the next unwatched episode. 
 - 151 `shared/ui/DiagnosticsScreen.kt` — Live view of what libtorrent is doing, with a Copy button for sharing. 
 - 126 `shared/ui/DownloadUi.kt` — Download state of a group of videos: none kept, downloading (with progress), or all downloaded. 
 - 223 `shared/ui/FirstRunSetup.kt` — First-run setup, shown over the app until it's finished or skipped: Google Drive sync, torrent
-- 168 `shared/ui/LaunchIntro.kt` — Plays once per launch. 
+- 184 `shared/ui/LaunchIntro.kt` — Plays once per launch. 
 - 918 `shared/ui/LibraryScreen.kt` — The same library page, focused differently for each bottom tab. 
 - 53 `shared/ui/Licenses.kt` — Third-party software in the app, with licences (kept in step with THIRD_PARTY_NOTICES.md). 
 - 99 `shared/ui/LookSettings.kt` — 
@@ -87,6 +89,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 204 `shared/ui/SettingsPickers.kt` — Pick any colour: common ones as swatches, or any hue, or a typed #RRGGBB. 
 - 399 `shared/ui/SettingsScreen.kt` — Settings categories, each with its own page. 
 - 288 `shared/ui/SettingsSections.kt` — The settings a section page edits (saved a moment after each change), and what the page around
+- 207 `shared/ui/ShaderBackdrops.kt` — The fade into the theme's base colour at the bottom, so text below stays readable. 
 - 77 `shared/ui/ShowVideoSettings.kt` — P13: a show's (or film's) own video settings, from its page's menu. "Default" follows Settings
 - 200 `shared/ui/SiteCatalog.kt` — Pick a site from the community's list (the definitions Jackett and Prowlarr use), then fill
 - 108 `shared/ui/SourceTorrents.kt` — The torrents a show or film's videos come from, each with a button to take it out of the
@@ -95,11 +98,20 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 404 `shared/ui/TorrentSearchScreen.kt` — Search the indexers set up in Jackett / Prowlarr and add results to the library. 
 - 209 `shared/ui/TransfersPage.kt` — Settings → Transfers: every torrent downloading or seeding, live. 
 - 87 `shared/ui/UpdateUi.kt` — Asks to install a downloaded update (or to fetch one that couldn't be downloaded here). 
-- 102 `shared/ui/WatchHistoryPage.kt` — H2: Settings → Library → Watch history. Shows (most recently watched first) → episodes →
+- 138 `shared/ui/WatchHistoryPage.kt` — H2: Settings → Library → Watch history. Shows (most recently watched first) → episodes →
+- 73 `shared/ui/shaders/AeroBubblesShader.kt` — 
+- 104 `shared/ui/shaders/AuroraShader.kt` — 
+- 50 `shared/ui/shaders/LavaShader.kt` — 
+- 327 `shared/ui/shaders/PaperShaders.kt` — Glow blobs: Paper Mesh Gradient (distortion 0.8, swirl 0.1, no grain) with 4 theme colours. 
+- 46 `shared/ui/shaders/RainShader.kt` — 
+- 71 `shared/ui/shaders/ShaderLayer.kt` — A runtime shader for the animated backgrounds: AGSL on Android 13+, Skia SkSL on PC
+- 79 `shared/ui/shaders/StarNestShader.kt` — 
+- 132 `shared/ui/shaders/VaporwaveShader.kt` — 
 - 10 `shared/stable:selftest/SelfTest.kt` — Stable builds have no self-test (the real one is in shared/src/beta, beta builds only). 
 
 ## app
 
+- 28 `app/AgslBackdropShader.kt` — An animated background shader on Android 13+ (AGSL). Uniforms are changed in place each frame. 
 - 23 `app/App.kt` — 
 - 41 `app/AppIcon.kt` — The launcher icon follows the theme: each theme (and each accent colour, for the themes that
 - 63 `app/AssSupport.kt` — ASS/SSA subtitles drawn by libass (libass-android), as their files ask: fonts (including
@@ -111,7 +123,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 328 `app/MainActivity.kt` — 
 - 164 `app/Platform.kt` — Android side of the small platform layer the shared code uses (the Windows app has its own
 - 122 `app/PlayerActivity.kt` — 
-- 1189 `app/PlayerController.kt` — Player state and actions shared by the player UI. 
+- 1195 `app/PlayerController.kt` — Player state and actions shared by the player UI. 
 - 181 `app/SeedService.kt` — Keeps torrents downloading/seeding in the background until each one reaches the
 - 363 `app/SubtitleSearch.kt` — Finds subtitles online for the video being played, and picks the best match.
 - 119 `app/TorrentDataSource.kt` — Media3 DataSource that reads a torrent file straight off disk, blocking on pieces that
@@ -126,7 +138,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 283 `app/transcode/TsMuxer.kt` — Minimal MPEG-TS muxer for H.264 (Annex B) + AAC (ADTS), written as HLS segments.
 - 316 `app/ui/PlatformUi.kt` — The system back gesture/button (same signature as the Windows app's own BackHandler). 
 - 422 `app/ui/PlayerCasting.kt` — Device list: Chromecasts and AirPlay receivers found on the Wi-Fi. 
-- 715 `app/ui/PlayerControls.kt` — Seek bar showing played (gradient), buffered (white) and downloaded torrent pieces (blue). 
+- 718 `app/ui/PlayerControls.kt` — Seek bar showing played (gradient), buffered (white) and downloaded torrent pieces (blue). 
 - 460 `app/ui/PlayerUi.kt` — The player's opening animation, 0 → 1: the seek bar folds out from the middle, the play button
 - 78 `app/ui/QuietWeb.kt` — Keeps the in-app browser on the site it was opened for: torrent sites are full of pop-ups,
 - 59 `app/ui/SubtitleStyle.kt` — The subtitle look from Settings → Subtitles & audio. Used by the phone's player and by the
@@ -141,9 +153,10 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 423 `desktop/Main.kt` — Screens of the main window. 
 - 146 `desktop/NativeLibs.kt` — Loads libtorrent's Windows DLL from the app's install folder before libtorrent is used. 
 - 123 `desktop/Platform.kt` — Where things live on Windows, and small desktop helpers used across the app. 
-- 799 `desktop/PlayerController.kt` — Player states, as the UI understands them. 
+- 805 `desktop/PlayerController.kt` — Player states, as the UI understands them. 
 - 90 `desktop/Prefs.kt` — A small key/value store saved as JSON in the app's data folder; the same shape as
 - 97 `desktop/SeedService.kt` — Keeps torrents downloading/seeding in the background until each one reaches the
+- 25 `desktop/SkslBackdropShader.kt` — An animated background shader on the PC (Skia SkSL). A new Skia shader is made each frame. 
 - 263 `desktop/Updater.kt` — Windows updates, applied in place without an installer.
 - 326 `desktop/cast/CastManager.kt` — Casting to TVs: Chromecast / Google TV (Google Cast) and AirPlay. Files a TV can't play
 - 221 `desktop/cast/ChromecastClient.kt` — A minimal Google Cast (CASTV2) sender: enough to launch the Default Media Receiver on a
@@ -157,7 +170,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 38 `desktop/ui/BackHandler.kt` — "Back" on desktop: Esc, the mouse's back button, Alt+Left and the title bar's back arrow.
 - 290 `desktop/ui/PlatformUi.kt` — A sheet over the current screen: a centred card on a PC. 
 - 360 `desktop/ui/PlayerCasting.kt` — Device list: Chromecasts and AirPlay receivers found on the Wi-Fi. 
-- 662 `desktop/ui/PlayerControls.kt` — Seek bar showing played (gradient), buffered (white) and downloaded torrent pieces (blue). 
+- 665 `desktop/ui/PlayerControls.kt` — Seek bar showing played (gradient), buffered (white) and downloaded torrent pieces (blue). 
 - 466 `desktop/ui/PlayerUi.kt` — The video picture, scaled per the Fit / Zoom / Stretch setting. 
 - 190 `desktop/ui/Sidebar.kt` — Full-screen toggle for the main window. 
 - 360 `desktop/ui/SyncScreen.kt` — Google Drive sign-in with its one-time Google Cloud setup (also used by first-run setup). 

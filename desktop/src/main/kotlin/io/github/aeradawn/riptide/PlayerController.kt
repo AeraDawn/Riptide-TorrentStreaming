@@ -171,6 +171,9 @@ class PlayerController {
     var tracksVersion by mutableIntStateOf(0)
         private set
     var stats by mutableStateOf<TorrentStream.Stats?>(null)
+    /** The stats light (colour and blink) for the open video. */
+    var light by mutableStateOf(StreamLight.State.GATHERING)
+    private var lightTracker = StreamLight()
         private set
     var pieces by mutableStateOf(BooleanArray(0))
         private set
@@ -281,6 +284,7 @@ class PlayerController {
             while (isActive) {
                 stream?.let { s ->
                     stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
+                    light = lightTracker.update(stats, player.duration.coerceAtLeast(0))
                     pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
                 }
                 lookUpIntro()
@@ -336,6 +340,8 @@ class PlayerController {
         TestHooks.player = probe
         error = null
         stats = null
+        lightTracker = StreamLight()
+        light = StreamLight.State.GATHERING
         pieces = BooleanArray(0)
         title = s.fileName
         subtitle = null

@@ -672,6 +672,10 @@ class TorrentStream(
         val bufferedAheadBytes: Long,
         val state: String = "",
         val tracker: String? = null,
+        /** For the stats light ([StreamLight]): file size, seek index here, whole file here. */
+        val fileLength: Long = 0,
+        val indexReady: Boolean = false,
+        val complete: Boolean = false,
     )
 
     fun stats(): Stats {
@@ -692,6 +696,10 @@ class TorrentStream(
             bufferedAheadBytes = max(0, bufferedEnd - readPosition),
             state = runCatching { st.state().name.lowercase().replace('_', ' ') }.getOrDefault(""),
             tracker = TorrentEngine.trackerMessage(infoHash),
+            fileLength = length,
+            // Read-only checks of pieces already here (cheap); no effect on what's fetched.
+            indexReady = completeCached || indexReady(),
+            complete = completeCached || ahead > lastPiece && isComplete(),
         )
     }
 

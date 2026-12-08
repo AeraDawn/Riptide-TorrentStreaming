@@ -29,8 +29,17 @@ Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log.
   Android 12 falls back. Vaporwave author link still missing in notices (owner has it).
 - A4 + A5, U9 + U10 (old wip patch, now applied).
 
+- Later builds the same day (owner to test): R5 fixes (Aero bubbles drawn one by one, bigger, rising;
+  Aurora colour via soft curve + jittered steps; Synthwave SPEED 2); A4 regression fix (listing no longer waits
+  for Kitsu: `EpisodeGuide.withAnimePictures` after the page shows); watch history rows like library list
+  (`WatchHistoryPage.kt`, poster kept in `PlayLog` "p"); R mark = app icon (`RiptideMark` in LaunchIntro.kt,
+  `R_OUTLINE` path, positions measured from `ic_launcher_glyph.png`); wordmark gradient over all of RIPTIDE
+  (`Wordmark`, Components.kt); BETA orange text; player stats light (`StreamLight.kt`; controllers'
+  `light`/`lightTracker` set in the stats poll; `StatsPill(stats, light)` in both PlayerControls; `Stats`
+  gained `fileLength`, `indexReady`, `complete`).
+
 ## Next group
-1. Fix whatever the owner reports from the R5 test.
+1. Fix whatever the owner reports from these builds.
 2. **R1 Android: shaders + LUTs** — code. Media3 `effect` (`ExoPlayer.setVideoEffects`, `SingleColorLut`),
    Picture menu (presets + .cube import), per-show setting (P13). Android player: `app/…/PlayerController.kt`,
    `app/…/ui/PlayerControls.kt`; settings model `Settings.kt` (new fields need defaults).

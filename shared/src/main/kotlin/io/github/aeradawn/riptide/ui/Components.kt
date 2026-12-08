@@ -216,8 +216,8 @@ fun Wordmark(modifier: Modifier = Modifier) {
         Spacer(Modifier.width(10.dp))
         // The name in the brand font (wide, so a little smaller than titleLarge).
         val name = MaterialTheme.typography.titleLarge.copy(fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = androidx.compose.ui.unit.TextUnit(18f, androidx.compose.ui.unit.TextUnitType.Sp))
-        Text("RIP", style = name)
-        Text("TIDE", style = name.merge(androidx.compose.ui.text.TextStyle(brush = BrandGradientH)))
+        // One gradient across the whole name (it was white "RIP" + gradient "TIDE").
+        Text("RIPTIDE", style = name.merge(androidx.compose.ui.text.TextStyle(brush = BrandGradientH)))
         if (io.github.aeradawn.riptide.BuildChannel.BETA) {
             Spacer(Modifier.width(8.dp))
             // Orange, in the name's own font; no badge behind it.

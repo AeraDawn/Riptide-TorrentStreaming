@@ -228,7 +228,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     }
                     if (look.skipButtons) SpinButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds", 1f) { c.seekBy(skipMs); poke() }
                 }
-                if (prefs.showPlayerStats && look.statsPlace == "CENTER") StatsPill(c.stats)
+                if (prefs.showPlayerStats && look.statsPlace == "CENTER") StatsPill(c.stats, c.light)
             }
         }
 
@@ -263,7 +263,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
         AnimatedVisibility(buffering && !showUi && c.error == null, Modifier.align(Alignment.Center), enter = fadeIn(), exit = fadeOut()) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 LoadingRing(Modifier.size(64.dp))
-                if (prefs.showPlayerStats) StatsPill(c.stats)
+                if (prefs.showPlayerStats) StatsPill(c.stats, c.light)
             }
         }
 

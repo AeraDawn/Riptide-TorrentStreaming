@@ -124,7 +124,7 @@ internal fun TopBar(c: PlayerController, onBack: () -> Unit, onCast: () -> Unit,
                 }
             }
         }
-        if (topStats) { StatsPill(c.stats); Spacer(Modifier.width(10.dp)) }
+        if (topStats) { StatsPill(c.stats, c.light); Spacer(Modifier.width(10.dp)) }
         CircleIconButton(Icons.Rounded.Cast, "Cast to TV", onClick = onCast)
         Spacer(Modifier.width(10.dp))
         val fs by WindowControl.fullscreen
@@ -448,12 +448,15 @@ internal fun SpinButton(icon: ImageVector, description: String, direction: Float
     }
 }
 
-/** Download speed and peer count, centred under the play button. */
+/**
+ * Download speed and peer count, centred under the play button. The light shows how the download
+ * is keeping up ([StreamLight]): red no peers, yellow/orange too slow, green fine, blue whole file.
+ */
 @Composable
-internal fun StatsPill(stats: TorrentStream.Stats?) {
+internal fun StatsPill(stats: TorrentStream.Stats?, light: io.github.aeradawn.riptide.StreamLight.State) {
     val t = rememberInfiniteTransition(label = "pulse")
-    val pulse by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(630), RepeatMode.Reverse), label = "p")
-    val active = (stats?.downloadRate ?: 0) > 0
+    // A soft, slow blink.
+    val pulse by t.animateFloat(0.3f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "p")
     Row(
         Modifier
             .clip(CircleShape)
@@ -465,9 +468,9 @@ internal fun StatsPill(stats: TorrentStream.Stats?) {
         Box(
             Modifier
                 .size(8.dp)
-                .graphicsLayer { alpha = if (active) pulse else 0.4f }
+                .graphicsLayer { alpha = if (light.blink) pulse else 1f }
                 .clip(CircleShape)
-                .background(if (active) Palette.Mint else Palette.TextFaint)
+                .background(Color(light.color))
         )
         Spacer(Modifier.width(10.dp))
         Icon(Icons.Rounded.CloudDownload, null, tint = videoFg(), modifier = Modifier.size(16.dp))
