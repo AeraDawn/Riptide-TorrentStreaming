@@ -23,7 +23,7 @@ uniform float3 uHaze;
 uniform float3 uGlow;
 uniform float3 uSun;
 
-const float SPEED = 10.0;
+const float SPEED = 2.0; // original 10 felt far too fast as a background
 
 float hash21(float2 co) { return fract(sin(dot(co, float2(1.9898, 7.233))) * 45758.5433); }
 

@@ -82,7 +82,7 @@ private fun AeroShaderSky(modifier: Modifier, intensity: Float): Boolean {
     Box(modifier) {
         AeroSky(Modifier.fillParent(), intensity, shaderOn = true)
         ShaderCanvas(sh, Modifier.fillParent(), intensity * 0.8f) {
-            set("uRows", 6f); set("uSpeed", 0.5f)
+            set("uRows", 3.5f); set("uSpeed", 0.6f) // bigger bubbles than the original's 10 rows
             color("uColA", a); color("uColB", b); color("uColC", c)
         }
         InkFade(0.45f)

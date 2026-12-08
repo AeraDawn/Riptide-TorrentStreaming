@@ -4,7 +4,8 @@ package io.github.aeradawn.riptide.ui.shaders
 // Port of "Aurora Borealis" by miskatonicstudio (godotshaders.com; see THIRD_PARTY_NOTICES.md).
 // Changes, mostly for cost: the 3D mesh becomes a fixed camera looking up into a wide box;
 // a fixed number of steps (24 phone / 48 PC) instead of 0.01-sized steps (~350);
-// the noise texture is procedural value noise; colour fades from uColor (low) to uColTop (high).
+// the noise texture is procedural value noise; colour fades from uColor (low) to uColTop (high);
+// softer edges, jittered steps and a soft brightness curve (no clipping to white).
 // Same source runs as AGSL (Android 13+) and SkSL (PC). Uniforms:
 //   iResolution, iTime (frozen for reduced motion), uIntensity 0..1, uColor, uColTop.
 object AuroraShader {
@@ -23,7 +24,7 @@ uniform float3 uColTop;
 // Original defaults.
 const float SPEED = 0.01;
 const float OFFSET = 0.0;
-const float SMOOTHNESS = 0.15;
+const float SMOOTHNESS = 0.35; // original 0.15: hard-edged gaps with our fewer steps
 const float DISTORT = 1.0;
 const float SCALE = 0.02;
 const float BASE_DENSITY = 2.0;
@@ -82,10 +83,11 @@ half4 main(float2 fragCoord) {
     if (tEnd <= t0) return half4(0.0);
 
     float stepLen = (tEnd - t0) / float(STEPS);
+    float jitter = hash(fragCoord); // per-pixel start offset hides banding between steps
     float density = 0.0;
     float hSum = 0.0;
     for (int i = 0; i < STEPS; i++) {
-        float3 p = ro + rd * (t0 + (float(i) + 0.5) * stepLen);
+        float3 p = ro + rd * (t0 + (float(i) + jitter) * stepLen);
         float2 tuv = float2(p.x / BOX.x + 1.0, p.z + 1.0) * 0.5;
         float pd = BASE_DENSITY * stepLen * (1.0 - p.y) * 0.5 * randomWave(tuv);
         density += pd;
@@ -93,10 +95,10 @@ half4 main(float2 fragCoord) {
     }
     float h = density > 0.0 ? hSum / density : 0.0;
     float3 col = mix(uColor, uColTop, smoothstep(0.3, 0.9, h));
-    float a = clamp(density, 0.0, 1.0) * uIntensity;
-    // Albedo + emission on an unlit sky = colour * density * (1 + emission), then clamp.
-    float3 rgb = clamp(col * density * (1.0 + EMISSION), 0.0, 1.0) * uIntensity;
-    return half4(half3(rgb), half(a)); // additive-ish glow, premultiplied
+    // Original: colour * density * (1 + emission), clamped, which turns white once bright.
+    // Here a soft curve on the amount keeps the colour.
+    float a = (1.0 - exp(-density * (1.0 + EMISSION) * 0.35)) * uIntensity;
+    return half4(half3(col * a), half(a)); // premultiplied
 }
 """
 }
