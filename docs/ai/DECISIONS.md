@@ -1,46 +1,37 @@
-# Development Decisions
+# Decisions
 
-Record durable architectural and workflow decisions here. Add the date, context, decision, alternatives considered and consequences when making a new decision.
+Lasting decisions. Add new ones at the end: date, decision, why.
 
-## Current working agreements
+## From the owner (standing)
+- **O-1 Branches.** Work on `Riptide-Beta`; `main` is stable and gets a release only when the owner asks.
+- **O-2 Builds.** Nothing is built, committed or pushed until the owner says "build". Changes are
+  batched into one build; ask first whether there's more.
+- **O-3 Legally clean.** No bundled torrent sites and no direct connections to them. Sites come from the
+  community list (Prowlarr Cardigann definitions) or the user. New site types are generic.
+  "Best releases" lists (e.g. SeaDex) or ID-based sources may be added by the user by URL, never shipped.
+- **O-4 No client spoofing.** Riptide identifies as itself.
+- **O-5 Tests stay out of main builds** (the self-test lives in `shared/src/beta`).
+- **O-6 Anime by absolute number.** Anime is searched, matched and labelled by absolute episode number;
+  seasons are kept internally because metadata has them. Long anime shown in groups (default 50).
+- **O-7 Speed first.** Fastest play-to-picture of any torrent streamer; exact-range index fetch and
+  custom block requests (own libtorrent4j fork) are kept.
+- **O-8 Research items need approval.** Shaders/LUTs, frame generation, watch profiles, proxy lists:
+  write-ups only until the owner says go.
 
-### D-001 — Development branch
-- **Decision:** Use `Riptide-Beta` as the initial development baseline for this infrastructure branch.
-- **Context:** First-pass branch comparison found beta ahead of main with no commits behind at the time of audit; beta also contained newer development work.
-- **Consequence:** `main` remains the stable-release branch. Re-check branch divergence before rebasing or merging; this relationship can change.
+## Engineering
+- **D-1 Shared first.** Common logic and UI live in `shared/`. Player, DB and casting are still
+  per-platform (Media3 on Android, VLC on Windows); merging duplicated code is a goal, done one area at a time.
+- **D-2 High-risk code changes narrowly:** `TorrentEngine`, `TorrentStream`, storage cleanup, resume data,
+  private-tracker behaviour.
+- **D-3 New small stores are JSON files via `SafeFiles`** (e.g. `WatchHistory`), not Room tables,
+  so Android needs no migration and Windows shares the code.
+- **D-4 Diagnostics are user-started and redacted** (2026-12-07, PR #5). Public log links go through
+  `PublicLogUploader`, which strips trackers, keys, hashes, IPs and URLs. The Android ZIP adds device
+  info and the last crash report. Windows keeps its log-folder button.
+- **D-5 Change-aware CI** (2026-12-06, PR #4). Docs-only pushes run the quick check only.
 
-### D-002 — Keep platform-specific playback implementations
-- **Decision:** Preserve separate Android and Windows playback integrations unless a focused design review demonstrates a safe shared abstraction.
-- **Context:** Android uses Media3/ExoPlayer and a torrent data source; Windows uses VLC/vlcj and a local stream-serving path.
-- **Consequence:** Playback changes must consider platform-specific lifecycle, subtitle, data-source and casting behavior.
-
-### D-003 — Treat torrent engine and streaming as high risk
-- **Decision:** Avoid opportunistic refactoring of torrent engine, streaming, storage lifecycle and custom libtorrent4j integration.
-- **Context:** These systems affect startup speed, seeking, piece prioritisation, seeding, privacy and storage.
-- **Consequence:** Changes require narrow scope and relevant regression checks.
-
-### D-004 — Shared source changes require both-platform validation
-- **Decision:** Any change to shared source must be assessed against Android and Windows consumers.
-- **Context:** Shared Kotlin source is included in both app builds.
-- **Consequence:** Run relevant checks for both platforms where feasible and document any untested platform.
-
-### D-005 — Documentation-first AI workflow
-- **Decision:** Use `AI_INSTRUCTIONS.md`, `PROJECT_MAP.md`, task context maps and `CURRENT_TASK.md` to limit repeated codebase exploration.
-- **Context:** Large files and multi-platform code make broad rereads costly.
-- **Consequence:** Keep maps concise, update them when verified architecture changes, and never treat documentation as more authoritative than current source.
-
-### D-007 — Explicit, privacy-filtered diagnostic export
-- **Decision:** Provide two explicit Android diagnostic exports: a filtered ZIP shared through Android's chooser, and a filtered public paste link for quick log review. Both exclude torrent payloads, account data and settings; the ZIP additionally carries app/device metadata and retained crash details.
-- **Context:** External paste services can block automated retrieval, while Riptide already has live diagnostics, verbose log files and Android crash capture.
-- **Consequence:** Redact tracker URLs/hosts, passkeys, API tokens, long torrent hashes and IP addresses; warn that media/file names and device details may remain. Both exports are user-initiated; public paste URLs are accessible to anyone who obtains them. The player self-test and normal Diagnostics screen share one uploader. Android is the initial target; Windows retains its current log-folder workflow.
-
-## Pending decisions
-- Confirm preferred merge strategy for the infrastructure branch.
-- Determine whether a dedicated Gradle convention/build module would provide measurable value; do not restructure build logic without profiling.
-- Determine whether any oversized source files should be split after dependency and change-frequency analysis.
-
-
-### D-006 — Beta-first development and documentation maintenance
-- **Decision:** Implement and verify new work on `Riptide-Beta` or a short-lived branch based on it before considering promotion to `main`.
-- **Context:** Beta is the active development line; main is reserved for stable releases.
-- **Consequence:** Do not commit feature work directly to main. Promotion from beta to main requires completed review, verification and explicit project-owner approval. Keep the AI task tracker, current-task handoff, known issues, changelog, project map, architecture overview and relevant task maps updated as part of each implementation task.
+## Workflow (2026-12-08)
+- **W-1 AI docs live in `docs/ai/`**, read in the order given in `AI_INSTRUCTIONS.md`.
+- **W-2 One commit per build**, not per file.
+- **W-3 `FILE_INDEX.md` is generated** by `scripts/file-index.sh`; use it instead of exploring.
+- **W-4 Unbuilt code is kept as a patch in `docs/ai/wip/`** until the next build.

@@ -1,97 +1,109 @@
-# Development Task Tracker
+# Tasks
 
-This is the master roadmap. Keep individual implementation sessions focused by copying one task and its acceptance criteria into `docs/ai/CURRENT_TASK.md`. Status values: `planned`, `in progress`, `blocked`, `done`, `deferred`. No task is marked done until verified.
+The full list from the owner, with status. Pick work from here; copy the active item into
+`CURRENT_TASK.md`. Update the status in the same change that does the work.
 
-## Bugs and fixes
+Status: **done** (in a beta build) · **built, test** (in beta, owner to check on device) ·
+**patch** (code written, in `wip/`, not built) · **cause found** · **partly** (some of it exists) ·
+**todo** · **research** (write-up only, no code until approved) · **owner** (waiting on the owner).
 
-### Anime and metadata
-- [ ] Fix anime episode previews, including previews after rematching.
-- [ ] Fix anime title matching/filtering: resolution-related information appears to be filtered incorrectly.
-- [ ] Fix episode names and preview images that fail to load reliably; rematching currently appears to correct them. Screenshot reference exists.
-- [ ] Fix anime resume UI incorrectly showing season/episode information.
+Last reviewed: 2026-12-08, against Riptide-Beta at 1780830 (after PR #5).
 
-### Windows
-- [ ] Fix layout previews on Windows.
-- [ ] Fix Cloudflare verification on Windows by completing the check in an in-app browser.
+## Anime and metadata
+| # | Item | Status | Notes |
+|---|---|---|---|
+| A1 | Anime episodes numbered like a resolution (One Piece 480, 720, 1080) always greyed out | patch | `NameParser` refused 360–2160 as episode numbers. Patch accepts them (a resolution always has its "p"), reruns the one-time reparse (v3) so existing files get their numbers. Test in `NameParserTest`. |
+| A2 | Anime resume button shows S/E | patch | `DetailsScreen` used `v.label`; patch uses `EpisodeGuide.label`. Same fix in both players' up-next card. |
+| A3 | Episode names and pictures missing until re-match (GoT screenshot: file names + show backdrop) | patch | Names/pictures were only written at match time; a failed or slow listing left them blank for good. Patch: show page always loads the listing and fills in what's missing; Cinemeta listing gets 45 s + a retry. |
+| A4 | Anime episode previews don't work, even after re-match | patch / cause found | Same cause as A3 for long anime (One Piece listing ≈1.3 MB timed out at 20 s). Separate: long anime show one repeated picture (One Piece screenshot) — Cinemeta's metahub thumbnails; not fixed. Option: per-episode pictures from another metadata source for anime. |
 
-### Player and interface
-- [ ] Investigate intermittent playback stutter, including fully downloaded episodes; network throughput is not the likely cause. Candidate Wi-Fi-only pause/resume race fix proposed in PR; verify on-device before marking resolved.
-- [ ] Investigate 4K playback stutter.
-- [ ] Investigate SIGABRT native crash when returning to Riptide during active playback; collect a diagnostic bundle from the affected device.
-- [ ] Investigate playback framerate issues using the supplied log.
-- [ ] Preserve subtitle selection/settings when switching apps and across player exits/re-entry.
-- [ ] Investigate incorrect credits/next-episode detection (reported on Game of Thrones S01E03), especially after the player remains backgrounded; screenshot reference exists.
-- [ ] Align play buttons with controls below when rendered beside the seek bar; screenshot reference exists.
-- [ ] Correct dropdown direction so it opens on the same side as its associated option; screenshot reference exists.
-- [ ] Correct Tomatometer and Metacritic score alignment when enabled with an OMDb key; screenshot reference exists.
-- [ ] Correct wave seek-bar rendering: the played section behind the playhead should show only the wave, not the underlying bar.
+## Windows
+| # | Item | Status | Notes |
+|---|---|---|---|
+| W1 | Layout previews broken on Windows | todo | Not investigated yet. |
+| W2 | Cloudflare check fails on Windows; do it in an in-app browser | todo | `search/WebAccess.kt` holds Cloudflare passes; Windows needs an embedded browser (e.g. JCEF/WebView2) to get them. |
 
-## Player features
+## Player and playback
+| # | Item | Status | Notes |
+|---|---|---|---|
+| P1 | Stutter here and there, even fully downloaded | todo | PR #3 confirmed working: log 2026-12-06 (beta 5-12-06) shows the policy pausing when the owner left Wi-Fi on purpose (18:08:54) and resuming on return (18:09:14), with no stream read undoing it. The stutter cause is still unknown; needs a log of a stutter with Verbose on. Minor: `Platform.onUnmeteredNetwork` treats "no network" as metered. |
+| P2 | 4K stutter | todo | Needs a log with Verbose on (decoder, dropped frames). |
+| P3 | Frame-rate issues (log promised) | owner | Waiting on the log. |
+| P4 | Crash log (SIGABRT returning to app while playing) | owner | Waiting on a diagnostic bundle (Settings → Diagnostics → Share bundle). |
+| P5 | Force-fetch the index blocks first (reload stutters casting) | todo | Startup already fetches the MKV Cues by exact range (`TorrentStream`); the reload is `seekWithIndex` when the index wasn't revealed yet. Fetch + reveal before first play instead of on first seek. |
+| P6 | GoT S01E03: credits prompt too early, after the player sat in the background | cause found (likely) | `Credits.startMs` takes the earliest TheIntroDB credits segment and accepts anything past half the duration; the duration used may be stale (`knownDurationMs`, or the TV's while casting). Check log for "Credits start at". |
+| P7 | Casting skips the next episode (plays the one after) | todo | Suspect a double advance: credits reached → watched + cast up-next, then end of video advances again. Check `startCastUpNext` and the end-of-video path. |
+| P8 | Private trackers: stalls with 0 peers on well-seeded torrents | todo | Re-announce on zero peers exists. New risk from PR #3: `resumeStreamIfAllowed` only resumes when the handle is the current stream's managed handle. |
+| P9 | Play buttons don't line up with the row below when beside the seek bar | cause found | Screenshot: the big play button is wider than the slot of the button under it, so forward-10 sits right of "more". Give each top button the same slot width as the row below. Both `PlayerControls.kt`. |
+| P10 | Tap the video to close an open player menu | todo | Both players. |
+| P11 | Wave seek bar: the played part should be only the wave, no bar behind | todo | `ui/SeekBars.kt`. |
+| P12 | Skip opening option | todo | `Credits.kt` already asks TheIntroDB, which also has intro times. |
+| P13 | Custom video settings per show (player + show menu) | todo | |
+| P14 | Anime-only player/subtitle settings in a player-settings submenu | todo | |
+| P15 | Better background animations | todo | Longer term. |
 
-### Playback
-- [ ] Add an option to skip opening sequences.
-- [ ] Prioritise torrent index blocks so the file index is available before playback/read operations need it; avoid reloads that cause casting stutter.
-- [ ] Investigate and plan full shader support.
-- [ ] Investigate LUT configuration/support.
-- [ ] Allow custom video settings per show, accessible from the player and show context menu.
-- [ ] Add anime-only conditional player/subtitle settings in a dedicated player-settings submenu.
-
-### Subtitles
-- [ ] Automatically find subtitles and select/enable available torrent-embedded subtitles.
-- [ ] Add subtitle preferences: prefer ASS, use supplied custom fonts, and preserve bold/italic styling.
-- [ ] Improve subtitle edge controls, including thickness.
-- [ ] Add additional anime language and subtitle options.
-- [ ] Move subtitle settings into player settings.
-- [ ] Persist subtitle selection and settings across player sessions and app switching.
-
-### Player interface
-- [ ] Close open player menus by tapping the video, without requiring the menu X.
-- [ ] Make long setting descriptions expandable by tapping the left side; collapsed text should be limited to two lines.
+## Subtitles
+| # | Item | Status | Notes |
+|---|---|---|---|
+| S1 | Chosen subtitles forgotten after switching apps / leaving the player | cause found (likely) | The choice is a `TrackSelectionOverride` tied to the current track groups; every `setMediaSource` (index reload, bad-read reload, adding subs) makes new groups and the choice drops. Nothing is saved per video. Fix: save the choice per video (language + label + external/embedded) and reapply on `onTracksChanged`. Both players. |
+| S2 | Auto-find subtitles | partly | Android: `autoFindSubtitles` uses the torrent's subtitle files, then online, when the video has none in your language. Windows: check. |
+| S3 | Torrent has subtitle files → select and turn them on | partly | Only happens when no embedded track matches your language. |
+| S4 | Subtitle preferences: prefer ASS, use supplied fonts | todo | libass already respects file fonts. |
+| S5 | Respect bold/italic | todo | Check the non-libass (SRT) path. |
+| S6 | Better edge settings (thickness etc.) | todo | `subtitleEdge` / `subtitleEdgeColor` exist; no thickness. |
+| S7 | Different language/subtitle options for anime | todo | Ties in with P14. |
+| S8 | Subtitle settings moved into player settings | todo | Part of the settings reorganisation. |
 
 ## Watch history and profiles
-- [ ] Preserve watch history and stopped playback seek points after all torrents for a title are removed.
-- [ ] Add a watch-history viewer: show list expands to episode entries with watch date/time and episode start/end playback timestamps.
-- [ ] Research multiple watch-through profiles with independent watched episodes and last-closed-episode seek points (e.g. solo viewing vs shared viewing). Suggest UI and implementation options; do not implement without approval.
+| # | Item | Status | Notes |
+|---|---|---|---|
+| H1 | Keep watched marks and stop points when all torrents for a title are removed | patch | New `WatchHistory.kt` (JSON file): saved on every removal, put back when the episode/film is added again; missing-episode rows show "Watched" / "Stopped at". |
+| H2 | Watch history viewer (shows → episodes → dates, from/to times) | todo | Needs a play log (start/stop positions per session); H1 only keeps the last state. |
+| H3 | Watch profiles (my watch-through vs. a shared one) | research | Write-up only. |
 
-## Torrent management and storage
-- [ ] Add an aggressive seeding setting.
-- [ ] Show torrent source/tracker in transfers.
-- [ ] Add an option to permanently seed only torrents from private trackers.
-- [ ] Revise maximum storage behavior: automatically delete not-yet-downloaded/unpinned content when over the configured limit; investigate why content is queued for download when nothing is explicitly marked for download. Screenshot reference exists.
-- [ ] Show separate storage totals for explicitly downloaded torrents and viewing cache.
-- [ ] Add a downloaded-content manager for browsing and removing explicitly downloaded torrents.
-- [ ] Add opt-in Pure Stream Mode: disable storage options, stream on the fly, automatically delete leftover viewing data after playback, warn about private-tracker implications, and remain off by default.
+## Torrents and storage
+| # | Item | Status | Notes |
+|---|---|---|---|
+| T1 | Aggressive seeding setting | todo | `keepSeeding`, `passiveSeeding` exist. |
+| T2 | Show each torrent's source in Transfers; option to permanently seed only private-tracker torrents | todo | `ui/TransfersPage.kt`. |
+| T3 | Storage maximum: anything over the max that isn't downloaded should be deleted; things queued for download that nobody chose (screenshot) | todo | `storageLimitGb` in Settings; cleanup in `TorrentStore`. |
+| T4 | Storage screen: separate total for explicit downloads vs. viewing cache; list to view/remove downloads | todo | `ui/StorageScreen.kt`, `DownloadPins.kt`. |
+| T5 | Pure stream mode (no storage, delete after viewing, private-tracker warning, off by default) | todo | |
 
-## Settings and navigation
-- [ ] Reorganise Network settings into submenus; add proxy configuration and investigate suggested free proxies sorted by device ping, with setup instructions.
-- [ ] Reorganise Appearance settings into submenus.
-- [ ] Reorganise torrent discovery/search settings into submenus.
-- [ ] Reorganise Player settings into submenus, including subtitle settings and anime-specific settings.
-- [ ] Replace the Save button with automatic persistence and an Undo/Revert action that restores the prior values.
+## Settings and UI
+| # | Item | Status | Notes |
+|---|---|---|---|
+| U1 | Settings save at once; Save button becomes Undo | todo | Settings use a draft + Save flow now. |
+| U2 | Network settings in submenus; proxy options | todo / research | Proxy settings: todo. Suggested free proxies by ping: research (security/privacy risk). |
+| U3 | Appearance settings in submenus | todo | |
+| U4 | Finding-torrents settings in submenus | todo | |
+| U5 | Player settings in submenus, subtitles moved in, anime submenu | todo | |
+| U6 | Preferred quality range | patch | 2K dropped by the owner (misunderstanding). Choices 4K, 1080p, 720p, 576p, 480p (576p new). Release names with "1440p"/"2K" or a frame size ("1920x1080") are now read for scoring. |
+| U7 | Dropdowns open on the same side as their option (screenshot) | todo | Dropdown in `ui/SettingsControls.kt` (settings) / `ui/Selection.kt`. |
+| U8 | Long setting descriptions: 2 lines, tap the left side to expand | todo | `ui/SettingsControls.kt`. |
+| U9 | Tomatometer / Metacritic misaligned with an OMDb key (screenshot) | todo | Badges are `ui/Posters.kt` (rating badges), used on the title page. |
 
-## Visual design and branding
-- [ ] Investigate better background animations (longer-term).
-- [ ] Replace the app name font and improve the logo; visual direction will be supplied by the project owner.
+## Branding and docs
+| # | Item | Status | Notes |
+|---|---|---|---|
+| B1 | Title and icon in Syncopate Bold; better logo | owner | Font chosen (Syncopate, Google Fonts, OFL). Owner to supply logo direction. |
+| B2 | Rewrite README: lead with fast starts and the modified libtorrent4j, then the must-haves | todo | |
 
-## Documentation and development workflow
-- [ ] Validate Android diagnostics exports on-device: ZIP bundle (metadata, recent events, verbose logs, retained crash report) and public paste link (shared uploader with player self-test); verify redaction and sharing. Implementation is in beta; device validation remains.
-- [ ] Rewrite README to foreground differentiators: fast stream startup, modified libtorrent4j branch, and core torrent-streaming capabilities.
-- [ ] Improve AI-assisted development/commit workflow to reduce repeated context loading and token use.
-- [ ] Maintain source-file maps and task-specific context documents; prefer reading only files relevant to the active task.
-- [ ] Review build process for unnecessary file scanning and reduce build time where safely possible. Change-aware CI batching is implemented in `ai/ci-build-batching`; verify workflow behavior before marking complete.
-- [ ] Reduce redundant files/code only where a measured maintenance benefit exists.
+## Workflow and token use
+| # | Item | Status | Notes |
+|---|---|---|---|
+| D1 | AI docs in `docs/ai/` | done | PR #1–#2; reviewed and corrected 2026-12-08. |
+| D2b | Wi-Fi-only fix (PR #3) | done | Confirmed by the 2026-12-06 log. |
+| D2 | Change-aware CI (docs-only pushes skip Gradle) | built, test | PR #4. Check the next docs-only push skips the build. |
+| D3 | Diagnostic ZIP + public log link | built, test | PR #5. Device test pending. |
+| D4 | File index so files aren't opened to find code | done | `FILE_INDEX.md` from `scripts/file-index.sh`. |
+| D5 | Fewer, bigger commits | done (rule) | PRs #1–#5 used ~100 one-file commits; now one commit per build. |
+| D6 | Fewer files and lines overall | todo | Merge duplicated app/desktop code into `shared/`; split `DetailsScreen.kt`, `TorrentEngine.kt`, `PlayerController.kt`. One area at a time. |
+| D7 | Redaction fixes | todo | `DiagnosticBundle.kt` copies `PublicLogUploader`'s regexes (share one). The IPv4 rule also eats version numbers ("Client: libtorrent [IPv4 redacted]"). |
+| D8 | `SOURCE: close … in 1796598488345ms` | todo | `TorrentDataSource.close` logs when `opened` is 0 (closed before open); skip the time then. |
 
-## Research only — approval required before implementation
-- [ ] Full shader/LUT support: explain architecture, options, platform compatibility, performance costs and implementation scope. No changes until approved.
-- [ ] Temporal frame generation: assess feasibility of reaching a preferred frame rate, including 60 FPS; explain technical requirements, compatibility and performance costs. No implementation or commits.
-- [ ] Multiple watch profiles: provide UI and data-model proposals only.
-- [ ] Proxy suggestions: assess free-proxy discovery, latency measurement, reliability, security and operational risks.
-
-## External evidence / references to attach
-- Screenshots: anime episode metadata/previews; player control alignment; dropdown direction; storage settings/queue behavior; score alignment; Game of Thrones S01E03 credits prompt.
-- Playback/framerate log: to be supplied.
-- Crash log: to be supplied.
-- Logo/font direction: to be supplied.
-
-## Status
-All items above are newly captured from the supplied roadmap and have not yet been revalidated against current application behavior. Keep status unchecked until investigated or implemented.
+## Research only (write-up, no code)
+- R1 Full shader + LUT support — how it would work per player (ExoPlayer GL effects / VLC), cost.
+- R2 Frame generation to a preferred frame rate (60 fps) — what it would take.
+- R3 Watch profiles (H3).
+- R4 Suggested free proxies sorted by ping (U2).

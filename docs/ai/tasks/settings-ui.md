@@ -2,8 +2,8 @@
 
 ## Start here
 - Model/persistence: `shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt`
-- Main settings UI: `shared/src/main/kotlin/io/github/aeradawn/riptide/SettingsScreen.kt`
-- Settings sections: `shared/src/main/kotlin/io/github/aeradawn/riptide/SettingsSections.kt`
+- Main settings UI: `shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsScreen.kt`
+- Settings sections: `shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt`
 
 ## Inspect for a task
 Trace setting model defaults, JSON serialization/backwards compatibility, platform preference storage, draft/preview/commit flow, UI state and dependent settings.

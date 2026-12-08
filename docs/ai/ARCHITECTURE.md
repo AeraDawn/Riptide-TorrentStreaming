@@ -1,62 +1,48 @@
-# Architecture Overview
+# How things work
 
-> Maintained with the AI development workflow in `docs/ai/AI_INSTRUCTIONS.md`.
+Flows that span several files. Where to find each file: `PROJECT_MAP.md`.
 
-> First-pass architectural notes from the `Riptide-Beta` branch. Validate details against current code before making design decisions.
+## Play a video
+1. `TorrentEngine` adds/finds the torrent (resume data, saved DHT, remembered peers).
+2. `TorrentStream` opens the file: it fetches the MP4 moov or MKV Cues by exact byte range first,
+   sets piece deadlines ahead of the read point, and uses the forked libtorrent4j `requestBlocks` /
+   `requestRange` to get exact blocks, so reads can start before a whole piece arrives (~4 s starts).
+3. Android: ExoPlayer reads through `TorrentDataSource`. Windows: VLC reads from a local stream server.
+4. An MKV whose index isn't revealed yet: the first seek waits for the index, then reloads the media
+   (`seekWithIndex`). A read that later fails its piece check also reloads. Every reload rebuilds the
+   track groups (this is what loses a chosen subtitle, see S1).
+5. `Credits.startMs` (TheIntroDB) gives the credits time; reaching it marks the episode watched and
+   shows/starts the next one. `PrepareAhead` can warm the next episode.
 
-## Application structure
-Riptide has Android (`app/`) and Windows desktop (`desktop/`) applications, with a substantial shared Kotlin source area (`shared/`). The shared sources are included by the application builds rather than maintained as a standalone Gradle module.
+## Add a torrent → episodes with names
+1. `Library.add` parses each file with `NameParser` (title, season, episode; anime "- 87" style).
+2. It's matched to Cinemeta (`Metadata`); anime titles via AniList. Shows get `fetchEpisodes`, which
+   maps anime absolute numbers onto seasons and writes episode name, summary and picture into the DB.
+3. The show page reads names/pictures from the DB; `EpisodeGuide` gives the full list (missing episodes,
+   anime absolute labels). If the listing fetch failed at match time, names stay blank — the wip patch
+   fills them from the guide when the page opens.
+4. `READER_VERSION`/`reparseEpisodes` re-reads old file names once when parsing improves.
 
-## Major subsystems
+## Anime numbering
+Stored as season + episode (because metadata has seasons); shown, searched and matched by absolute
+number via `EpisodeGuide.label` and `EpisodeFinder`. Anything that prints an episode label must use
+`EpisodeGuide.label(video, media)`, never `video.label`.
 
-### Torrent engine and streaming
-- `TorrentEngine.kt` is the primary entry point for the libtorrent session/engine integration.
-- `TorrentStream.kt` handles reading torrent-backed files for playback, including piece access and seeking.
-- The project uses a modified/custom libtorrent4j distribution. Treat its API and native behavior as a critical dependency; do not replace or upgrade it casually.
-- Streaming, seeding, privacy, resume data, storage limits and piece prioritisation are tightly coupled. Changes require careful regression checks.
+## Search
+`TorrentSearch` runs the user's sites (`SiteSearch`: Cardigann community definitions, Jackett/Prowlarr,
+user-added) and parses results (`ResultParser`). `EpisodeFinder` builds queries for missing episodes,
+decides packs vs singles and `plan()`s picks, scored by `ReleaseInfo.quality` and seeders.
+Cloudflare passes come from an in-app browser on Android (`WebAccess`); Windows has none yet.
 
-### Playback
-- Android uses Media3/ExoPlayer with a custom torrent-backed `TorrentDataSource`.
-- Windows uses VLC through vlcj and a local streaming/serving path.
-- Playback UI and some control concepts may be shared, but engine integration, data sources, subtitle handling and lifecycle behavior are platform-specific.
-- Verify behavior when the app is backgrounded, casting, seeking, switching apps, and resuming playback.
+## Settings
+One `AppSettings` model in `Settings.kt`, saved as JSON / platform prefs; every field has a default so
+old settings load. The settings screen edits a draft and saves on Save (to become autosave + Undo).
 
-### Metadata and anime
-- Metadata/title handling is in shared code, with episode matching supported by episode guide/finder and release-name parsing components.
-- Torrent release parsing, title normalization, season/episode extraction, resolution filtering, metadata matching and preview lookup can interact. Diagnose the data flow end-to-end rather than treating every symptom as a display-only issue.
+## Storage
+Viewing cache and user-chosen downloads (`DownloadPins`) share the torrent store; `storageLimitGb`
+bounds it. Watch state lives on library videos; when torrents are removed it's lost — the wip patch adds
+`WatchHistory` (JSON) to keep and restore it.
 
-### Library, history and storage
-- Library/history persistence is represented by `Library.kt` and `LibraryDb.kt`.
-- Torrent storage and download pinning have separate components, including `TorrentStore.kt` and `DownloadPins.kt`.
-- Streaming cache, explicitly downloaded content, retained watch history and torrent lifecycle must be distinguished. Removing a torrent should not implicitly erase user history unless explicitly intended.
-
-### Search
-- Torrent search has orchestration and parsing components, including `TorrentSearch.kt`, `SiteSearch.kt`, and `ResultParser.kt`.
-- Search results feed metadata and episode matching; changes to parsing can affect anime titles and resolution/quality selection.
-
-### Settings and UI
-- Settings are represented by an `AppSettings` model serialized as JSON and persisted through platform preferences.
-- The settings UI currently uses an editable draft/preview/commit flow. Automatic-save plus revert behavior should preserve a clear original-value snapshot and handle validation and dependent settings.
-- Shared Compose UI is used for substantial parts of the interface; platform-specific capabilities still need explicit handling.
-
-### Diagnostics and log sharing
-- `VerboseLog.kt` writes the full verbose log and app/peer/torrent split logs. `PublicLogUploader` in the same shared source owns the explicit public-paste upload flow used by the beta player self-test and shared Diagnostics screen on Android and Windows.
-- Android `DiagnosticBundle.kt` creates a separate privacy-filtered ZIP with app/device metadata, current events, available verbose logs and the retained crash report. The ZIP is shared via Android FileProvider; public paste upload does not include the crash report or full device metadata.
-- Public uploads are user-initiated and must pass through `PublicLogUploader` sanitization. A paste URL is public to anyone who obtains it; media/file names and contextual details may remain.
-
-### Casting and local serving
-- Shared casting and stream-server components exist. The Windows and Android playback/serving paths should be checked independently when changing stream behavior.
-
-## Cross-platform change checklist
-- Does the change belong in shared code, Android, desktop, or more than one?
-- Are platform-specific lifecycle, filesystem, network, player, or permission APIs involved?
-- Do Android and Windows expose the same settings and user-visible behavior?
-- Does the shared API change compile for both consumers?
-- Are serialization defaults and backwards compatibility preserved?
-- Are tests or build checks available for both platforms?
-
-## Architectural cautions
-- Treat torrent engine, streaming, player lifecycle, storage cleanup and private-tracker behavior as high-risk.
-- Avoid broad refactors of large files during feature work.
-- Preserve existing custom libtorrent4j integration unless a task specifically targets it.
-- Do not assume all code under `shared/` is platform-neutral merely because it is located there.
+## Diagnostics
+`VerboseLog` writes full + split logs (app/peers/torrent). `PublicLogUploader` uploads them redacted to
+pastes.dev (fallbacks paste.rs, dpaste.com). Android also builds a redacted ZIP with the last crash report.

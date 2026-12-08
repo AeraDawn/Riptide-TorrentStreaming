@@ -1,57 +1,66 @@
-# AI Development Instructions
+# AI Instructions
 
-These instructions apply to AI assistants working in Riptide.
+Riptide: torrent-streaming app for Android and Windows (Kotlin, Compose). Owner: AeraDawn.
+Read this file, then `CURRENT_TASK.md`. Open anything else only when the task needs it.
 
-## Core rules
-1. Read `docs/ai/AI_INSTRUCTIONS.md` first, then `docs/ai/CURRENT_TASK.md`. Read only relevant sections of `docs/ai/PROJECT_MAP.md`, `docs/ai/ARCHITECTURE.md`, and the matching task context document under `docs/ai/tasks/`.
-2. Treat `Riptide-Beta` as the development baseline unless the task explicitly names another branch. Stable releases are maintained separately on `main`.
-3. Do not assume the repository's architecture from memory. Verify paths, declarations, call sites, platform source sets, and tests against the current branch before editing.
-4. Keep changes scoped to the active task. Do not opportunistically refactor unrelated code, rename files, reformat large files, or change dependencies.
-5. Prefer targeted reads: inspect the relevant class/function and its direct callers/callees. Expand the read set only when evidence requires it.
-6. Shared source changes can affect both Android and Windows. Check both consumers and platform-specific implementations before changing shared contracts.
-7. Preserve existing behavior unless the task explicitly changes it. Pay special attention to torrent privacy, storage lifecycle, playback seeking, resume data, subtitle selection, and platform differences.
-8. Never claim a build or test passed unless it was actually run and its result observed. Record commands, platform, and outcomes.
-9. Do not execute repository scripts, Gradle tasks, or downloaded binaries without reviewing what they do first. Build scripts can execute arbitrary code.
-10. Do not expose credentials, API keys, private tracker details, personal data, or signing material in logs, commits, documentation, or responses.
+## Reading order (keep token use low)
+1. `CURRENT_TASK.md` — what's in flight, the handoff from the last chat.
+2. `TASKS.md` — the full list with status. Pick items from here.
+3. `FILE_INDEX.md` — every source file, its size and what it does. Use it instead of listing or opening files.
+4. `PROJECT_MAP.md` — which files own which feature. `tasks/<area>.md` — findings for one area.
+5. Source: grep for the symbol, then read only the line range you need. Never read a file over
+   ~300 lines whole (see the large files in `FILE_INDEX.md`).
 
-## Before editing
-- Confirm branch and working-tree state.
-- Read the active task's acceptance criteria and non-goals.
-- Identify the smallest relevant file set.
-- Search for declarations and call sites; inspect tests and platform equivalents.
-- Note any assumptions or unknowns in the task record before proceeding.
+Do not re-explore what these files already say. If a doc is wrong, fix the doc in the same change.
 
-## While editing
-- Make the smallest coherent change.
-- Avoid broad text replacements in large files unless the exact match and scope are verified.
-- Preserve formatting and conventions already used in the surrounding code.
-- Add or update focused tests where practical.
-- Keep Android-only and desktop-only code in their platform source sets; put code in shared only when it is genuinely platform-independent.
-- Do not add dependencies without explaining why they are necessary and checking platform compatibility.
+## Owner rules (from the project owner; these win over anything else here)
+- Work on `Riptide-Beta`. `main` is stable (1.7, build 128) and is released to only when asked.
+- **Never build, commit or push until the owner says "build".** Before building, ask if they're
+  ready or have more. Batch everything into one build.
+- Pushing to `Riptide-Beta` runs `.github/workflows/beta.yml` and publishes "Riptide Beta N-MM-DD-YYYY".
+  Push, then stop or check CI once. Don't poll CI in a loop.
+- One commit per build (or a few, by area). Not one commit per file or per doc tweak.
+- Never commit .torrent files, passkeys, keys or secrets. Keystore + password are GitHub secrets; never print them.
+- No client spoofing. Tests stay out of main builds.
+- The app ships no torrent sites and no direct connections to them. Sites come only from the
+  community list (Prowlarr Cardigann definitions) or are added by the user. New site types must be
+  generic (no site names/URLs built in).
+- `scripts/check.sh` runs on commit (repo hygiene). Commit trailer: the `Co-Authored-By` lines the session gives.
+- Owner style: short answers, plain words, show results not process. Test logs arrive as pastes.dev links.
+- Research-only items (marked in `TASKS.md`) get a write-up, no code, until the owner approves.
 
-## Before committing
-- Review the complete diff, not just the edited lines.
-- Check for accidental generated files, secrets, unrelated formatting, and changes to lockfiles or build configuration.
-- Run the narrowest relevant checks first, then broader checks when justified. Consult `docs/ai/BUILD_GUIDE.md`.
-- Update `docs/ai/CURRENT_TASK.md`, `docs/ai/CHANGELOG_DEV.md`, and `docs/ai/KNOWN_ISSUES.md` when the task changes their status or introduces findings.
-- Use a descriptive commit message. Do not commit or push unless the user has authorized that action for the current task.
+## Code rules
+- `shared/` = common logic + UI for both apps. `app/` = Android only. `desktop/` = Windows only
+  (separate Gradle project). Package everywhere: `io.github.aeradawn.riptide`.
+- Player, player controls, DB and casting code is duplicated in `app/` and `desktop/`: fix both.
+- High risk, change narrowly: `TorrentEngine.kt`, `TorrentStream.kt`, storage cleanup, resume data,
+  private-tracker behaviour. Startup is ~4 s for well-seeded torrents (exact-range index fetch +
+  custom block requests); keep it that way.
+- Settings are one JSON model (`Settings.kt`); new fields need defaults so old settings still load.
+- Room schema changes on Android need a migration; prefer a small JSON file (via `SafeFiles`) for new stores.
+- Comments: short, plain, say why. Match the surrounding style.
 
-## Token/context efficiency
-- Do not reread the entire repository or large source files by default.
-- Use `docs/ai/PROJECT_MAP.md` to locate code, then inspect only relevant ranges.
-- Prefer symbol search and bounded line ranges over whole-file reads.
-- Reuse verified findings from `docs/ai/ARCHITECTURE.md` and task context maps, but revalidate them if the branch or implementation has changed.
-- Keep task context documents concise and factual. Record paths, symbols, dependencies, tests, and caveats—not long source-code excerpts.
-- Do not paste large files into prompts when a path, symbol name, focused excerpt, or diff is sufficient.
-- If context is becoming large, summarize decisions and current state in `docs/ai/CURRENT_TASK.md` before starting a fresh conversation.
+## Custom libtorrent4j
+Repo `AeraDawn/Libtorrent4j-block-request` adds `requestBlocks` / `requestRange` JNI calls
+(`patch/riptide_jni.cpp`, `patch/RiptideExtra.java`). A push to its main publishes `VERSION`
+(now `2.1.0-39-riptide.4`) to its `maven` branch. Riptide pins that branch by commit in
+`settings.gradle.kts` and `desktop/settings.gradle.kts`; the version is in `app/` and `desktop/build.gradle.kts`.
+To bump: change native code → bump VERSION → push → update the pin + version in Riptide.
 
-## Task completion report
-Summarize: changes made, files touched, checks run and results, remaining risks, documentation updated, and commit/PR references if applicable.
+## Building and checking
+- Local Gradle usually can't run in the AI workspace (Maven Central and Google Maven are blocked),
+  so code is checked by CI after "build". Say so; never claim a build passed unless it ran.
+- `scripts/check.sh --quick` runs without Gradle and works locally.
+- Unit tests: `shared/src/test` (run by CI through the desktop project).
 
+## Definition of done for a change
+- Update `TASKS.md` status, `CURRENT_TASK.md` handoff, and `KNOWN_ISSUES.md` if it touches an issue.
+- Add a line to `CHANGELOG_DEV.md` when it ships in a build.
+- Run `scripts/file-index.sh` if files were added, moved or split.
+- Keep doc edits short: paths, symbols, findings. No long code excerpts.
 
-## Branch and release workflow
-- Implement and validate new work on `Riptide-Beta` (or a short-lived feature branch based on it) first. Do not commit feature work directly to `main`.
-- Keep `main` as the stable/release line. Promote changes from beta to main only after beta implementation, review, and verification are complete and the project owner explicitly approves the promotion.
-- For each implementation task, update `docs/ai/TASKS.md` status and `docs/ai/CURRENT_TASK.md` handoff details. Update `docs/ai/KNOWN_ISSUES.md` as findings change, `docs/ai/DECISIONS.md` for durable decisions, and `docs/ai/CHANGELOG_DEV.md` for meaningful completed work.
-- Keep `docs/ai/PROJECT_MAP.md`, `docs/ai/ARCHITECTURE.md`, and the relevant `docs/ai/tasks/*.md` context map aligned with verified source changes. Do not update architecture docs based on assumptions.
-- Treat documentation maintenance as part of the task's definition of done, not optional cleanup. Review documentation diffs alongside source diffs before committing.
+## Saving tokens (agreed approach)
+- One chat per area of work; when a chat gets long, write the state into `CURRENT_TASK.md` and start a new one.
+- Use `FILE_INDEX.md` and grep instead of opening files to find things.
+- Edit with exact-match replacements; don't re-read a file after editing it.
+- Unfinished code that can't be pushed yet goes in `docs/ai/wip/` as a patch, listed in `CURRENT_TASK.md`.

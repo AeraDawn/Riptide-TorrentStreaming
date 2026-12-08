@@ -35,6 +35,12 @@ Use the wrapper and inspect available tasks before choosing a build:
 4. For torrent/storage changes, test resume, cache cleanup, explicit downloads, seeding and private-tracker behavior as relevant.
 5. Report exactly which commands ran and whether they passed, failed, or were not run.
 
+## AI workspace
+- Maven Central, Google Maven and the Gradle plugin portal are blocked from the AI workspace, so
+  `./gradlew` can't resolve dependencies there. Code is compiled and tested by CI after a push.
+- `scripts/check.sh --quick` (no Gradle) works locally; run it before every commit.
+- Web pages (Cinemeta etc.) are reachable through the fetch tool, not from the shell.
+
 ## Environment notes
 - Windows builds may require a Windows runner or compatible environment.
 - Native libtorrent/VLC components can make platform builds environment-sensitive.

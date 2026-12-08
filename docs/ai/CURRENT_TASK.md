@@ -1,37 +1,44 @@
-# Current Task
+# Current task
 
-**Status:** ZIP and public-link diagnostics exports implemented on the feature branch; GitHub Actions validation for the latest shared-uploader changes is in progress. Device validation remains pending.
+Updated 2026-12-08. Branch `Riptide-Beta` at 1780830 (PR #5 merged). `main` = 1.7, build 128.
 
-## Active work
-Extend diagnostics sharing with both a privacy-filtered ZIP and the same public paste-link workflow already used by the player self-test.
+## State
+- Nothing is in flight on the branch. PRs #1–#5 are merged into Riptide-Beta (see Recent PRs).
+- Code waiting to go into the next build: `wip/2026-12-04-anime-history-fixes.patch`
+  (applies cleanly; not compiled yet — CI compiles it on "build"):
+  - A1 anime episodes 480/720/1080… parsed (`NameParser`), one-time reparse v3 (`Library.reparseEpisodes`), test added.
+  - A2 anime resume + player up-next labels use absolute numbers.
+  - A3/A4 episode names/pictures filled in from the listing on the show page (`Library.fillEpisodes`,
+    `fillEpisodesFromGuide`; `DetailsScreen` always loads the guide for shows); Cinemeta listing 45 s + retry.
+  - H1 `WatchHistory.kt`: watch state kept after torrents are removed, restored on re-add.
+  - U6 quality picker 4K/1080/720/576/480 (no 2K, per owner); 1440p and frame sizes ("1920x1080") read in names.
+- Next: when the owner says "build", apply the patch, delete it, run `scripts/check.sh --quick`,
+  commit once, push, check CI once.
 
-## Scope
-- Keep changes on a short-lived branch based on Riptide-Beta.
-- Reuse existing live diagnostics, verbose log files and crash capture.
-- Include app/device/version metadata, recent player/torrent events, available verbose logs and the latest retained crash report.
-- Redact tracker URLs/hosts, passkeys, API tokens, long torrent hashes and IP addresses.
-- Exclude torrent payloads, downloads, library databases, account data and settings.
-- Keep Windows compatible; public-paste upload is available on both platforms, while ZIP bundle export is Android-only and Windows retains its existing log-folder workflow.
-- Centralize the public uploader so self-test and normal Diagnostics cannot drift apart; sanitize every public upload immediately before sending.
-- Do not merge to main; beta-first workflow applies.
+## Latest log (2026-12-06 self-test, beta 5-12-06)
+- Self-test passed except casting ("Self-test TV didn't respond").
+- Wi-Fi fix (PR #3) confirmed: paused when the owner left Wi-Fi (18:08:54), resumed on return
+  (18:09:14), nothing undid the pause. Stutter (P1) still needs its own log.
 
-## Changes made
-- Added Android DiagnosticBundle ZIP creation under app-private files/logs.
-- Added summary metadata (app/version code, Android/API level, device model, ABIs, locale and time zone).
-- Added current diagnostics snapshot and optional current/previous/split verbose logs.
-- Preserved the most recently captured crash report in app-private logs after the startup dialog consumes it.
-- Added a synchronous verbose-log flush before export.
-- Added Android FileProvider sharing as application/zip and a Share bundle action in the shared Diagnostics screen.
-- Added a shared PublicLogUploader with the existing pastes.dev → paste.rs → dpaste.com fallback order, split app/peer/torrent pastes, generated-link preservation in the main report and centralized privacy filtering.
-- Added Upload log (public link) and Copy public link to the regular Android Diagnostics screen; the beta player self-test now calls the same uploader instead of maintaining its own HTTP implementation.
-- Added a desktop Platform contract stub so shared UI remains cross-platform; Windows export itself is not implemented.
-- Documented contents, privacy limits, workflow, architecture and validation in docs/ai/tasks/diagnostics.md and related AI docs.
+## Suggested order after that
+1. S1 subtitles remembered (cause found), P9 button alignment, P10 tap-to-close — small, both players.
+2. U1 settings autosave + Undo, then U2–U5/U7/U8 settings reorganisation as one piece of work.
+3. T3–T5 storage (limit cleanup, download totals, pure stream mode).
+4. P5/P6/P7 index-first, credits timing, cast skipping.
+Waiting on the owner: crash bundle (P4), frame-rate log (P3), logo direction (B1).
 
-## Verification
-- Source paths and existing Android crash/logging/diagnostics architecture inspected on Riptide-Beta before implementation.
-- The earlier ZIP-only revision passed quick checks, changed-code checks and Android compilation. The latest shared-uploader revision has passed quick checks; changed-code checks and Android compilation are still running.
-- No device test has been run. Still verify FileProvider sharing, public paste upload and generated part links, redaction against representative secrets/IPs/hashes, export with verbose logging both off and on, crash-report retention and ZIP contents on an Android device.
-- Android minimum SDK is 24; implementation uses SimpleDateFormat rather than java.time to avoid requiring API 26+ desugaring.
-
-## Session handoff
-Branch: ai/diagnostic-bundle-export, based on Riptide-Beta. Draft PR #5 is open against Riptide-Beta. No changes were made to main. Next: run GitHub Actions validation, then install the beta build and test both public-link upload and ZIP export, redaction, FileProvider sharing and crash-report inclusion on a device. Do not merge without explicit approval.
+## Recent PRs (reviewed 2026-12-08)
+- **#1–#2** AI docs + beta-first workflow. Several paths were wrong (NameParser/EpisodeGuide aren't in
+  `search/`; `LibraryDb`, `ExternalSubtitles`, `CastManager`, `StreamServer` are per-platform,
+  not shared); fixed in PROJECT_MAP and task maps.
+- **#3** Wi-Fi-only pause/resume: stream reads resume through `TorrentEngine.resumeStreamIfAllowed`;
+  `SeedService` reapplies policy after restart; user-paused torrents stay paused. Looks right.
+  Watch: the guard refuses to resume a handle that isn't the current stream's managed handle
+  (prepare-ahead / cast next episode / re-added torrent) — could cause a stall (see P8).
+- **#4** Change-aware CI: quick check always; Gradle tests only for code/build changes; PR checks
+  compile Android when app/shared change. Windows packaging still doesn't wait for tests (as before).
+- **#5** Diagnostics: `PublicLogUploader` (in `VerboseLog.kt`) shared by Diagnostics and the beta
+  self-test, redacts trackers/keys/hashes/IPs/all URLs; Android ZIP bundle (`DiagnosticBundle.kt`)
+  keeps the last crash report. Issues: the ZIP has its own copy of the redaction regexes (D7);
+  Windows `createDiagnosticsBundle()` returns null (ZIP is Android-only). Not device-tested.
+- Process: these PRs used ~100 one-file commits (seven "Clarify…" commits in #5). Now: one commit per build.

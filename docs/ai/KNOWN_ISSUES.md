@@ -1,36 +1,28 @@
-# Known Issues and Investigations
+# Known issues
 
-This file tracks reported issues, not confirmed root causes. Do not mark an issue fixed until reproduced or otherwise verified and the relevant regression check passes.
+Reported problems and what's known about each. IDs match `TASKS.md`. "Cause" is proven only when
+it says so; otherwise it's the best lead. Mark fixed only after the owner confirms on a build.
 
-| ID | Area | Reported symptom | Evidence | Status |
+| ID | Problem | Evidence | Cause / lead | Status |
 |---|---|---|---|---|
-| KI-001 | Anime previews | Episode previews fail, including after rematching. | User report | Reported |
-| KI-002 | Anime titles | Title matching/filtering appears to remove resolution-related information. | User report | Reported |
-| KI-003 | Episode metadata | Episode names/previews sometimes fail; rematching temporarily fixes them. | Screenshot reference | Reported |
-| KI-004 | Anime resume | Resume button shows season/episode details unexpectedly. | User report | Reported |
-| KI-005 | Windows UI | Layout previews are broken. | User report | Reported |
-| KI-006 | Windows verification | Cloudflare check fails; proposed in-app browser flow. | User report | Reported |
-| KI-007 | Playback | Intermittent stutter remains on fully downloaded content. | User report; torrent log showed repeated pause/resume events | Investigating |
-| KI-008 | 4K playback | Stuttering reported on 4K videos. | User report | Reported |
-| KI-009 | Framerate | Playback framerate problems require investigation. | Diagnostic bundle export is now available in the beta feature branch; device log capture still needed | Awaiting diagnostic bundle |
-| KI-010 | Subtitles | Selection/settings are lost after app switching or player exit. | User report | Reported |
-| KI-011 | Credits detection | Next-episode prompt appeared during credits on GoT S01E03; background time tracking may be involved. | Screenshot reference | Reported |
-| KI-012 | Player controls | Play buttons misalign beside seek bar. | Screenshot reference | Reported |
-| KI-013 | Dropdowns | Dropdown opens on wrong side of associated option. | Screenshot reference | Reported |
-| KI-014 | Metadata scores | Tomatometer/Metacritic alignment is wrong with OMDb key enabled. | Screenshot reference | Reported |
-| KI-015 | Wave seek bar | Underlying seek bar shows behind played wave section. | User report | Reported |
-| KI-016 | Storage limit | Unexpected content queued for download when nothing is explicitly pinned/downloaded; max-limit cleanup needs revision. | Screenshot reference | Reported |
-| KI-018 | Native crash | SIGABRT reported when returning to Riptide while playback was active. | Incomplete user-provided native trace; diagnostic bundle export added on beta feature branch | Investigating |
-| KI-017 | Wi-Fi-only torrent policy | Stream read loop could resume a torrent after the network policy paused it; service recreation could leave engine policy stale; policy recovery could resume user-paused torrents. | Source trace; candidate fix in PR, requires device verification | Fix proposed; unverified |
+| A1 | Anime episodes 480, 720, 1080… never playable (greyed out) | Owner report, One Piece screenshot (480 greyed) | Proven: `NameParser` rejected 360–2160 as episode numbers | Fix in wip patch |
+| A2 | Anime resume button shows S/E | Owner report | Proven: `v.label` instead of `EpisodeGuide.label` | Fix in wip patch |
+| A3 | Episode names/pictures missing until re-match | GoT screenshot (file names, one backdrop) | Proven: only written at match/add; a failed listing fetch is silent | Fix in wip patch |
+| A4 | Long anime: one picture repeated for every episode | One Piece screenshot | Cinemeta/metahub thumbnails; not diagnosed further | Open |
+| W1 | Windows layout previews broken | Owner report | — | Open |
+| W2 | Cloudflare check fails on Windows | Owner report | No embedded browser on Windows | Open |
+| P1 | Stutter on fully downloaded episodes | Logs; 2026-12-06 self-test log (pastes.dev kwTIx41NnO) | PR #3 confirmed: Wi-Fi-only pause/resume behaves (the 20 s pause at 18:08:54 was the owner leaving Wi-Fi). Stutter cause not found yet | Needs a stutter log |
+| P2 | 4K stutter | Owner report | — | Needs log |
+| P3 | Frame-rate problems | Log promised | — | Waiting on owner |
+| P4 | SIGABRT when returning to the app during playback | Partial native trace | — | Waiting on diagnostic bundle |
+| P6 | GoT S01E03 up-next prompt too early after time in background | Owner report | Lead: `Credits.startMs` (earliest TheIntroDB segment, accepts > half duration) with a stale duration | Open |
+| P7 | Casting skips an episode | Owner report | Lead: next episode started twice (credits + end) | Open |
+| P8 | Private trackers: 0 peers on well-seeded torrents | Owner report | Re-announce exists; PR #3 resume guard is a new suspect | Open |
+| P9 | Play buttons misaligned with the row below | Screenshot | Proven from screenshot: play button wider than its column | Open |
+| P11 | Wave seek bar draws the bar behind the wave | Owner report | — | Open |
+| S1 | Subtitle choice lost after app switch / player exit | Owner report | Lead: track override lost on every media reload; nothing saved per video | Open |
+| T3 | Content queued for download nobody chose; over-limit not deleted | Screenshot | — | Open |
+| U7 | Dropdown opens on the wrong side | Screenshot | — | Open |
+| U9 | Tomatometer / Metacritic misaligned with OMDb key | Screenshot | — | Open |
 
-## Investigation protocol
-For each issue, record:
-- Reproduction steps and platform/version.
-- Expected versus actual behavior.
-- Relevant logs/screenshots.
-- Suspected subsystem (clearly labelled as hypothesis).
-- Root cause once demonstrated.
-- Fix commit/PR and regression test.
-- Verification result on Android and Windows where applicable.
-
-Do not infer root causes from symptoms alone. Keep unrelated symptoms separate until evidence shows a shared cause.
+When investigating: note steps, platform/version, the log link, and the proven cause before fixing.
