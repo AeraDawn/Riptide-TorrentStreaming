@@ -33,6 +33,7 @@ object AnimeStills {
     private val HOSTS = listOf("https://kitsu.app/api/edge", "https://kitsu.io/api/edge")
     private const val PAGE = 20 // Kitsu's largest page for episodes
     private const val KEEP_MS = 3 * 24 * 60 * 60 * 1000L
+    private const val FORMAT = 2
     private const val PARALLEL = 3 // more got pages refused (One Piece: ~55 pages)
     private val dir get() = File(Platform.dataDir, "anime-stills")
     private val memory = ConcurrentHashMap<String, Pair<Long, Map<Int, String>>>()
@@ -71,6 +72,7 @@ object AnimeStills {
             val now = System.currentTimeMillis()
             val pics = ConcurrentHashMap(known(imdbId))
             val before = pics.size
+            TorrentEngine.note("ARTWORK", "Fetching Kitsu episode pictures for $title ($before kept)")
             // Saved after every batch as out of date (at 0), so a closed app keeps what came.
             val result = runCatching { fetch(title, year, pics) { save(imdbId, 0L, pics); changed.tryEmit(imdbId) } }
             val missing = result.getOrNull()
@@ -166,14 +168,17 @@ object AnimeStills {
     private fun load(imdbId: String): Pair<Long, Map<Int, String>>? = runCatching {
         val j = JSONObject(SafeFiles.readable(file(imdbId))?.readText() ?: return null)
         val p = j.getJSONObject("pictures")
-        j.getLong("at") to p.keys().asSequence().associate { it.toInt() to p.getString(it) }
+        // Before v2 a pass with refused pages was saved as complete (One Piece stuck at 53 for 3
+        // days): older files count as out of date, so they're fetched again.
+        val at = if (j.optInt("v") >= FORMAT) j.getLong("at") else 0L
+        at to p.keys().asSequence().associate { it.toInt() to p.getString(it) }
     }.getOrNull()
 
     private fun save(imdbId: String, at: Long, pics: Map<Int, String>) {
         runCatching {
             dir.mkdirs()
             val p = JSONObject().apply { pics.forEach { (n, u) -> put(n.toString(), u) } }
-            SafeFiles.write(file(imdbId), JSONObject().put("at", at).put("pictures", p).toString())
+            SafeFiles.write(file(imdbId), JSONObject().put("v", FORMAT).put("at", at).put("pictures", p).toString())
         }
     }
 

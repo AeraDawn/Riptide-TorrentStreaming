@@ -39,9 +39,10 @@ Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log.
   gained `fileLength`, `indexReady`, `complete`).
 
 ## Waiting for "build"
-Nothing. d27d1c7 (delete race, stats light, cast subtitles, search recheck) passed CI. Built 2026-12-08 14:2x:
-A4 background Kitsu fetch (`AnimeStills.ensure`/`fetchShow`/`changed`, `Library.init` watcher, `DetailsScreen`
-collects `changed`). Owner to test: One Piece pictures fill in over a few minutes; ARTWORK lines in the log.
+Nothing. Built 2026-12-08 14:5x: Wi-Fi-only pause debounced (`SeedService` `offWifiPolls`, `TorrentEngine.networkPaused`
+public get); anime picture files before format v2 count as out of date (`AnimeStills` `FORMAT`). Owner to test:
+One Piece art fills in (Verbose log on to keep ARTWORK lines); a short Wi-Fi drop no longer pauses torrents.
+Full test 14:42: two "Peers found" fails (Night of the Living Dead, Charade) are small swarms, not a bug.
 
 ## Next group
 1. Fix whatever the owner reports from these builds.

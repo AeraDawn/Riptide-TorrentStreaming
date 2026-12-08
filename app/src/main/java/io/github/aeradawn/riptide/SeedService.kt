@@ -34,6 +34,7 @@ class SeedService : Service() {
     private val lastSessionUpload = mutableMapOf<String, Long>()
     // Null until the first poll, so a recreated service reapplies the engine's network policy.
     private var networkPaused: Boolean? = null
+    private var offWifiPolls = 0
     private var passiveTick = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -106,7 +107,10 @@ class SeedService : Service() {
             // Wi-Fi only: pause on mobile data, pick up again on Wi-Fi. Apply the policy
             // on the first poll too: the service may have been recreated while the engine lives on.
             val unmetered = TorrentEngine.onUnmeteredNetwork()
-            val blocked = s.wifiOnly && !unmetered
+            // Only after ~10 s off Wi-Fi: a Wi-Fi blip of a few seconds (no active network) paused
+            // everything and the playing torrent lost all its peers (back after ~6 s). Wi-Fi back: at once.
+            offWifiPolls = if (s.wifiOnly && !unmetered) offWifiPolls + 1 else 0
+            val blocked = s.wifiOnly && (offWifiPolls >= 3 || (TorrentEngine.networkPaused && !unmetered))
             if (blocked != networkPaused) {
                 networkPaused = blocked
                 val policy = when {

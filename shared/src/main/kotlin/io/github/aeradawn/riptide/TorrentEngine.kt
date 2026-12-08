@@ -612,7 +612,8 @@ object TorrentEngine {
             TorrentStream(th, ti, fileIndex, hash, torrentDir(hash)).also { currentStream = it; holdOthers(it); afterStart(it) }
         }
 
-    @Volatile private var networkPaused = false
+    @Volatile var networkPaused = false
+        private set
     private val holdScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
     /** Torrents paused so a video that's starting has every connection and all the bandwidth. */
