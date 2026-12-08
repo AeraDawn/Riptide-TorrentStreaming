@@ -66,7 +66,7 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 |---|---|---|---|
 | T1 | Aggressive seeding setting | todo | `keepSeeding`, `passiveSeeding` exist. |
 | T2 | Show each torrent's source in Transfers; option to permanently seed only private-tracker torrents | todo | `ui/TransfersPage.kt`. |
-| T3 | Storage maximum: anything over the max that isn't downloaded should be deleted; things queued for download that nobody chose (screenshot) | todo | `storageLimitGb` in Settings; cleanup in `TorrentStore`. |
+| T3 | Storage maximum: anything over the max that isn't downloaded should be deleted; things queued for download that nobody chose (screenshot) | todo | `storageLimitGb` in Settings; cleanup is `TorrentEngine.enforceStorageLimit`. |
 | T4 | Storage screen: separate total for explicit downloads vs. viewing cache; list to view/remove downloads | todo | `ui/StorageScreen.kt`, `DownloadPins.kt`. |
 | T5 | Pure stream mode (no storage, delete after viewing, private-tracker warning, off by default) | todo | |
 
@@ -98,7 +98,7 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 | D3 | Public log link (Diagnostics) | built, test | PR #5; ZIP bundle removed by the owner (upload is easier). Button row lined up with Copy; the link copies itself. |
 | D4 | File index so files aren't opened to find code | done | `FILE_INDEX.md` from `scripts/file-index.sh`. |
 | D5 | Fewer, bigger commits | done (rule) | PRs #1–#5 used ~100 one-file commits; now one commit per build. |
-| D6 | Fewer files and lines overall | todo | Merge duplicated app/desktop code into `shared/`; split `DetailsScreen.kt`, `TorrentEngine.kt`, `PlayerController.kt`. One area at a time. |
+| D6 | Fewer files and lines overall | partly | Done (in the patch): `SettingsSections.kt` split into 3, `DetailsScreen.kt` into 2, show/anime rules shared (`VideoChoices`). Left: `TorrentEngine.kt` (1475), both `PlayerController.kt`s; merge duplicated app/desktop player code into `shared/` (ExoPlayer vs VLC: only the logic around the player can be shared). One area at a time. |
 | D7 | Redaction eats "libtorrent 2.1.0.0" as an IP | built, test | Fixed in `PublicLogUploader`; the duplicate rules went with the ZIP. |
 | D8 | `SOURCE: close … in 1796598488345ms` | built, test | Not logged when the source was never opened. |
 | D9 | "performance warning: max outstanding…" fills Diagnostics twice a second (finished torrent) | built, test | Same warning logged at most every 30 s. The setting it complains about is already tuned for streaming (`Settings.kt`). |

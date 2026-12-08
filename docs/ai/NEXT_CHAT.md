@@ -9,8 +9,8 @@ Say "Time for a new chat" and give this prompt when any of these is true:
 - The chat has read several large files (DetailsScreen, TorrentEngine, PlayerController, …) or many logs.
 - The chat has run for hours or replies are slowing down / earlier details are being forgotten.
 - Before starting a big batch (several tasks) in a chat that already did one.
-Before warning: update `CURRENT_TASK.md`, `TASKS.md`, and the "Now" part below, then push the docs
-(docs-only pushes don't build).
+Before warning: refresh the patch, update `TASKS.md` and `CURRENT_TASK.md` (state + a code map for the
+next group: files and functions it will touch), then push docs only (docs-only pushes don't build).
 
 ## Prompt
 
@@ -25,19 +25,6 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Updated 2026-12-08 04:30. Groups 1 (Player), 2 (Subtitles) and 3 (Settings) are done but not built; their
-code is in `docs/ai/wip/groups-1-3.patch`. Apply it first (`git apply …`), check `git status`, then do
-group 4. Commit nothing until "build"; before switching chats again, refresh the patch (`git diff` of
-everything outside docs/, new files added with `git add -N`) and push docs only.
-
-Owner's request: do all remaining tasks in `TASKS.md` (everything not done/ready, except research and
-items waiting on the owner), then build once. After that, review the research items (shaders/LUTs,
-frame generation, watch profiles, proxies) with the owner and decide routes forward.
-
-Groups (one chat per group if context gets big):
-1. ~~Player~~ — done (S1, P5–P7, P9–P12; "ready", in the patch).
-2. ~~Subtitles~~ — done (S3–S7; "ready", in the patch).
-3. ~~Settings~~ — done (U1–U5, U7–U9, P13, P14; "ready", in the patch).
-4. **Next:** Storage/torrents: T1–T5, H2 watch history viewer. New settings rows go in a `Sub()` submenu
-   (see `SettingsSections.kt`); settings now save by themselves (no Save button).
+Do the "Next" group in `CURRENT_TASK.md` (it has the steps and a code map). Then the groups left:
 5. Windows: W1 layout previews, W2 Cloudflare in-app browser. Then B2 README, P15 animations.
+After all groups: one build, then review the research items (R1–R4) with the owner.

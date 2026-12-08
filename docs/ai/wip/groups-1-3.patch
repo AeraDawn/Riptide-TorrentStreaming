@@ -155,7 +155,7 @@ index 57ab3c7..547d01c 100644
      fun pathFor(subs: List<ExternalSub>, label: String?) = subs.firstOrNull { TAG + it.label == label }?.path
  }
 diff --git a/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt b/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
-index 4e1c4cc..02f240d 100644
+index 4e1c4cc..8a66ff4 100644
 --- a/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
 +++ b/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
 @@ -107,9 +107,16 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
@@ -461,12 +461,12 @@ index 4e1c4cc..02f240d 100644
 +        private set
 +
 +    private fun applyLanguages(m: MediaEntity?) {
-+        val p = Settings.current
 +        val anime = m?.anime == true
-+        val show = m?.let { ShowPrefsStore.get(ShowPrefs.key(it.id, it.imdbId, it.tmdbId)) } ?: ShowPrefs()
++        val choices = VideoChoices.forTitle(anime, m?.let { ShowPrefs.key(it.id, it.imdbId, it.tmdbId) })
++        val show = choices.show
 +        showPrefs = show
-+        introMode = show.skipIntro ?: p.introModeFor(anime)
-+        val l = show.languages(p.languagesFor(anime))
++        introMode = choices.introMode
++        val l = choices.languages
 +        langs = l
 +        if (anime) TorrentEngine.debug("PLAYER", "Anime: audio ${l.audio.ifBlank { "any" }}, subtitles ${if (l.subtitlesOn) l.subtitle.ifBlank { "on" } else "off"}")
 +        if (!show.isEmpty) {
@@ -495,7 +495,7 @@ index 4e1c4cc..02f240d 100644
 -            b.setPreferredTextLanguage(p.subtitleLanguage.trim())
 +        } else {
 +            // Anime or this show set to "Off" turns them off; otherwise as before (only flagged tracks).
-+            if (show.subtitles == "OFF" || show.subtitles == null && anime && p.animeSubtitles == "OFF") b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
++            if (choices.subtitlesOff) b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
 +            b.setPreferredTextLanguage(l.subtitle.ifBlank { null })
 +            b.setSelectUndeterminedTextLanguage(false)
          }
@@ -743,7 +743,7 @@ index 5412a5c..9e84c2b 100644
 +    }.onFailure { io.github.aeradawn.riptide.TorrentEngine.debug("PLAYER", "Subtitle edge thickness not applied: ${it.message}") }
  }
 diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt
-index 504e8c3..00173f8 100644
+index 504e8c3..b718185 100644
 --- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt
 +++ b/desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt
 @@ -190,6 +190,22 @@ class PlayerController {
@@ -846,7 +846,7 @@ index 504e8c3..00173f8 100644
              tracksVersion++
          }
      }
-@@ -489,6 +520,61 @@ class PlayerController {
+@@ -489,6 +520,59 @@ class PlayerController {
      }
      private var seekToken = 0
  
@@ -860,12 +860,12 @@ index 504e8c3..00173f8 100644
 +
 +    /** Languages, skip intro, speed and picture for the video being opened: the show's own on top of Settings. */
 +    private fun applyShowPrefs(m: MediaEntity?) {
-+        val p = Settings.current
-+        val anime = m?.anime == true
-+        val show = m?.let { ShowPrefsStore.get(ShowPrefs.key(it.id, it.imdbId, it.tmdbId)) } ?: ShowPrefs()
++        val choices = VideoChoices.forTitle(m?.anime == true, m?.let { ShowPrefs.key(it.id, it.imdbId, it.tmdbId) })
++        val show = choices.show
 +        showPrefs = show
-+        introMode = show.skipIntro ?: p.introModeFor(anime)
-+        langs = show.languages(p.languagesFor(anime))
++        introMode = choices.introMode
++        langs = choices.languages
++        subsOff = choices.subtitlesOff
 +        if (show.isEmpty) return
 +        TorrentEngine.debug("PLAYER", "Show's own settings: ${show.toJson()}")
 +        show.speed?.let { changeSpeed(it) }
@@ -873,10 +873,8 @@ index 504e8c3..00173f8 100644
 +    }
 +
 +    /** Subtitles set to "Off" for this show, or for anime. */
-+    private fun subtitlesForcedOff(): Boolean {
-+        val off = showPrefs.subtitles ?: if (media?.anime == true) Settings.current.animeSubtitles else null
-+        return off == "OFF"
-+    }
++    private var subsOff = false
++    private fun subtitlesForcedOff() = subsOff
 +
 +    /**
 +     * P13: keep the current speed, picture, audio and subtitles as this show's own (player's
@@ -908,7 +906,7 @@ index 504e8c3..00173f8 100644
      fun changeSpeed(value: Float) {
          runCatching { mp.controls().setRate(value) }
          speed = value
-@@ -530,14 +616,111 @@ class PlayerController {
+@@ -530,14 +614,111 @@ class PlayerController {
      fun select(option: TrackOption) {
          // On VLC's own thread: VLC can hold its lock for a while (e.g. while opening), which
          // would freeze the window if called from it.
@@ -1460,10 +1458,10 @@ index 0b6d5be..7ea257c 100644
  
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ShowPrefs.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ShowPrefs.kt
 new file mode 100644
-index 0000000..8b00369
+index 0000000..c45f85c
 --- /dev/null
 +++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ShowPrefs.kt
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,112 @@
 +package io.github.aeradawn.riptide
 +
 +import kotlinx.coroutines.flow.MutableStateFlow
@@ -1520,6 +1518,24 @@ index 0000000..8b00369
 +        /** Stable across re-matches: IMDb id, else TMDB id, else the library's own id. */
 +        fun key(id: Long, imdbId: String?, tmdbId: Int?): String =
 +            imdbId?.takeIf { it.isNotBlank() } ?: tmdbId?.let { "tmdb:$it" } ?: "id:$id"
++    }
++}
++
++/**
++ * What one video plays with: the show's own choices (P13) over anime's (S7/P14) over Settings.
++ * Shared by both players, so the rules live in one place. [subtitlesOff]: switched off outright.
++ */
++data class VideoChoices(val show: ShowPrefs, val languages: AppSettings.Languages, val introMode: String, val subtitlesOff: Boolean) {
++    companion object {
++        fun of(s: AppSettings, anime: Boolean, show: ShowPrefs) = VideoChoices(
++            show = show,
++            languages = show.languages(s.languagesFor(anime)),
++            introMode = show.skipIntro ?: s.introModeFor(anime),
++            subtitlesOff = (show.subtitles ?: if (anime) s.animeSubtitles else null) == "OFF",
++        )
++
++        /** For a library title; [key] from [ShowPrefs.key], null when the video isn't in the library. */
++        fun forTitle(anime: Boolean, key: String?) = of(Settings.current, anime, key?.let { ShowPrefsStore.get(it) } ?: ShowPrefs())
 +    }
 +}
 +
@@ -1945,8 +1961,655 @@ index 3086f4d..bee66f7 100644
  @Composable
  fun CircleIconButton(icon: ImageVector, contentDescription: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
      Box(
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsParts.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsParts.kt
+new file mode 100644
+index 0000000..2d578be
+--- /dev/null
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsParts.kt
+@@ -0,0 +1,641 @@
++package io.github.aeradawn.riptide.ui
++
++import io.github.aeradawn.riptide.key
++import io.github.aeradawn.riptide.Platform
++
++import androidx.compose.material.icons.rounded.Add
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.rounded.Download
++import androidx.compose.material.icons.rounded.Search
++import androidx.compose.material.icons.rounded.Tune
++import androidx.compose.material.icons.rounded.TravelExplore
++import androidx.compose.material.icons.rounded.Schedule
++
++import androidx.compose.animation.AnimatedContent
++import androidx.compose.animation.AnimatedVisibility
++import androidx.compose.animation.animateContentSize
++import androidx.compose.animation.core.LinearEasing
++import androidx.compose.animation.core.RepeatMode
++import androidx.compose.animation.core.animateFloat
++import androidx.compose.animation.core.infiniteRepeatable
++import androidx.compose.animation.core.rememberInfiniteTransition
++import androidx.compose.animation.core.spring
++import androidx.compose.animation.core.tween
++import androidx.compose.animation.fadeIn
++import androidx.compose.animation.fadeOut
++import androidx.compose.animation.slideInHorizontally
++import androidx.compose.animation.slideOutHorizontally
++import androidx.compose.animation.togetherWith
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.aspectRatio
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.statusBarsPadding
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.LazyRow
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.lazy.rememberLazyListState
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
++import androidx.compose.material.icons.automirrored.rounded.ArrowBack
++import androidx.compose.material.icons.rounded.CheckCircle
++import androidx.compose.material.icons.rounded.Delete
++import androidx.compose.material.icons.rounded.DoneAll
++import androidx.compose.material.icons.rounded.RemoveDone
++import androidx.compose.material.icons.rounded.Edit
++import androidx.compose.material.icons.rounded.EmojiEvents
++import androidx.compose.material.icons.rounded.Favorite
++import androidx.compose.material.icons.rounded.FavoriteBorder
++import androidx.compose.material.icons.rounded.MoreVert
++import androidx.compose.material.icons.rounded.PlayArrow
++import androidx.compose.material.icons.rounded.Refresh
++import androidx.compose.material.icons.rounded.Security
++import androidx.compose.material.icons.rounded.Theaters
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.material3.Icon
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.derivedStateOf
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.draw.clipToBounds
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.text.font.FontStyle
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import io.github.aeradawn.riptide.Kind
++import io.github.aeradawn.riptide.Library
++import io.github.aeradawn.riptide.MatchState
++import io.github.aeradawn.riptide.MediaEntity
++import io.github.aeradawn.riptide.Playback
++import io.github.aeradawn.riptide.TorrentEntity
++import io.github.aeradawn.riptide.VideoEntity
++import io.github.aeradawn.riptide.formatBytes
++import io.github.aeradawn.riptide.formatDuration
++import kotlinx.coroutines.launch
++
++// Pieces of the title page (DetailsScreen.kt): hero, notices, episode and season rows, find-torrents dialog.
++
++/** Episodes as a list, or two columns when the window is wide. */
++@Composable
++internal fun <T> EpisodeGrid(list: List<T>, row: @Composable (Int, T) -> Unit) {
++    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
++        if (maxWidth < 860.dp) {
++            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { list.forEachIndexed { i, v -> row(i, v) } }
++        } else {
++            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
++                list.chunked(2).forEachIndexed { r, pair ->
++                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
++                        pair.forEachIndexed { c, v -> Box(Modifier.weight(1f)) { row(r * 2 + c, v) } }
++                        if (pair.size == 1) Spacer(Modifier.weight(1f))
++                    }
++                }
++            }
++        }
++    }
++}
++
++@Composable
++internal fun Hero(m: MediaEntity, scroll: Int) {
++    var zoom = 1.08f
++    var pan = 0f
++    if (!ThemeState.reduceMotion) {
++        val t = rememberInfiniteTransition(label = "kenburns")
++        zoom = t.animateFloat(1.04f, 1.18f, infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Reverse), label = "z").value
++        pan = t.animateFloat(-1f, 1f, infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Reverse), label = "p").value
++    }
++    // clipToBounds: the zoom and parallax must never push the artwork below the header.
++    Box(Modifier.fillMaxWidth().height(if (Platform.isDesktop) 540.dp else 470.dp).clipToBounds()) {
++        Box(
++            Modifier
++                .fillMaxSize()
++                .clipToBounds()
++                .graphicsLayer {
++                    translationY = scroll * 0.45f
++                    scaleX = zoom; scaleY = zoom
++                    translationX = pan * 18.dp.toPx()
++                    alpha = (1f - scroll / 900f).coerceIn(0f, 1f)
++                }
++        ) {
++            if (m.backdropUrl != null) NetImage(m.backdropUrl, Modifier.fillMaxSize())
++            else Aurora(Modifier.fillMaxSize(), intensity = 1.3f)
++        }
++        Box(
++            Modifier
++                .fillMaxSize()
++                .background(Brush.verticalGradient(0f to Palette.Ink.copy(alpha = 0.35f), 0.4f to Color.Transparent, 0.75f to Palette.Ink.copy(alpha = 0.9f), 0.94f to Palette.Ink, 1f to Palette.Ink))
++        )
++        Row(
++            Modifier
++                .align(Alignment.BottomCenter)
++                .desktopContent()
++                .padding(horizontal = detailsEdge, vertical = 8.dp),
++            verticalAlignment = Alignment.Bottom,
++        ) {
++            Box(
++                Modifier
++                    .width(if (Platform.isDesktop) 190.dp else 118.dp)
++                    .aspectRatio(2f / 3f)
++                    .sharedBounds("poster-${m.id}")
++                    .clip(RoundedCornerShape(r(16)))
++                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(r(16)))
++            ) { PosterImage(m, Modifier.fillMaxSize(), textSize = 14) }
++            Spacer(Modifier.width(if (Platform.isDesktop) 28.dp else 16.dp))
++            Column(Modifier.weight(1f).padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(if (Platform.isDesktop) 8.dp else 6.dp)) {
++                Text(m.title, style = if (Platform.isDesktop) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
++                // Anime: the Japanese title under the English one (an option).
++                if (m.anime && io.github.aeradawn.riptide.Settings.current.animeJapaneseTitle) m.nativeTitle?.takeIf { it != m.title }?.let { jp ->
++                    Text(jp, style = MaterialTheme.typography.titleMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
++                }
++                val meta = listOfNotNull(
++                    m.year?.toString(),
++                    if (m.anime) "Anime" else if (m.kind == Kind.SHOW) "Series" else "Film",
++                    m.runtimeMin?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
++                ).joinToString("  ·  ")
++                Text(meta, style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)
++                if (m.genreList.isNotEmpty()) {
++                    Text(m.genreList.take(3).joinToString(" / "), style = MaterialTheme.typography.labelMedium, color = Palette.Coral)
++                }
++            }
++        }
++    }
++}
++
++@Composable
++internal fun MatchNotice(m: MediaEntity, matching: Boolean, onFixMatch: () -> Unit, onOpenSettings: () -> Unit) {
++    when {
++        matching -> Row(
++            Modifier
++                .fillMaxWidth()
++                .clip(RoundedCornerShape(r(16)))
++                .background(Palette.Night)
++                .shimmer()
++                .padding(16.dp),
++            verticalAlignment = Alignment.CenterVertically,
++        ) {
++            androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Palette.Violet)
++            Spacer(Modifier.width(12.dp))
++            Text("Looking up artwork, ratings and episodes…", color = Palette.TextDim)
++        }
++        m.matchState == MatchState.UNMATCHED -> NoticeCard(
++            icon = { Icon(Icons.Rounded.Edit, null, tint = Palette.Amber) },
++            title = "Couldn't identify this automatically",
++            body = "Search for the right title to get artwork and details.",
++            action = "Find match",
++            onAction = onFixMatch,
++        )
++    }
++}
++
++@Composable
++internal fun NoticeCard(icon: @Composable () -> Unit, title: String, body: String, action: String, onAction: () -> Unit) {
++    Row(
++        Modifier
++            .fillMaxWidth()
++            .clip(RoundedCornerShape(r(18)))
++            .background(Brush.linearGradient(listOf(Palette.Dusk, Palette.Night)))
++            .border(1.dp, Palette.Amber.copy(alpha = 0.25f), RoundedCornerShape(r(18)))
++            .padding(16.dp),
++        verticalAlignment = Alignment.Top,
++    ) {
++        icon()
++        Spacer(Modifier.width(12.dp))
++        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
++            Text(title, style = MaterialTheme.typography.titleSmall)
++            Text(body, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
++            Text(
++                action,
++                color = Palette.Amber,
++                style = MaterialTheme.typography.labelLarge,
++                modifier = Modifier.padding(top = 6.dp).bouncyClickable(onClick = onAction),
++            )
++        }
++    }
++}
++
++@Composable
++internal fun ExpandableText(text: String) {
++    var expanded by remember { mutableStateOf(false) }
++    Column(
++        Modifier
++            .animateContentSize(spring(dampingRatio = 0.8f, stiffness = 480f))
++            .bouncyClickable(pressedScale = 0.99f) { expanded = !expanded }
++    ) {
++        Text(
++            text,
++            style = MaterialTheme.typography.bodyLarge,
++            color = Palette.Text.copy(alpha = 0.88f),
++            maxLines = if (expanded) Int.MAX_VALUE else 4,
++            overflow = TextOverflow.Ellipsis,
++        )
++        AnimatedVisibility(!expanded && text.length > 220) {
++            Text("More", color = Palette.Coral, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
++        }
++    }
++}
++
++@Composable
++internal fun EpisodeRow(
++    v: VideoEntity,
++    m: MediaEntity,
++    preparing: Boolean,
++    modifier: Modifier = Modifier,
++    selecting: Boolean = false,
++    selected: Boolean = false,
++    onLongClick: (() -> Unit)? = null,
++    onToggleWatched: () -> Unit,
++    onPlay: () -> Unit,
++) {
++    Row(modifier.fillMaxWidth().bouncyClickable(pressedScale = 0.97f, onLongClick = onLongClick, onClick = onPlay), verticalAlignment = Alignment.CenterVertically) {
++        Box(
++            Modifier
++                .width(148.dp)
++                .aspectRatio(16f / 9f)
++                .clip(RoundedCornerShape(r(12)))
++                .selectedOutline(selected)
++        ) {
++            PosterImage(m, Modifier.fillMaxSize(), textSize = 11)
++            NetImage(v.stillUrl ?: m.backdropUrl, Modifier.fillMaxSize())
++            Box(Modifier.fillMaxSize().background(Palette.Scrim.copy(alpha = if (v.watched) 0.55f else 0.15f)))
++            Box(
++                Modifier
++                    .align(Alignment.Center)
++                    .size(34.dp)
++                    .clip(CircleShape)
++                    .background(Palette.Scrim.copy(alpha = 0.55f)),
++                contentAlignment = Alignment.Center,
++            ) {
++                if (preparing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
++                else Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(22.dp))
++            }
++            if (v.positionMs > 0 && !v.watched) ProgressLine(v.progress, Modifier.align(Alignment.BottomCenter).padding(6.dp))
++            SelectionMark(selecting, selected, Modifier.align(Alignment.TopEnd).padding(6.dp))
++        }
++        Spacer(Modifier.width(14.dp))
++        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
++            Text("EPISODE ${io.github.aeradawn.riptide.EpisodeGuide.number(v, m)}", style = CaptionStyle, color = Palette.Coral)
++            Text(v.episodeTitle ?: v.fileName, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
++            v.episodeOverview?.let {
++                Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
++            }
++        }
++        DownloadIcon(listOf(v), Modifier.padding(start = 6.dp))
++        Icon(
++            Icons.Rounded.CheckCircle,
++            if (v.watched) "Watched" else "Mark watched",
++            tint = if (v.watched) Palette.Mint else Palette.Text.copy(alpha = 0.22f),
++            modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable(onClick = onToggleWatched),
++        )
++    }
++}
++
++@Composable
++internal fun SourceRow(t: TorrentEntity) {
++    Row(
++        Modifier
++            .fillMaxWidth()
++            .clip(RoundedCornerShape(r(14)))
++            .background(Palette.Night)
++            .padding(14.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Column(Modifier.weight(1f)) {
++            Text(t.name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
++            Text(formatBytes(t.totalSize), style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
++        }
++        if (t.isPrivate) {
++            Spacer(Modifier.width(8.dp))
++            Row(
++                Modifier.clip(CircleShape).background(Palette.Violet.copy(alpha = 0.18f)).padding(horizontal = 8.dp, vertical = 4.dp),
++                verticalAlignment = Alignment.CenterVertically,
++            ) {
++                Icon(Icons.Rounded.Security, null, tint = Palette.Violet, modifier = Modifier.size(14.dp))
++                Spacer(Modifier.width(4.dp))
++                Text("Private", style = MaterialTheme.typography.labelSmall, color = Palette.Violet)
++            }
++        }
++    }
++}
++
++
++/** One season in the seasons list: thumbnail, episode count, progress. */
++/** "Mark season watched" / "Mark season unwatched", depending on whether it's all watched. */
++@Composable
++internal fun SeasonWatchedButton(episodes: List<VideoEntity>, onSet: (Boolean) -> Unit) {
++    val allWatched = episodes.isNotEmpty() && episodes.all { it.watched }
++    var confirm by remember { mutableStateOf(false) }
++    GhostButton(
++        if (allWatched) "Mark season unwatched" else "Mark season watched",
++        icon = if (allWatched) Icons.Rounded.RemoveDone else Icons.Rounded.DoneAll,
++        modifier = Modifier.fillMaxWidth(),
++    ) { if (allWatched) confirm = true else onSet(true) }
++    if (confirm) {
++        androidx.compose.material3.AlertDialog(
++            onDismissRequest = { confirm = false },
++            containerColor = Palette.Night,
++            title = { Text("Mark the whole season unwatched?") },
++            text = { Text("This clears watched for all ${episodes.size} episodes.", color = Palette.TextDim) },
++            confirmButton = { androidx.compose.material3.TextButton(onClick = { onSet(false); confirm = false }) { Text("Mark unwatched", color = Palette.Coral) } },
++            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirm = false }) { Text("Cancel", color = Palette.TextDim) } },
++        )
++    }
++}
++
++/**
++ * Find torrents for a show: which of its missing episodes (all, some seasons or groups, or a
++ * range counted straight through), and whether you choose them or Riptide picks and adds them.
++ */
++@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
++@Composable
++internal fun FindTorrentsDialog(
++    missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>,
++    groupLabel: (Int?) -> String,
++    groupOf: (io.github.aeradawn.riptide.EpisodeGuide.Entry) -> Int?,
++    onDismiss: () -> Unit,
++    onFind: (List<io.github.aeradawn.riptide.EpisodeGuide.Entry>, Boolean) -> Unit,
++) {
++    var what by remember { mutableStateOf("ALL") }
++    val groups = remember(missing) { missing.mapNotNull { groupOf(it) }.distinct().sorted() }
++    val chosen = remember { androidx.compose.runtime.mutableStateListOf<Int>() }
++    val lowest = missing.minOfOrNull { it.absolute } ?: 1
++    val highest = missing.maxOfOrNull { it.absolute } ?: 1
++    var from by remember { mutableStateOf(lowest.toString()) }
++    var to by remember { mutableStateOf(highest.toString()) }
++    var auto by remember { mutableStateOf(true) }
++    val picked = when (what) {
++        "GROUPS" -> missing.filter { groupOf(it) in chosen }
++        "RANGE" -> {
++            val a = from.toIntOrNull() ?: lowest; val b = to.toIntOrNull() ?: highest
++            missing.filter { it.absolute in minOf(a, b)..maxOf(a, b) }
++        }
++        else -> missing
++    }
++    androidx.compose.material3.AlertDialog(
++        onDismissRequest = onDismiss,
++        containerColor = Palette.Night,
++        title = { Text("Find torrents") },
++        text = {
++            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
++                Text("Which episodes", style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)
++                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                    Chip("Everything missing (${missing.size})", selected = what == "ALL") { what = "ALL" }
++                    if (groups.size > 1) Chip(if (groupLabel(groups.first()).startsWith("Season")) "Some seasons" else "Some groups", selected = what == "GROUPS") { what = "GROUPS" }
++                    Chip("A range of episodes", selected = what == "RANGE") { what = "RANGE" }
++                }
++                if (what == "GROUPS") androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                    groups.forEach { g ->
++                        Chip("${groupLabel(g)} (${missing.count { groupOf(it) == g }})", selected = g in chosen) { if (g in chosen) chosen -= g else chosen += g }
++                    }
++                }
++                if (what == "RANGE") {
++                    Text("Counted straight through every season ($lowest–$highest are missing).", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
++                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
++                        androidx.compose.material3.OutlinedTextField(from, { from = it.filter(Char::isDigit).take(5) }, label = { Text("From") }, singleLine = true, modifier = Modifier.weight(1f))
++                        androidx.compose.material3.OutlinedTextField(to, { to = it.filter(Char::isDigit).take(5) }, label = { Text("To") }, singleLine = true, modifier = Modifier.weight(1f))
++                    }
++                }
++                Text("How", style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)
++                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                    Chip("Pick for me", selected = auto) { auto = true }
++                    Chip("Let me choose", selected = !auto) { auto = false }
++                }
++                Text(
++                    if (auto) "Riptide searches your sites and adds the best-seeded torrents in your preferred quality, packs first, to cover what's missing."
++                    else "Riptide searches your sites and lists what it finds, with its picks at the top; you choose what to add.",
++                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
++                )
++            }
++        },
++        confirmButton = {
++            androidx.compose.material3.TextButton(enabled = picked.isNotEmpty(), onClick = { onFind(picked, auto) }) {
++                Text(if (picked.isEmpty()) "Nothing chosen" else "Find ${picked.size} episode${if (picked.size == 1) "" else "s"}", color = if (picked.isEmpty()) Palette.TextFaint else Palette.Coral)
++            }
++        },
++        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel", color = Palette.TextDim) } },
++    )
++}
++
++/** Group key for episodes the listing doesn't number (kept in their season). */
++private const val UNNUMBERED = 100_000
++
++@Composable
++internal fun SeasonCard(
++    season: Int,
++    episodes: List<VideoEntity>,
++    missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry> = emptyList(),
++    onFind: () -> Unit = {},
++    media: MediaEntity,
++    isUpNext: Boolean,
++    modifier: Modifier = Modifier,
++    /** "Season 2", or "Episodes 51–100" for anime in groups. */
++    title: String = "Season $season",
++    /** On the thumbnail: "S2", or "51–100". */
++    short: String = "S$season",
++    onToggleWatched: ((Boolean) -> Unit)? = null,
++    selecting: Boolean = false,
++    selected: Boolean = false,
++    onLongClick: (() -> Unit)? = null,
++    onClick: () -> Unit,
++) {
++    val watched = episodes.count { it.watched }
++    val thumb = (episodes.firstOrNull { !it.watched } ?: episodes.firstOrNull())?.stillUrl ?: missing.firstOrNull()?.stillUrl
++    // A season none of your torrents have: greyed out.
++    val absent = episodes.isEmpty()
++    Row(
++        modifier
++            .graphicsLayer { alpha = if (absent && !selected) 0.55f else 1f }
++            .fillMaxWidth()
++            .clip(RoundedCornerShape(r(18)))
++            .background(Palette.Night)
++            .border(if (selected) 3.dp else 1.dp, if (selected) Palette.Coral else Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(18)))
++            .bouncyClickable(pressedScale = 0.97f, onLongClick = onLongClick, onClick = onClick)
++            .padding(10.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Box(
++            Modifier
++                .width(132.dp)
++                .aspectRatio(16f / 9f)
++                .clip(RoundedCornerShape(r(12)))
++        ) {
++            PosterImage(media, Modifier.fillMaxSize(), textSize = 11)
++            NetImage(thumb ?: media.backdropUrl, Modifier.fillMaxSize())
++            Box(Modifier.fillMaxSize().background(Palette.Scrim.copy(alpha = 0.25f)))
++            SelectionMark(selecting, selected, Modifier.align(Alignment.TopEnd).padding(6.dp))
++            Text(
++                short,
++                color = Color.White,
++                style = if (short.length > 4) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge,
++                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
++            )
++        }
++        Spacer(Modifier.width(14.dp))
++        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
++            Row(verticalAlignment = Alignment.CenterVertically) {
++                Text(title, style = MaterialTheme.typography.titleMedium)
++                if (isUpNext && watched < episodes.size) {
++                    Spacer(Modifier.width(8.dp))
++                    Box(Modifier.clip(CircleShape).background(BrandGradientH).padding(horizontal = 8.dp, vertical = 2.dp)) {
++                        Text("Up next", color = Color.White, style = MaterialTheme.typography.labelSmall)
++                    }
++                }
++            }
++            val gone = missing.count { it.aired }
++            val upcoming = missing.size - gone
++            Text(
++                if (absent) listOfNotNull(
++                    gone.takeIf { it > 0 }?.let { "$it episode${if (it == 1) "" else "s"} · not in your torrents" },
++                    upcoming.takeIf { it > 0 }?.let { "$it to air" + (missing.firstOrNull { !it.aired }?.airDate?.let { d -> " from $d" } ?: "") },
++                ).joinToString(" · ")
++                else "${episodes.size} episode${if (episodes.size == 1) "" else "s"}" +
++                    (if (watched == episodes.size && watched > 0) " · all watched" else if (watched > 0) " · $watched watched" else "") +
++                    (if (gone > 0) " · $gone missing" else "") + (if (upcoming > 0) " · $upcoming to air" else ""),
++                style = MaterialTheme.typography.bodySmall,
++                color = Palette.TextDim,
++            )
++            Spacer(Modifier.height(4.dp))
++            Box(
++                Modifier
++                    .fillMaxWidth()
++                    .height(4.dp)
++                    .clip(CircleShape)
++                    .background(Palette.Haze)
++            ) {
++                if (episodes.isNotEmpty() && watched > 0) {
++                    Box(Modifier.fillMaxWidth(watched.toFloat() / episodes.size).height(4.dp).clip(CircleShape).background(BrandGradientH))
++                }
++            }
++        }
++        if (missing.any { it.aired } && !selecting) {
++            Icon(
++                Icons.Rounded.TravelExplore,
++                "Find torrents for this season",
++                tint = Palette.Coral,
++                modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable(onClick = onFind),
++            )
++        }
++        if (onToggleWatched != null && episodes.isNotEmpty()) {
++            val all = episodes.all { it.watched }
++            Icon(
++                Icons.Rounded.DoneAll,
++                if (all) "Season watched" else "Mark season watched",
++                tint = if (all) Palette.Mint else Palette.Text.copy(alpha = 0.25f),
++                modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable { onToggleWatched(!all) },
++            )
++        }
++        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextFaint, modifier = Modifier.padding(start = 6.dp))
++    }
++}
++
++
++/** "12 episodes not in your torrents · next: S03E04 airs Mar 3, 2027", with a button to find them. */
++@Composable
++internal fun MissingSummary(missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>, anime: Boolean, onFind: () -> Unit) {
++    val gone = missing.filter { it.aired }
++    val next = missing.filter { !it.aired && it.airsAt != null }.minByOrNull { it.airsAt!! }
++    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++        Text(
++            listOfNotNull(
++                gone.size.takeIf { it > 0 }?.let { "$it episode${if (it == 1) "" else "s"} not in your torrents" },
++                next?.let { if (anime) "next: episode ${it.absolute} airs ${it.airDate}" else "next: S%02dE%02d airs %s".format(it.season, it.episode, it.airDate) },
++            ).joinToString(" · ").replaceFirstChar { it.uppercase() },
++            style = MaterialTheme.typography.bodySmall,
++            color = Palette.TextDim,
++        )
++        if (gone.isNotEmpty()) FindMissingButton(gone, onFind)
++    }
++}
++
++@Composable
++internal fun FindMissingButton(missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>, onFind: () -> Unit) {
++    val n = missing.count { it.aired }
++    Chip("Find torrents for $n missing episode${if (n == 1) "" else "s"}", selected = false, icon = Icons.Rounded.TravelExplore, onClick = onFind)
++}
++
++/** An episode no torrent has (or one still to air): greyed, with a button to find it. */
++@Composable
++internal fun MissingEpisodeRow(
++    e: io.github.aeradawn.riptide.EpisodeGuide.Entry,
++    m: MediaEntity,
++    modifier: Modifier = Modifier,
++    selecting: Boolean = false,
++    selected: Boolean = false,
++    onLongClick: (() -> Unit)? = null,
++    onFind: () -> Unit,
++    onClick: () -> Unit,
++) {
++    Row(
++        modifier.fillMaxWidth().bouncyClickable(pressedScale = 0.97f, onLongClick = onLongClick, onClick = onClick),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Box(
++            Modifier
++                .width(148.dp)
++                .aspectRatio(16f / 9f)
++                .clip(RoundedCornerShape(r(12)))
++                .selectedOutline(selected)
++        ) {
++            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.35f }) {
++                PosterImage(m, Modifier.fillMaxSize(), textSize = 11)
++                NetImage(e.stillUrl ?: m.backdropUrl, Modifier.fillMaxSize())
++            }
++            Box(Modifier.fillMaxSize().background(Palette.Scrim.copy(alpha = 0.35f)))
++            Icon(
++                if (e.aired) Icons.Rounded.TravelExplore else Icons.Rounded.Schedule, null,
++                tint = Color.White.copy(alpha = 0.7f),
++                modifier = Modifier.align(Alignment.Center).size(22.dp),
++            )
++            SelectionMark(selecting, selected, Modifier.align(Alignment.TopEnd).padding(6.dp))
++        }
++        Spacer(Modifier.width(14.dp))
++        Column(Modifier.weight(1f).graphicsLayer { alpha = 0.6f }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
++            Text("EPISODE ${if (m.anime) e.absolute else e.episode}", style = CaptionStyle, color = Palette.TextFaint)
++            Text(e.title, style = MaterialTheme.typography.titleSmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
++            Text(
++                if (!e.aired) "Airs ${e.airDate}"
++                else io.github.aeradawn.riptide.WatchHistory.mark(m, e.season, e.episode)?.let { k ->
++                    // Watched before its torrent was removed: kept for when it's added again.
++                    if (k.watched) "Watched · not in your torrents" else "Stopped at ${formatDuration(k.positionMs)} · not in your torrents"
++                } ?: ("Not in your torrents" + (e.airDate?.let { " · aired $it" } ?: "")),
++                style = MaterialTheme.typography.bodySmall,
++                color = if (e.aired) Palette.TextFaint else Palette.Amber,
++            )
++        }
++        if (e.aired && !selecting) {
++            Icon(
++                Icons.Rounded.TravelExplore,
++                "Find torrents for this episode",
++                tint = Palette.Coral,
++                modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable(onClick = onFind),
++            )
++        }
++    }
++}
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt
-index d21f3ca..3c1a773 100644
+index d21f3ca..4ff833c 100644
 --- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt
 +++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt
 @@ -7,6 +7,7 @@ import androidx.compose.material.icons.rounded.Add
@@ -1957,7 +2620,7 @@ index d21f3ca..3c1a773 100644
  import androidx.compose.material.icons.rounded.TravelExplore
  import androidx.compose.material.icons.rounded.Schedule
  
-@@ -293,6 +294,7 @@ fun DetailsScreen(
+@@ -293,13 +294,14 @@ fun DetailsScreen(
      val heroScroll by remember { derivedStateOf { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 2000 } }
      var confirmRemove by remember { mutableStateOf(false) }
      var showTorrents by remember { mutableStateOf(false) }
@@ -1965,6 +2628,70 @@ index d21f3ca..3c1a773 100644
  
      Box(Modifier.fillMaxSize().background(Palette.Ink)) {
          LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 60.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+             item { Hero(m, heroScroll) }
+ 
+             item {
+-                Column(Modifier.desktopContent().padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(18.dp)) {
++                Column(Modifier.desktopContent().padding(horizontal = detailsEdge), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                     if (io.github.aeradawn.riptide.Settings.current.showRatings) RatingBadges(m)
+                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                         val v = upNext
+@@ -357,7 +359,7 @@ fun DetailsScreen(
+                         label = "seasons",
+                     ) { open ->
+                         if (open == null) {
+-                            Column(Modifier.desktopContent().padding(start = edge, end = edge, top = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
++                            Column(Modifier.desktopContent().padding(start = detailsEdge, end = detailsEdge, top = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                 SectionCaption(if (grouped) "Episodes" else "Seasons")
+                                 seasons.forEachIndexed { i, sn ->
+                                     SeasonCard(
+@@ -382,7 +384,7 @@ fun DetailsScreen(
+                                 }
+                             }
+                         } else {
+-                            Column(Modifier.desktopContent().padding(start = edge, end = edge, top = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
++                            Column(Modifier.desktopContent().padding(start = detailsEdge, end = detailsEdge, top = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                     Chip(if (grouped) "All episodes" else "All seasons", selected = false, icon = Icons.AutoMirrored.Rounded.ArrowBack) { openSeason = null }
+                                     Spacer(Modifier.width(12.dp))
+@@ -404,8 +406,8 @@ fun DetailsScreen(
+             } else if (m.kind == Kind.SHOW && seasons.isNotEmpty()) {
+                 item {
+                     Column(Modifier.desktopContent().padding(top = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+-                        SectionCaption("Episodes", Modifier.padding(horizontal = edge))
+-                        LazyRow(contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        SectionCaption("Episodes", Modifier.padding(horizontal = detailsEdge))
++                        LazyRow(contentPadding = PaddingValues(horizontal = detailsEdge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                             items(seasons) { s ->
+                                 val list = episodes.filter { vGroup(it) == s }
+                                 val watched = list.count { it.watched }
+@@ -424,7 +426,7 @@ fun DetailsScreen(
+                         },
+                         label = "season",
+                     ) { s ->
+-                        Column(Modifier.desktopContent().padding(horizontal = edge, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
++                        Column(Modifier.desktopContent().padding(horizontal = detailsEdge, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                             val seasonList = episodes.filter { vGroup(it) == s }
+                             if (s != null && seasonList.isNotEmpty()) {
+                                 SeasonWatchedButton(seasonList) { all -> markGroup(s, all) }
+@@ -440,7 +442,7 @@ fun DetailsScreen(
+             val extras = if (m.kind == Kind.SHOW) videos.filter { it.episode == null } else videos.drop(0).sortedByDescending { it.size }.drop(1)
+             if (extras.isNotEmpty()) {
+                 item {
+-                    Column(Modifier.desktopContent().padding(horizontal = edge, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
++                    Column(Modifier.desktopContent().padding(horizontal = detailsEdge, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                         SectionCaption(if (m.kind == Kind.SHOW) "Other videos" else "Extras")
+                         extras.forEach { v ->
+                             Row(
+@@ -465,7 +467,7 @@ fun DetailsScreen(
+             item {
+                 val sources = torrents.filter { t -> allVideos.any { it.infoHash == t.infoHash } }
+                 if (sources.isNotEmpty()) {
+-                    Column(Modifier.desktopContent().padding(horizontal = edge, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
++                    Column(Modifier.desktopContent().padding(horizontal = detailsEdge, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                         SectionCaption("Source")
+                         sources.forEach { SourceRow(it) }
+                         if (duplicateCount > 0) {
 @@ -538,6 +540,12 @@ fun DetailsScreen(
                              },
                          )
@@ -1986,6 +2713,1005 @@ index d21f3ca..3c1a773 100644
      if (confirmRemove) {
          AlertDialog(
              onDismissRequest = { confirmRemove = false },
+@@ -644,540 +653,4 @@ private fun pickUpNext(m: MediaEntity, videos: List<VideoEntity>): VideoEntity?
+ }
+ 
+ /** Side margin of the page: roomier on a PC. */
+-private val edge get() = if (Platform.isDesktop) 32.dp else 20.dp
+-
+-/** Episodes as a list, or two columns when the window is wide. */
+-@Composable
+-private fun <T> EpisodeGrid(list: List<T>, row: @Composable (Int, T) -> Unit) {
+-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+-        if (maxWidth < 860.dp) {
+-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { list.forEachIndexed { i, v -> row(i, v) } }
+-        } else {
+-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+-                list.chunked(2).forEachIndexed { r, pair ->
+-                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+-                        pair.forEachIndexed { c, v -> Box(Modifier.weight(1f)) { row(r * 2 + c, v) } }
+-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+-                    }
+-                }
+-            }
+-        }
+-    }
+-}
+-
+-@Composable
+-private fun Hero(m: MediaEntity, scroll: Int) {
+-    var zoom = 1.08f
+-    var pan = 0f
+-    if (!ThemeState.reduceMotion) {
+-        val t = rememberInfiniteTransition(label = "kenburns")
+-        zoom = t.animateFloat(1.04f, 1.18f, infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Reverse), label = "z").value
+-        pan = t.animateFloat(-1f, 1f, infiniteRepeatable(tween(26000, easing = LinearEasing), RepeatMode.Reverse), label = "p").value
+-    }
+-    // clipToBounds: the zoom and parallax must never push the artwork below the header.
+-    Box(Modifier.fillMaxWidth().height(if (Platform.isDesktop) 540.dp else 470.dp).clipToBounds()) {
+-        Box(
+-            Modifier
+-                .fillMaxSize()
+-                .clipToBounds()
+-                .graphicsLayer {
+-                    translationY = scroll * 0.45f
+-                    scaleX = zoom; scaleY = zoom
+-                    translationX = pan * 18.dp.toPx()
+-                    alpha = (1f - scroll / 900f).coerceIn(0f, 1f)
+-                }
+-        ) {
+-            if (m.backdropUrl != null) NetImage(m.backdropUrl, Modifier.fillMaxSize())
+-            else Aurora(Modifier.fillMaxSize(), intensity = 1.3f)
+-        }
+-        Box(
+-            Modifier
+-                .fillMaxSize()
+-                .background(Brush.verticalGradient(0f to Palette.Ink.copy(alpha = 0.35f), 0.4f to Color.Transparent, 0.75f to Palette.Ink.copy(alpha = 0.9f), 0.94f to Palette.Ink, 1f to Palette.Ink))
+-        )
+-        Row(
+-            Modifier
+-                .align(Alignment.BottomCenter)
+-                .desktopContent()
+-                .padding(horizontal = edge, vertical = 8.dp),
+-            verticalAlignment = Alignment.Bottom,
+-        ) {
+-            Box(
+-                Modifier
+-                    .width(if (Platform.isDesktop) 190.dp else 118.dp)
+-                    .aspectRatio(2f / 3f)
+-                    .sharedBounds("poster-${m.id}")
+-                    .clip(RoundedCornerShape(r(16)))
+-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(r(16)))
+-            ) { PosterImage(m, Modifier.fillMaxSize(), textSize = 14) }
+-            Spacer(Modifier.width(if (Platform.isDesktop) 28.dp else 16.dp))
+-            Column(Modifier.weight(1f).padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(if (Platform.isDesktop) 8.dp else 6.dp)) {
+-                Text(m.title, style = if (Platform.isDesktop) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+-                // Anime: the Japanese title under the English one (an option).
+-                if (m.anime && io.github.aeradawn.riptide.Settings.current.animeJapaneseTitle) m.nativeTitle?.takeIf { it != m.title }?.let { jp ->
+-                    Text(jp, style = MaterialTheme.typography.titleMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+-                }
+-                val meta = listOfNotNull(
+-                    m.year?.toString(),
+-                    if (m.anime) "Anime" else if (m.kind == Kind.SHOW) "Series" else "Film",
+-                    m.runtimeMin?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
+-                ).joinToString("  ·  ")
+-                Text(meta, style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)
+-                if (m.genreList.isNotEmpty()) {
+-                    Text(m.genreList.take(3).joinToString(" / "), style = MaterialTheme.typography.labelMedium, color = Palette.Coral)
+-                }
+-            }
+-        }
+-    }
+-}
+-
+-@Composable
+-private fun MatchNotice(m: MediaEntity, matching: Boolean, onFixMatch: () -> Unit, onOpenSettings: () -> Unit) {
+-    when {
+-        matching -> Row(
+-            Modifier
+-                .fillMaxWidth()
+-                .clip(RoundedCornerShape(r(16)))
+-                .background(Palette.Night)
+-                .shimmer()
+-                .padding(16.dp),
+-            verticalAlignment = Alignment.CenterVertically,
+-        ) {
+-            androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Palette.Violet)
+-            Spacer(Modifier.width(12.dp))
+-            Text("Looking up artwork, ratings and episodes…", color = Palette.TextDim)
+-        }
+-        m.matchState == MatchState.UNMATCHED -> NoticeCard(
+-            icon = { Icon(Icons.Rounded.Edit, null, tint = Palette.Amber) },
+-            title = "Couldn't identify this automatically",
+-            body = "Search for the right title to get artwork and details.",
+-            action = "Find match",
+-            onAction = onFixMatch,
+-        )
+-    }
+-}
+-
+-@Composable
+-private fun NoticeCard(icon: @Composable () -> Unit, title: String, body: String, action: String, onAction: () -> Unit) {
+-    Row(
+-        Modifier
+-            .fillMaxWidth()
+-            .clip(RoundedCornerShape(r(18)))
+-            .background(Brush.linearGradient(listOf(Palette.Dusk, Palette.Night)))
+-            .border(1.dp, Palette.Amber.copy(alpha = 0.25f), RoundedCornerShape(r(18)))
+-            .padding(16.dp),
+-        verticalAlignment = Alignment.Top,
+-    ) {
+-        icon()
+-        Spacer(Modifier.width(12.dp))
+-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+-            Text(title, style = MaterialTheme.typography.titleSmall)
+-            Text(body, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+-            Text(
+-                action,
+-                color = Palette.Amber,
+-                style = MaterialTheme.typography.labelLarge,
+-                modifier = Modifier.padding(top = 6.dp).bouncyClickable(onClick = onAction),
+-            )
+-        }
+-    }
+-}
+-
+-@Composable
+-private fun ExpandableText(text: String) {
+-    var expanded by remember { mutableStateOf(false) }
+-    Column(
+-        Modifier
+-            .animateContentSize(spring(dampingRatio = 0.8f, stiffness = 480f))
+-            .bouncyClickable(pressedScale = 0.99f) { expanded = !expanded }
+-    ) {
+-        Text(
+-            text,
+-            style = MaterialTheme.typography.bodyLarge,
+-            color = Palette.Text.copy(alpha = 0.88f),
+-            maxLines = if (expanded) Int.MAX_VALUE else 4,
+-            overflow = TextOverflow.Ellipsis,
+-        )
+-        AnimatedVisibility(!expanded && text.length > 220) {
+-            Text("More", color = Palette.Coral, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+-        }
+-    }
+-}
+-
+-@Composable
+-private fun EpisodeRow(
+-    v: VideoEntity,
+-    m: MediaEntity,
+-    preparing: Boolean,
+-    modifier: Modifier = Modifier,
+-    selecting: Boolean = false,
+-    selected: Boolean = false,
+-    onLongClick: (() -> Unit)? = null,
+-    onToggleWatched: () -> Unit,
+-    onPlay: () -> Unit,
+-) {
+-    Row(modifier.fillMaxWidth().bouncyClickable(pressedScale = 0.97f, onLongClick = onLongClick, onClick = onPlay), verticalAlignment = Alignment.CenterVertically) {
+-        Box(
+-            Modifier
+-                .width(148.dp)
+-                .aspectRatio(16f / 9f)
+-                .clip(RoundedCornerShape(r(12)))
+-                .selectedOutline(selected)
+-        ) {
+-            PosterImage(m, Modifier.fillMaxSize(), textSize = 11)
+-            NetImage(v.stillUrl ?: m.backdropUrl, Modifier.fillMaxSize())
+-            Box(Modifier.fillMaxSize().background(Palette.Scrim.copy(alpha = if (v.watched) 0.55f else 0.15f)))
+-            Box(
+-                Modifier
+-                    .align(Alignment.Center)
+-                    .size(34.dp)
+-                    .clip(CircleShape)
+-                    .background(Palette.Scrim.copy(alpha = 0.55f)),
+-                contentAlignment = Alignment.Center,
+-            ) {
+-                if (preparing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+-                else Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(22.dp))
+-            }
+-            if (v.positionMs > 0 && !v.watched) ProgressLine(v.progress, Modifier.align(Alignment.BottomCenter).padding(6.dp))
+-            SelectionMark(selecting, selected, Modifier.align(Alignment.TopEnd).padding(6.dp))
+-        }
+-        Spacer(Modifier.width(14.dp))
+-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+-            Text("EPISODE ${io.github.aeradawn.riptide.EpisodeGuide.number(v, m)}", style = CaptionStyle, color = Palette.Coral)
+-            Text(v.episodeTitle ?: v.fileName, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+-            v.episodeOverview?.let {
+-                Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+-            }
+-        }
+-        DownloadIcon(listOf(v), Modifier.padding(start = 6.dp))
+-        Icon(
+-            Icons.Rounded.CheckCircle,
+-            if (v.watched) "Watched" else "Mark watched",
+-            tint = if (v.watched) Palette.Mint else Palette.Text.copy(alpha = 0.22f),
+-            modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable(onClick = onToggleWatched),
+-        )
+-    }
+-}
+-
+-@Composable
+-private fun SourceRow(t: TorrentEntity) {
+-    Row(
+-        Modifier
+-            .fillMaxWidth()
+-            .clip(RoundedCornerShape(r(14)))
+-            .background(Palette.Night)
+-            .padding(14.dp),
+-        verticalAlignment = Alignment.CenterVertically,
+-    ) {
+-        Column(Modifier.weight(1f)) {
+-            Text(t.name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+-            Text(formatBytes(t.totalSize), style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+-        }
+-        if (t.isPrivate) {
+-            Spacer(Modifier.width(8.dp))
+-            Row(
+-                Modifier.clip(CircleShape).background(Palette.Violet.copy(alpha = 0.18f)).padding(horizontal = 8.dp, vertical = 4.dp),
+-                verticalAlignment = Alignment.CenterVertically,
+-            ) {
+-                Icon(Icons.Rounded.Security, null, tint = Palette.Violet, modifier = Modifier.size(14.dp))
+-                Spacer(Modifier.width(4.dp))
+-                Text("Private", style = MaterialTheme.typography.labelSmall, color = Palette.Violet)
+-            }
+-        }
+-    }
+-}
+-
+-
+-/** One season in the seasons list: thumbnail, episode count, progress. */
+-/** "Mark season watched" / "Mark season unwatched", depending on whether it's all watched. */
+-@Composable
+-private fun SeasonWatchedButton(episodes: List<VideoEntity>, onSet: (Boolean) -> Unit) {
+-    val allWatched = episodes.isNotEmpty() && episodes.all { it.watched }
+-    var confirm by remember { mutableStateOf(false) }
+-    GhostButton(
+-        if (allWatched) "Mark season unwatched" else "Mark season watched",
+-        icon = if (allWatched) Icons.Rounded.RemoveDone else Icons.Rounded.DoneAll,
+-        modifier = Modifier.fillMaxWidth(),
+-    ) { if (allWatched) confirm = true else onSet(true) }
+-    if (confirm) {
+-        androidx.compose.material3.AlertDialog(
+-            onDismissRequest = { confirm = false },
+-            containerColor = Palette.Night,
+-            title = { Text("Mark the whole season unwatched?") },
+-            text = { Text("This clears watched for all ${episodes.size} episodes.", color = Palette.TextDim) },
+-            confirmButton = { androidx.compose.material3.TextButton(onClick = { onSet(false); confirm = false }) { Text("Mark unwatched", color = Palette.Coral) } },
+-            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirm = false }) { Text("Cancel", color = Palette.TextDim) } },
+-        )
+-    }
+-}
+-
+-/**
+- * Find torrents for a show: which of its missing episodes (all, some seasons or groups, or a
+- * range counted straight through), and whether you choose them or Riptide picks and adds them.
+- */
+-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+-@Composable
+-private fun FindTorrentsDialog(
+-    missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>,
+-    groupLabel: (Int?) -> String,
+-    groupOf: (io.github.aeradawn.riptide.EpisodeGuide.Entry) -> Int?,
+-    onDismiss: () -> Unit,
+-    onFind: (List<io.github.aeradawn.riptide.EpisodeGuide.Entry>, Boolean) -> Unit,
+-) {
+-    var what by remember { mutableStateOf("ALL") }
+-    val groups = remember(missing) { missing.mapNotNull { groupOf(it) }.distinct().sorted() }
+-    val chosen = remember { androidx.compose.runtime.mutableStateListOf<Int>() }
+-    val lowest = missing.minOfOrNull { it.absolute } ?: 1
+-    val highest = missing.maxOfOrNull { it.absolute } ?: 1
+-    var from by remember { mutableStateOf(lowest.toString()) }
+-    var to by remember { mutableStateOf(highest.toString()) }
+-    var auto by remember { mutableStateOf(true) }
+-    val picked = when (what) {
+-        "GROUPS" -> missing.filter { groupOf(it) in chosen }
+-        "RANGE" -> {
+-            val a = from.toIntOrNull() ?: lowest; val b = to.toIntOrNull() ?: highest
+-            missing.filter { it.absolute in minOf(a, b)..maxOf(a, b) }
+-        }
+-        else -> missing
+-    }
+-    androidx.compose.material3.AlertDialog(
+-        onDismissRequest = onDismiss,
+-        containerColor = Palette.Night,
+-        title = { Text("Find torrents") },
+-        text = {
+-            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+-                Text("Which episodes", style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)
+-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    Chip("Everything missing (${missing.size})", selected = what == "ALL") { what = "ALL" }
+-                    if (groups.size > 1) Chip(if (groupLabel(groups.first()).startsWith("Season")) "Some seasons" else "Some groups", selected = what == "GROUPS") { what = "GROUPS" }
+-                    Chip("A range of episodes", selected = what == "RANGE") { what = "RANGE" }
+-                }
+-                if (what == "GROUPS") androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    groups.forEach { g ->
+-                        Chip("${groupLabel(g)} (${missing.count { groupOf(it) == g }})", selected = g in chosen) { if (g in chosen) chosen -= g else chosen += g }
+-                    }
+-                }
+-                if (what == "RANGE") {
+-                    Text("Counted straight through every season ($lowest–$highest are missing).", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+-                        androidx.compose.material3.OutlinedTextField(from, { from = it.filter(Char::isDigit).take(5) }, label = { Text("From") }, singleLine = true, modifier = Modifier.weight(1f))
+-                        androidx.compose.material3.OutlinedTextField(to, { to = it.filter(Char::isDigit).take(5) }, label = { Text("To") }, singleLine = true, modifier = Modifier.weight(1f))
+-                    }
+-                }
+-                Text("How", style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)
+-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    Chip("Pick for me", selected = auto) { auto = true }
+-                    Chip("Let me choose", selected = !auto) { auto = false }
+-                }
+-                Text(
+-                    if (auto) "Riptide searches your sites and adds the best-seeded torrents in your preferred quality, packs first, to cover what's missing."
+-                    else "Riptide searches your sites and lists what it finds, with its picks at the top; you choose what to add.",
+-                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+-                )
+-            }
+-        },
+-        confirmButton = {
+-            androidx.compose.material3.TextButton(enabled = picked.isNotEmpty(), onClick = { onFind(picked, auto) }) {
+-                Text(if (picked.isEmpty()) "Nothing chosen" else "Find ${picked.size} episode${if (picked.size == 1) "" else "s"}", color = if (picked.isEmpty()) Palette.TextFaint else Palette.Coral)
+-            }
+-        },
+-        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel", color = Palette.TextDim) } },
+-    )
+-}
+-
+-/** Group key for episodes the listing doesn't number (kept in their season). */
+-private const val UNNUMBERED = 100_000
+-
+-@Composable
+-private fun SeasonCard(
+-    season: Int,
+-    episodes: List<VideoEntity>,
+-    missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry> = emptyList(),
+-    onFind: () -> Unit = {},
+-    media: MediaEntity,
+-    isUpNext: Boolean,
+-    modifier: Modifier = Modifier,
+-    /** "Season 2", or "Episodes 51–100" for anime in groups. */
+-    title: String = "Season $season",
+-    /** On the thumbnail: "S2", or "51–100". */
+-    short: String = "S$season",
+-    onToggleWatched: ((Boolean) -> Unit)? = null,
+-    selecting: Boolean = false,
+-    selected: Boolean = false,
+-    onLongClick: (() -> Unit)? = null,
+-    onClick: () -> Unit,
+-) {
+-    val watched = episodes.count { it.watched }
+-    val thumb = (episodes.firstOrNull { !it.watched } ?: episodes.firstOrNull())?.stillUrl ?: missing.firstOrNull()?.stillUrl
+-    // A season none of your torrents have: greyed out.
+-    val absent = episodes.isEmpty()
+-    Row(
+-        modifier
+-            .graphicsLayer { alpha = if (absent && !selected) 0.55f else 1f }
+-            .fillMaxWidth()
+-            .clip(RoundedCornerShape(r(18)))
+-            .background(Palette.Night)
+-            .border(if (selected) 3.dp else 1.dp, if (selected) Palette.Coral else Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(18)))
+-            .bouncyClickable(pressedScale = 0.97f, onLongClick = onLongClick, onClick = onClick)
+-            .padding(10.dp),
+-        verticalAlignment = Alignment.CenterVertically,
+-    ) {
+-        Box(
+-            Modifier
+-                .width(132.dp)
+-                .aspectRatio(16f / 9f)
+-                .clip(RoundedCornerShape(r(12)))
+-        ) {
+-            PosterImage(media, Modifier.fillMaxSize(), textSize = 11)
+-            NetImage(thumb ?: media.backdropUrl, Modifier.fillMaxSize())
+-            Box(Modifier.fillMaxSize().background(Palette.Scrim.copy(alpha = 0.25f)))
+-            SelectionMark(selecting, selected, Modifier.align(Alignment.TopEnd).padding(6.dp))
+-            Text(
+-                short,
+-                color = Color.White,
+-                style = if (short.length > 4) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge,
+-                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+-            )
+-        }
+-        Spacer(Modifier.width(14.dp))
+-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+-            Row(verticalAlignment = Alignment.CenterVertically) {
+-                Text(title, style = MaterialTheme.typography.titleMedium)
+-                if (isUpNext && watched < episodes.size) {
+-                    Spacer(Modifier.width(8.dp))
+-                    Box(Modifier.clip(CircleShape).background(BrandGradientH).padding(horizontal = 8.dp, vertical = 2.dp)) {
+-                        Text("Up next", color = Color.White, style = MaterialTheme.typography.labelSmall)
+-                    }
+-                }
+-            }
+-            val gone = missing.count { it.aired }
+-            val upcoming = missing.size - gone
+-            Text(
+-                if (absent) listOfNotNull(
+-                    gone.takeIf { it > 0 }?.let { "$it episode${if (it == 1) "" else "s"} · not in your torrents" },
+-                    upcoming.takeIf { it > 0 }?.let { "$it to air" + (missing.firstOrNull { !it.aired }?.airDate?.let { d -> " from $d" } ?: "") },
+-                ).joinToString(" · ")
+-                else "${episodes.size} episode${if (episodes.size == 1) "" else "s"}" +
+-                    (if (watched == episodes.size && watched > 0) " · all watched" else if (watched > 0) " · $watched watched" else "") +
+-                    (if (gone > 0) " · $gone missing" else "") + (if (upcoming > 0) " · $upcoming to air" else ""),
+-                style = MaterialTheme.typography.bodySmall,
+-                color = Palette.TextDim,
+-            )
+-            Spacer(Modifier.height(4.dp))
+-            Box(
+-                Modifier
+-                    .fillMaxWidth()
+-                    .height(4.dp)
+-                    .clip(CircleShape)
+-                    .background(Palette.Haze)
+-            ) {
+-                if (episodes.isNotEmpty() && watched > 0) {
+-                    Box(Modifier.fillMaxWidth(watched.toFloat() / episodes.size).height(4.dp).clip(CircleShape).background(BrandGradientH))
+-                }
+-            }
+-        }
+-        if (missing.any { it.aired } && !selecting) {
+-            Icon(
+-                Icons.Rounded.TravelExplore,
+-                "Find torrents for this season",
+-                tint = Palette.Coral,
+-                modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable(onClick = onFind),
+-            )
+-        }
+-        if (onToggleWatched != null && episodes.isNotEmpty()) {
+-            val all = episodes.all { it.watched }
+-            Icon(
+-                Icons.Rounded.DoneAll,
+-                if (all) "Season watched" else "Mark season watched",
+-                tint = if (all) Palette.Mint else Palette.Text.copy(alpha = 0.25f),
+-                modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable { onToggleWatched(!all) },
+-            )
+-        }
+-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextFaint, modifier = Modifier.padding(start = 6.dp))
+-    }
+-}
+-
+-
+-/** "12 episodes not in your torrents · next: S03E04 airs Mar 3, 2027", with a button to find them. */
+-@Composable
+-private fun MissingSummary(missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>, anime: Boolean, onFind: () -> Unit) {
+-    val gone = missing.filter { it.aired }
+-    val next = missing.filter { !it.aired && it.airsAt != null }.minByOrNull { it.airsAt!! }
+-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-        Text(
+-            listOfNotNull(
+-                gone.size.takeIf { it > 0 }?.let { "$it episode${if (it == 1) "" else "s"} not in your torrents" },
+-                next?.let { if (anime) "next: episode ${it.absolute} airs ${it.airDate}" else "next: S%02dE%02d airs %s".format(it.season, it.episode, it.airDate) },
+-            ).joinToString(" · ").replaceFirstChar { it.uppercase() },
+-            style = MaterialTheme.typography.bodySmall,
+-            color = Palette.TextDim,
+-        )
+-        if (gone.isNotEmpty()) FindMissingButton(gone, onFind)
+-    }
+-}
+-
+-@Composable
+-private fun FindMissingButton(missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry>, onFind: () -> Unit) {
+-    val n = missing.count { it.aired }
+-    Chip("Find torrents for $n missing episode${if (n == 1) "" else "s"}", selected = false, icon = Icons.Rounded.TravelExplore, onClick = onFind)
+-}
+-
+-/** An episode no torrent has (or one still to air): greyed, with a button to find it. */
+-@Composable
+-private fun MissingEpisodeRow(
+-    e: io.github.aeradawn.riptide.EpisodeGuide.Entry,
+-    m: MediaEntity,
+-    modifier: Modifier = Modifier,
+-    selecting: Boolean = false,
+-    selected: Boolean = false,
+-    onLongClick: (() -> Unit)? = null,
+-    onFind: () -> Unit,
+-    onClick: () -> Unit,
+-) {
+-    Row(
+-        modifier.fillMaxWidth().bouncyClickable(pressedScale = 0.97f, onLongClick = onLongClick, onClick = onClick),
+-        verticalAlignment = Alignment.CenterVertically,
+-    ) {
+-        Box(
+-            Modifier
+-                .width(148.dp)
+-                .aspectRatio(16f / 9f)
+-                .clip(RoundedCornerShape(r(12)))
+-                .selectedOutline(selected)
+-        ) {
+-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.35f }) {
+-                PosterImage(m, Modifier.fillMaxSize(), textSize = 11)
+-                NetImage(e.stillUrl ?: m.backdropUrl, Modifier.fillMaxSize())
+-            }
+-            Box(Modifier.fillMaxSize().background(Palette.Scrim.copy(alpha = 0.35f)))
+-            Icon(
+-                if (e.aired) Icons.Rounded.TravelExplore else Icons.Rounded.Schedule, null,
+-                tint = Color.White.copy(alpha = 0.7f),
+-                modifier = Modifier.align(Alignment.Center).size(22.dp),
+-            )
+-            SelectionMark(selecting, selected, Modifier.align(Alignment.TopEnd).padding(6.dp))
+-        }
+-        Spacer(Modifier.width(14.dp))
+-        Column(Modifier.weight(1f).graphicsLayer { alpha = 0.6f }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+-            Text("EPISODE ${if (m.anime) e.absolute else e.episode}", style = CaptionStyle, color = Palette.TextFaint)
+-            Text(e.title, style = MaterialTheme.typography.titleSmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+-            Text(
+-                if (!e.aired) "Airs ${e.airDate}"
+-                else io.github.aeradawn.riptide.WatchHistory.mark(m, e.season, e.episode)?.let { k ->
+-                    // Watched before its torrent was removed: kept for when it's added again.
+-                    if (k.watched) "Watched · not in your torrents" else "Stopped at ${formatDuration(k.positionMs)} · not in your torrents"
+-                } ?: ("Not in your torrents" + (e.airDate?.let { " · aired $it" } ?: "")),
+-                style = MaterialTheme.typography.bodySmall,
+-                color = if (e.aired) Palette.TextFaint else Palette.Amber,
+-            )
+-        }
+-        if (e.aired && !selecting) {
+-            Icon(
+-                Icons.Rounded.TravelExplore,
+-                "Find torrents for this episode",
+-                tint = Palette.Coral,
+-                modifier = Modifier.padding(start = 8.dp).size(26.dp).bouncyClickable(onClick = onFind),
+-            )
+-        }
+-    }
+-}
++internal val detailsEdge get() = if (Platform.isDesktop) 32.dp else 20.dp
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt
+new file mode 100644
+index 0000000..66c10cd
+--- /dev/null
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt
+@@ -0,0 +1,237 @@
++package io.github.aeradawn.riptide.ui
++
++import io.github.aeradawn.riptide.Settings
++
++import io.github.aeradawn.riptide.Platform
++
++import androidx.compose.runtime.rememberCoroutineScope
++
++import androidx.compose.material.icons.rounded.Add
++
++import kotlinx.coroutines.launch
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material.icons.rounded.Speed
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.OutlinedTextFieldDefaults
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.MutableState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.text.input.KeyboardType
++import androidx.compose.ui.unit.dp
++import io.github.aeradawn.riptide.AppSettings
++import io.github.aeradawn.riptide.Encryption
++import io.github.aeradawn.riptide.Library
++import io.github.aeradawn.riptide.TorrentEngine
++import io.github.aeradawn.riptide.formatBytes
++
++// Settings pages for torrents: Streaming, Network (with Proxy), Seeding and Torrent search (split from SettingsSections.kt).
++
++@Composable
++internal fun StreamingSettings(d: SettingsDraft) {
++    var s by d.state
++    Group("Streaming") {
++        Steps("Read-ahead", listOf(4, 8, 16, 32, 64, 128), s.readaheadMb, { "$it MB" }) { s = s.copy(readaheadMb = it) }
++        Hint("How much of the video ahead of you is fetched urgently. Raise it if playback stutters on fast connections.")
++        Toggle("Download in order", "Fetches the video from start to end, best for streaming.", s.sequential) { s = s.copy(sequential = it) }
++        Toggle("Fetch the start and end first", "Most video files keep their index there, so playback starts faster.", s.prioritizeEdges) { s = s.copy(prioritizeEdges = it) }
++        if (!Platform.isDesktop) Toggle("Wi-Fi only", "Pauses downloading and seeding on mobile data.", s.wifiOnly) { s = s.copy(wifiOnly = it) }
++    }
++    Group("Faster starts and seeks") {
++        Toggle(
++            "Warm up when a title opens",
++            "Opening a show's or film's page connects to the peers of what you'd play next and fetches its first pieces, so pressing play doesn't wait for the swarm to wake up. Downloads up to a few pieces per title opened (a few MB, more for torrents with big pieces).",
++            s.warmUp,
++        ) { s = s.copy(warmUp = it) }
++        Toggle(
++            "Play pieces as they arrive",
++            "Plays the parts of a piece already downloaded instead of waiting for all of it. Much faster with torrents that use big pieces; a rare bad block from a peer can show as a brief glitch.",
++            s.partialPieces,
++        ) { s = s.copy(partialPieces = it) }
++        Toggle(
++            "Ask peers for what's playing",
++            "When the player is waiting, asks the fastest peers for exactly the parts it needs next instead of letting them send a piece from its start. Mostly helps starting and seeking in torrents with big pieces.",
++            s.blockRequests,
++        ) { s = s.copy(blockRequests = it) }
++        Toggle(
++            "Skip re-checking downloaded files",
++            "Remembers what's already downloaded, so torrents you've watched from start straight away after the app restarts instead of checking every piece on disk first.",
++            s.resumeData,
++        ) { s = s.copy(resumeData = it) }
++        Toggle(
++            "Keep magnet peers",
++            "The peers found while reading a magnet link's file list stay connected for playback, instead of being dropped and searched for again.",
++            s.keepMagnetPeers,
++        ) { s = s.copy(keepMagnetPeers = it) }
++        Toggle(
++            "Browser peers (WebTorrent)",
++            "Adds WebTorrent trackers to public torrents, so Riptide can also download from people sharing in a web browser. Never used for private trackers.",
++            s.webPeers,
++        ) { s = s.copy(webPeers = it) }
++        Toggle(
++            "Remember fast peers",
++            "Notes which peers send each torrent's data fastest and connects to them first next time, before trackers answer. Kept encrypted on this ${io.github.aeradawn.riptide.Platform.deviceName}.",
++            s.rememberPeers,
++        ) { s = s.copy(rememberPeers = it) }
++        if (s.rememberPeers) {
++            var known by remember { mutableStateOf(io.github.aeradawn.riptide.PeerMemory.count()) }
++            if (known > 0) GhostButton("Forget remembered peers ($known torrent${if (known == 1) "" else "s"})") { io.github.aeradawn.riptide.PeerMemory.clear(); known = 0 }
++        }
++        Label("Prepare episodes ahead")
++        Choice(
++            listOf("OFF" to "Off", "EPISODES" to "Next episodes", "SEASON" to "Rest of the season", "SHOW" to "Whole show"),
++            s.prepareAhead,
++        ) { s = s.copy(prepareAhead = it) }
++        if (s.prepareAhead == "EPISODES") Steps("Episodes", listOf(1, 2, 3, 4, 5, 6, 8, 10), s.prepareCount, { "$it" }) { s = s.copy(prepareCount = it) }
++        Hint("While an episode plays, the start and end of the next unwatched ones download in the background, so they begin almost at once. A few MB to about 30 MB each, depending on the torrent; the space used is shown in Settings → Storage.")
++    }
++    Group("Speed limits") {
++        val rates = listOf(0, 128, 256, 512, 1024, 2048, 5120, 10240, 20480)
++        Steps("Download limit", rates, s.downloadLimitKBps, { if (it == 0) "Unlimited" else limitLabel(it) }) { s = s.copy(downloadLimitKBps = it) }
++        Steps("Upload limit", rates, s.uploadLimitKBps, { if (it == 0) "Unlimited" else limitLabel(it) }) { s = s.copy(uploadLimitKBps = it) }
++    }
++    Group("Connections") {
++        Steps("Total connections", listOf(50, 100, 200, 300, 500, 800), s.maxConnections, { "$it" }) { s = s.copy(maxConnections = it) }
++        Steps("Per torrent", listOf(20, 40, 80, 150, 300, 0), s.maxConnectionsPerTorrent, { if (it == 0) "Unlimited" else "$it" }) { s = s.copy(maxConnectionsPerTorrent = it) }
++        Hint(if (Platform.isDesktop) "Fewer connections can help on slow routers." else "Fewer connections can help on slow phones or routers.")
++    }
++}
++
++@Composable
++internal fun NetworkSettings(d: SettingsDraft) {
++    var s by d.state
++    var port by d.port
++    Sub(d, "Private trackers", if (s.privateOnlyMode) "Private-only mode" else "Rules for private torrents") {
++        Group("Private trackers") {
++            Hint("Private torrents never use DHT, peer exchange or local discovery, and no extra trackers are added.")
++            Toggle("Private-only mode", "Turn DHT and local discovery off for everything.", s.privateOnlyMode) { s = s.copy(privateOnlyMode = it) }
++            Field("Treat these tracker hosts as private", s.privateTrackerHosts, "tracker.example.org, example.net") { s = s.copy(privateTrackerHosts = it) }
++            Hint("Client identity: ${TorrentEngine.clientIdentity}. Many private trackers only allow approved clients, so check your tracker's rules.")
++        }
++    }
++    Sub(d, "Finding peers", listOfNotNull(if (s.dhtOn) "DHT" else null, if (s.lsdOn) "local discovery" else null, if (s.addPublicTrackers) "open trackers" else null).joinToString(" · ").ifEmpty { "Trackers only" }) {
++        Group("Finding peers") {
++            Toggle("DHT", "Find peers without a tracker (public torrents).", s.enableDht && !s.privateOnlyMode, enabled = !s.privateOnlyMode) { s = s.copy(enableDht = it) }
++            Toggle("Local peer discovery", "Find peers on your local network.", s.enableLsd && !s.privateOnlyMode, enabled = !s.privateOnlyMode) { s = s.copy(enableLsd = it) }
++            Toggle("Announce to every tracker", "Contact all of a torrent's trackers instead of the first that works.", s.announceAllTrackers) { s = s.copy(announceAllTrackers = it) }
++            Toggle("Add open trackers", "Public torrents also ask well-known open trackers for peers (never private ones).", s.addPublicTrackers) { s = s.copy(addPublicTrackers = it) }
++        }
++    }
++    Sub(d, "Connectivity", "${if (port.isBlank()) "Automatic port" else "Port $port"} · encryption ${s.encryption.name.lowercase()}") {
++        Group("Connectivity") {
++            Toggle("UPnP / NAT-PMP", "Ask your router to open the port so peers can reach you.", s.enableUpnp) { s = s.copy(enableUpnp = it) }
++            Toggle("µTP", "A congestion-friendly protocol; turn off if your network handles it badly.", s.enableUtp) { s = s.copy(enableUtp = it) }
++            Field("Listen port", port, "Automatic", KeyboardType.Number) { port = it.filter(Char::isDigit).take(5) }
++            Label("Encryption")
++            Choice(Encryption.entries.map { it.name to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.encryption.name) {
++                s = s.copy(encryption = Encryption.valueOf(it))
++            }
++            Hint("\"Require\" only connects to encrypted peers, which can mean fewer peers.")
++        }
++    }
++    Sub(d, "Proxy", if (s.proxyOn) "${if (s.proxyType == "HTTP") "HTTP" else "SOCKS5"} · ${s.proxyHost.trim()}:${s.proxyPort}" else "Off") { ProxySettings(d) }
++}
++
++/** U2: a proxy of your own. No list of free proxies is offered (they can read or change traffic). */
++@Composable
++private fun ProxySettings(d: SettingsDraft) {
++    var s by d.state
++    Group("Proxy") {
++        Hint("Sends torrent traffic through a proxy you run or pay for. Use one you trust: a proxy sees and can change what goes through it.")
++        Choice(listOf("NONE" to "Off", "SOCKS5" to "SOCKS5", "HTTP" to "HTTP"), s.proxyType) { s = s.copy(proxyType = it) }
++        if (s.proxyType != "NONE") {
++            Field("Address", s.proxyHost, "proxy.example.org") { s = s.copy(proxyHost = it.trim()) }
++            Field("Port", s.proxyPort.takeIf { it > 0 }?.toString() ?: "", "1080", KeyboardType.Number) {
++                s = s.copy(proxyPort = it.filter(Char::isDigit).take(5).toIntOrNull()?.coerceIn(0, 65535) ?: 0)
++            }
++            Field("Username (optional)", s.proxyUser, "") { s = s.copy(proxyUser = it.trim()) }
++            KeyField("Password", s.proxyPassword) { s = s.copy(proxyPassword = it) }
++            if (!s.proxyOn) Hint("Enter the address and port to turn the proxy on.")
++            Toggle("Peers through the proxy too", "Off: only trackers use it, and peers see your own address.", s.proxyPeers) { s = s.copy(proxyPeers = it) }
++            Toggle("Also for web requests", "Search sites, artwork, subtitles and sync go through it as well. Your TV and local network are always reached directly.", s.proxyWeb) { s = s.copy(proxyWeb = it) }
++            if (s.proxyType == "HTTP") Hint("HTTP proxies can't carry DHT, µTP or UDP trackers, so fewer peers may be found. SOCKS5 carries everything.")
++        }
++    }
++}
++
++@Composable
++internal fun SeedingSettings(d: SettingsDraft) {
++    var s by d.state
++    Group("After you watch") {
++        Toggle("Keep seeding", "Finishes the download and keeps uploading in the background. Avoids hit-and-run warnings on private trackers.", s.keepSeeding) { s = s.copy(keepSeeding = it) }
++        Toggle(
++            "Seed everything cached",
++            "Keeps sharing every video still on this device from streaming, in the background, with no end. Only what's already downloaded is shared: nothing more is fetched. Uses upload bandwidth and battery.",
++            s.passiveSeeding,
++        ) { s = s.copy(passiveSeeding = it) }
++        if (s.keepSeeding) {
++            Steps("Stop at ratio", listOf(0f, 0.5f, 1f, 1.5f, 2f, 3f, 5f), s.seedRatio, { if (it == 0f) "Never" else "$it" }) { s = s.copy(seedRatio = it) }
++            Steps("…or after seeding for", listOf(0, 1, 6, 12, 24, 48, 72, 168), s.seedHours, {
++                when { it == 0 -> "No limit"; it >= 24 -> "${it / 24} day${if (it >= 48) "s" else ""}"; else -> "${it}h" }
++            }) { s = s.copy(seedHours = it) }
++            Hint("Seeding stops when either target is reached. Private trackers usually ask for a ratio of 1 or a few days.")
++            Toggle("Delete the download afterwards", "Frees space once seeding is done. It stays in your library.", s.deleteAfterSeeding) { s = s.copy(deleteAfterSeeding = it) }
++        }
++    }
++}
++
++@Composable
++internal fun SearchSettings(d: SettingsDraft) {
++    var s by d.state
++    val siteCount = io.github.aeradawn.riptide.search.SiteSearch.sites(s.searchSites).count { it.enabled }
++    Sub(d, "Sites", "$siteCount site${if (siteCount == 1) "" else "s"} on") {
++        Group("Sites") {
++            Hint(
++                "The app searches these sites itself, all at once. Add any site with an RSS feed (most trackers have one, " +
++                    "private ones included) or a search page with magnet links."
++            )
++            SiteList(s) { s = it }
++        }
++    }
++    Sub(d, "Jackett / Prowlarr", if (s.searchUrl.isBlank()) "Not set up (optional)" else if (s.searchBackend == "PROWLARR") "Prowlarr" else "Jackett") {
++        Group("Jackett / Prowlarr (optional)") {
++            Hint("Not needed. If you already run one of these, its sites are searched too.")
++            Choice(listOf("JACKETT" to "Jackett", "PROWLARR" to "Prowlarr"), s.searchBackend) { s = s.copy(searchBackend = it) }
++            androidx.compose.material3.OutlinedTextField(
++                value = s.searchUrl,
++                onValueChange = { s = s.copy(searchUrl = it.trim()) },
++                label = { Text("Address (leave empty to skip)") },
++                placeholder = { Text(if (s.searchBackend == "PROWLARR") "http://192.168.1.10:9696" else "http://192.168.1.10:9117") },
++                singleLine = true,
++                shape = RoundedCornerShape(r(14)),
++                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze, cursorColor = Palette.Coral),
++                modifier = Modifier.fillMaxWidth(),
++            )
++            if (s.searchUrl.isNotBlank()) {
++                KeyField("API key", s.searchApiKey) { s = s.copy(searchApiKey = it) }
++                SearchSites(s) { s = it }
++            }
++        }
++    }
++    Sub(d, "Results", listOfNotNull(
++        if (s.searchVideoOnly) "Video only" else null,
++        if (s.searchMinSeeders > 0) "${s.searchMinSeeders}+ seeders" else null,
++        io.github.aeradawn.riptide.search.ReleaseInfo.label(s.preferredResolution) + " first",
++    ).joinToString(" · ")) {
++    Group("Results") {
++        Toggle("Movies and TV only", "Skip music, games, software and so on.", s.searchVideoOnly) { s = s.copy(searchVideoOnly = it) }
++        Toggle("Filter Pornography", "Leaves out results from adult categories and with explicit names. Films and shows with adult ratings (R, M, 18) aren't affected.", s.hideAdult) { s = s.copy(hideAdult = it) }
++        Steps("Minimum seeders", listOf(0, 1, 3, 5, 10, 25), s.searchMinSeeders, { if (it == 0) "Any" else "$it+" }) { s = s.copy(searchMinSeeders = it) }
++        Label("Preferred quality")
++        Choice(io.github.aeradawn.riptide.search.ReleaseInfo.CHOICES.map { it.toString() to io.github.aeradawn.riptide.search.ReleaseInfo.label(it) }, s.preferredResolution.toString()) { s = s.copy(preferredResolution = it.toInt()) }
++        Hint("When Riptide picks torrents for missing episodes, it goes for this resolution first, then the closest one that's well seeded.")
++    }
++    }
++}
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerSettings.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerSettings.kt
+new file mode 100644
+index 0000000..6379072
+--- /dev/null
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/PlayerSettings.kt
+@@ -0,0 +1,208 @@
++package io.github.aeradawn.riptide.ui
++
++import io.github.aeradawn.riptide.Settings
++
++import io.github.aeradawn.riptide.Platform
++
++import androidx.compose.runtime.rememberCoroutineScope
++
++import androidx.compose.material.icons.rounded.Add
++
++import kotlinx.coroutines.launch
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material.icons.rounded.Speed
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.OutlinedTextFieldDefaults
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.MutableState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.text.input.KeyboardType
++import androidx.compose.ui.unit.dp
++import io.github.aeradawn.riptide.AppSettings
++import io.github.aeradawn.riptide.Encryption
++import io.github.aeradawn.riptide.Library
++import io.github.aeradawn.riptide.TorrentEngine
++import io.github.aeradawn.riptide.formatBytes
++
++// Settings → Player: playback, controls, look, subtitles, audio, anime, casting, performance (split from SettingsSections.kt).
++
++@Composable
++internal fun PlayerSettings(d: SettingsDraft) {
++    var s by d.state
++    Sub(d, "Playback", "${speedLabel(s.defaultSpeed).replaceFirstChar { it.uppercase() }} · ${if (s.autoPlayNext) "auto-play next" else "no auto-play"} · skip intro ${introLabel(s.skipIntro).lowercase()}") {
++        Group("Playback") {
++            Toggle("Resume where you left off", "Otherwise videos always start from the beginning.", s.resumeMode != "NEVER") {
++                s = s.copy(resumeMode = if (it) "ALWAYS" else "NEVER")
++            }
++            Toggle("Pause other audio", "Music and podcast apps pause when a video starts.", s.pauseOtherAudio) { s = s.copy(pauseOtherAudio = it) }
++            Toggle("Play next episode automatically", null, s.autoPlayNext) { s = s.copy(autoPlayNext = it) }
++            if (s.autoPlayNext) {
++                if (!Platform.isDesktop) Toggle(
++                    "Count down at the end credits",
++                    "Shows “Playing next episode in 5” as soon as the credits start (times from TheIntroDB, when known), on the phone and when casting.",
++                    s.upNextAtCredits,
++                ) { s = s.copy(upNextAtCredits = it) }
++                Steps("Countdown before next episode", listOf(3, 5, 8, 10, 15), s.upNextSeconds, { "${it}s" }) { s = s.copy(upNextSeconds = it) }
++            }
++            Label("Skip intro")
++            Choice(INTRO_CHOICES, s.skipIntro) { s = s.copy(skipIntro = it) }
++            Hint("Intro times come from TheIntroDB, when someone has added them.")
++            Steps("Default speed", listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f), s.defaultSpeed, { if (it == 1f) "Normal" else "${it}×" }) { s = s.copy(defaultSpeed = it) }
++            Label("Default picture")
++            Choice(listOf("FIT" to "Fit", "ZOOM" to "Zoom to fill", "STRETCH" to "Stretch"), s.defaultResize) { s = s.copy(defaultResize = it) }
++            if (Platform.isDesktop) {
++                Toggle("Open videos full screen", "Start playback filling the whole screen (F or double-click toggles).", s.orientation == "LANDSCAPE") { s = s.copy(orientation = if (it) "LANDSCAPE" else "AUTO") }
++            } else {
++                Label("Screen rotation")
++                Choice(listOf("LANDSCAPE" to "Landscape", "AUTO" to "Auto-rotate", "DEVICE" to "Follow phone"), s.orientation) { s = s.copy(orientation = it) }
++            }
++        }
++    }
++    val controlsTitle = if (Platform.isDesktop) "Controls & keyboard" else "Controls & gestures"
++    Sub(d, controlsTitle, "${s.skipSeconds}s skip · ${s.seekBarStyle.lowercase()} seek bar") {
++        Group(controlsTitle) {
++            Label(if (Platform.isDesktop) "Skip buttons and ← → keys" else "Skip buttons and double-tap jump")
++            Choice(listOf("5" to "5 s", "10" to "10 s", "30" to "30 s"), s.skipSeconds.toString()) { s = s.copy(skipSeconds = it.toInt()) }
++            if (Platform.isDesktop) {
++                Toggle("Scroll wheel changes volume", "Scroll over the video to turn it up or down.", s.gestureVolume) { s = s.copy(gestureVolume = it) }
++                Hint("Space or K: play/pause · ← →: skip · ↑ ↓: volume · F or double-click: full screen · M: mute · C: subtitles · Esc: back")
++            } else {
++                Toggle("Double-tap to skip", "Double-tap the left or right side of the video.", s.doubleTapSeek) { s = s.copy(doubleTapSeek = it) }
++                Toggle("Swipe for brightness", "Swipe up and down on the left side.", s.gestureBrightness) { s = s.copy(gestureBrightness = it) }
++                Toggle("Swipe for volume", "Swipe up and down on the right side.", s.gestureVolume) { s = s.copy(gestureVolume = it) }
++            }
++            Steps("Hide controls after", listOf(2, 3, 4, 6, 8, 12), s.controlsTimeoutSec, { "${it}s" }) { s = s.copy(controlsTimeoutSec = it) }
++            Toggle("Show download speed & peers", "The torrent info under the play button.", s.showPlayerStats) { s = s.copy(showPlayerStats = it) }
++            Label("Seek bar")
++            Choice(
++                listOf("CLASSIC" to "Classic", "WAVE" to "Wave", "SHIMMER" to "Shimmer", "NEON" to "Neon", "DOTS" to "Dots"),
++                s.seekBarStyle,
++            ) { s = s.copy(seekBarStyle = it) }
++            SeekBarPreview(s.seekBarStyle)
++        }
++    }
++    Sub(d, "Player look", "Buttons, details and file info") { PlayerLookSettings(s) { s = it } }
++    SubtitlesSettings(d)
++    Sub(d, "Casting", "Convert ${when (s.castConvert) { "ALWAYS" -> "always"; "NEVER" -> "never"; else -> "when needed" }} · ${s.castQuality}p") {
++        Group("Casting") {
++            Label("Convert for the TV")
++            Choice(listOf("AUTO" to "When needed", "ALWAYS" to "Always", "NEVER" to "Never"), s.castConvert) { s = s.copy(castConvert = it) }
++            Hint("Apple TVs and most Chromecasts can't play MKV, x265 or DTS. Converting re-encodes the video on this ${Platform.deviceName} as it plays, so any file works, with a few seconds' delay.")
++            Steps("Dim screen while casting", listOf(0, 10, 15, 30, 60, 120, 300), s.castDimSeconds, { if (it == 0) "Never" else if (it >= 60) "${it / 60} min" else "${it}s" }) { s = s.copy(castDimSeconds = it) }
++            Hint("After this long without a touch, the phone fades to a black screen that saves battery. Tap to wake it.")
++            Label("Converted quality")
++            Choice(listOf("1080" to "1080p", "720" to if (Platform.isDesktop) "720p (lighter on the PC)" else "720p (cooler phone)"), s.castQuality) { s = s.copy(castQuality = it) }
++            Steps("Converted audio timing", listOf(-600, -400, -250, -150, -75, 0, 75, 150, 250, 400, 600), s.castAudioOffsetMs,
++                { when { it == 0 -> "In sync"; it < 0 -> "${-it} ms earlier"; else -> "$it ms later" } }) { s = s.copy(castAudioOffsetMs = it) }
++            Hint("If the TV's sound lags the picture (common with soundbars), move it earlier. Takes effect on the next cast.")
++        }
++    }
++    Sub(d, "Performance", "Buffer ${if (s.bufferSeconds >= 60) "${s.bufferSeconds / 60} min" else "${s.bufferSeconds}s"}${if (s.preferFfmpegAudio) " · FFmpeg audio" else ""}") {
++        Group("Performance") {
++            Steps("Video buffer", listOf(15, 30, 60, 120, 300), s.bufferSeconds, { if (it >= 60) "${it / 60} min" else "${it}s" }) { s = s.copy(bufferSeconds = it) }
++            Hint("How far ahead the player tries to load. More smooths out slow torrents but uses more memory.")
++            Toggle("Always decode audio with FFmpeg", "Try this if a file's audio is silent or crackles.", s.preferFfmpegAudio) { s = s.copy(preferFfmpegAudio = it) }
++        }
++    }
++}
++
++internal val INTRO_CHOICES = listOf("OFF" to "Off", "BUTTON" to "Button", "AUTO" to "Automatically")
++internal fun introLabel(v: String) = INTRO_CHOICES.firstOrNull { it.first == v }?.second ?: "Same"
++
++@Composable
++internal fun SubtitlesSettings(d: SettingsDraft) {
++    var s by d.state
++    Sub(d, SUB_SUBTITLES, if (s.subtitlesOn) "On${s.subtitleLanguage.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""} · look and online search" else "Off by default · look and online search") {
++        Group("Subtitles") {
++            Toggle("Turn subtitles on by default", "Picks your language when the video has it.", s.subtitlesOn) { s = s.copy(subtitlesOn = it) }
++            Label("Subtitle language")
++            LanguagePicker(s.subtitleLanguage) { s = s.copy(subtitleLanguage = it) }
++            Steps("Text size", listOf(0.75f, 0.9f, 1f, 1.2f, 1.4f, 1.7f), s.subtitleScale, { "${(it * 100).toInt()}%" }) { s = s.copy(subtitleScale = it) }
++            SubtitlePreview(s)
++            if (!Platform.isDesktop) Toggle(
++                "Styled ASS subtitles",
++                "Anime and fansub subtitles (ASS/SSA) shown as their files style them: their fonts, sizes, colours, positions and signs. The size and colours here are for other subtitles. Off: their text only, in your style.",
++                s.styledAss,
++            ) { s = s.copy(styledAss = it) }
++            Toggle(
++                "Prefer styled (ASS) subtitles",
++                "When a video has several subtitles in your language, pick ASS/SSA ones first (anime and fansubs), including ones that come as files with the torrent. Fonts in the torrent are used too.",
++                s.preferAss,
++            ) { s = s.copy(preferAss = it) }
++        }
++        Group("Subtitle colours") {
++            Label("Text colour")
++            ColorPicker(s.subtitleColor) { s = s.copy(subtitleColor = it) }
++            Toggle("Bold text", "All subtitle text in bold. Off: bold and italic show where the subtitles use them.", s.subtitleBold) { s = s.copy(subtitleBold = it) }
++            Label("Edge")
++            Choice(listOf("OUTLINE" to "Outline", "SHADOW" to "Drop shadow", "RAISED" to "Raised", "DEPRESSED" to "Depressed", "NONE" to "None"), s.subtitleEdge) { s = s.copy(subtitleEdge = it) }
++            if (s.subtitleEdge != "NONE") {
++                Steps("Edge thickness", listOf(0.5f, 1f, 1.5f, 2f, 3f), s.subtitleEdgeWidth, { when (it) { 0.5f -> "Thin"; 1f -> "Normal"; 1.5f -> "Thick"; 2f -> "Heavy"; else -> "Extra heavy" } }) { s = s.copy(subtitleEdgeWidth = it) }
++                Label("Edge colour")
++                ColorPicker(s.subtitleEdgeColor) { s = s.copy(subtitleEdgeColor = it) }
++            }
++            Toggle("Box behind text", "Easier to read over bright scenes.", s.subtitleBackground) { s = s.copy(subtitleBackground = it) }
++            if (s.subtitleBackground) {
++                Label("Box colour")
++                ColorPicker(s.subtitleBackgroundColor) { s = s.copy(subtitleBackgroundColor = it) }
++                Steps("Box opacity", listOf(0.25f, 0.4f, 0.5f, 0.63f, 0.75f, 0.9f, 1f), s.subtitleBackgroundOpacity, { "${(it * 100).toInt()}%" }) { s = s.copy(subtitleBackgroundOpacity = it) }
++            }
++            SubtitlePreview(s)
++            LinkText("Reset to white") {
++                s = s.copy(subtitleColor = "#FFFFFF", subtitleEdge = "OUTLINE", subtitleEdgeColor = "#000000", subtitleEdgeWidth = 1f, subtitleBold = false, subtitleBackground = false, subtitleBackgroundColor = "#000000", subtitleBackgroundOpacity = 0.63f)
++            }
++        }
++        if (!Platform.isDesktop) Group("Find subtitles online") {
++            Toggle(
++                "Find subtitles automatically",
++                "When subtitles are on and a video has none in your language (or only forced ones), the best match is downloaded and shown.",
++                s.autoSubtitles,
++            ) { s = s.copy(autoSubtitles = it) }
++            Hint("Searches Podnapisi, which needs no account. Adding a free OpenSubtitles API key adds the biggest library, and matches by the file itself, so the timing fits your exact release.")
++            KeyField("OpenSubtitles API key (optional)", s.openSubtitlesKey) { s = s.copy(openSubtitlesKey = it) }
++            Field("OpenSubtitles username (optional)", s.openSubtitlesUser) { s = s.copy(openSubtitlesUser = it.trim()) }
++            KeyField("OpenSubtitles password", s.openSubtitlesPassword) { s = s.copy(openSubtitlesPassword = it) }
++            Hint("Get a key: sign up free at opensubtitles.com, open opensubtitles.com/consumers, create a consumer (any name, e.g. \"Riptide\") and copy its API key. Without a login OpenSubtitles allows only a handful of downloads a day; logging in raises that.")
++        }
++    }
++    Sub(d, "Audio", s.audioLanguage.ifBlank { "Video's own audio" }) {
++        Group("Audio") {
++            Label("Preferred audio language")
++            LanguagePicker(s.audioLanguage) { s = s.copy(audioLanguage = it) }
++            Hint("Used when a video has several audio tracks, e.g. original and dubbed.")
++        }
++    }
++    // P14: everything that can be set apart for anime, in one place.
++    Sub(d, "Anime", listOf(
++        "subtitles ${when (s.animeSubtitles) { "ON" -> "on"; "OFF" -> "off"; else -> "same" }}",
++        "audio ${s.animeAudioLanguage.ifBlank { "same" }}",
++        "skip intro ${introLabel(s.animeSkipIntro).lowercase()}",
++    ).joinToString(" · ").replaceFirstChar { it.uppercase() }) {
++        Group("Anime") {
++            Hint("For shows and films marked as anime. \"Same\" uses the choices for other videos.")
++            Label("Subtitles for anime")
++            Choice(listOf("SAME" to "Same", "ON" to "On", "OFF" to "Off"), s.animeSubtitles) { s = s.copy(animeSubtitles = it) }
++            Label("Anime subtitle language")
++            LanguagePicker(s.animeSubtitleLanguage) { s = s.copy(animeSubtitleLanguage = it) }
++            Label("Anime audio language")
++            LanguagePicker(s.animeAudioLanguage) { s = s.copy(animeAudioLanguage = it) }
++            Hint("E.g. Japanese audio with English subtitles for anime, dubbed audio for everything else.")
++            Label("Skip intro for anime")
++            Choice(listOf("SAME" to "Same") + INTRO_CHOICES, s.animeSkipIntro) { s = s.copy(animeSkipIntro = it) }
++            Hint("Openings are long and the same every episode, so many skip them automatically for anime only.")
++        }
++    }
++}
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Posters.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Posters.kt
 index 16b1d6a..ac2d2a5 100644
 --- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Posters.kt
@@ -2379,7 +4105,7 @@ index d51096d..35ba00e 100644
      var leave: ((() -> Unit) -> Unit)? = null
      fun request(action: () -> Unit) { leave?.invoke(action) ?: action() }
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt
-index 9cf3ea7..a191291 100644
+index 9cf3ea7..10f8c1a 100644
 --- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt
 +++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt
 @@ -38,8 +38,8 @@ import io.github.aeradawn.riptide.TorrentEngine
@@ -2393,7 +4119,7 @@ index 9cf3ea7..a191291 100644
   */
  internal class SettingsDraft(
      val state: MutableState<AppSettings>,
-@@ -49,216 +49,285 @@ internal class SettingsDraft(
+@@ -49,334 +49,116 @@ internal class SettingsDraft(
      val leave: (() -> Unit) -> Unit,
      val onStorage: () -> Unit,
      val onDiagnostics: () -> Unit,
@@ -2405,19 +4131,10 @@ index 9cf3ea7..a191291 100644
 + * One submenu of a section page (U2–U5): a row on the section's page; its settings on a page of
 + * their own when opened. Back returns to the section.
 + */
-+@Composable
-+internal fun Sub(d: SettingsDraft, title: String, summary: String, content: @Composable () -> Unit) {
-+    when (d.sub.value) {
-+        null -> NavRow(title, summary) { d.sub.value = title }
-+        title -> content()
-+        else -> {}
-+    }
-+}
-+
  @Composable
- internal fun AppearanceSettings(d: SettingsDraft) {
-     var s by d.state
-     fun preview(next: AppSettings) = d.preview(next)
+-internal fun AppearanceSettings(d: SettingsDraft) {
+-    var s by d.state
+-    fun preview(next: AppSettings) = d.preview(next)
 -    fun leave(action: () -> Unit) = d.leave(action)
 -    Group("Look") {
 -        Choice(listOf("LIGHT" to "Light", "DARK" to "Dark", "BLACK" to "Black"), s.brightness) { preview(s.copy(brightness = it)) }
@@ -2434,28 +4151,9 @@ index 9cf3ea7..a191291 100644
 -                own != null -> own
 -                s.backgroundStyle == previousOwn -> "AUTO"
 -                else -> s.backgroundStyle
-+    Sub(d, "Theme & colours", "${brightnessLabel(s.brightness)} · ${if (s.barebones) "barebones" else modeLabel(s.themeMode)}") {
-+        Group("Look") {
-+            Choice(listOf("LIGHT" to "Light", "DARK" to "Dark", "BLACK" to "Black"), s.brightness) { preview(s.copy(brightness = it)) }
-+            Hint("Every theme comes in light, dark and black. Black is true black (no glow), so OLED pixels switch off. The app ignores the system's light/dark setting; the player follows it too.")
-+            Toggle("Barebones", "No animations or effects, and just the plain theme in light, dark or black.", s.barebones) { preview(s.copy(barebones = it)) }
-+        }
-+        if (!s.barebones) Group("Theme") {
-+            ThemePicker(s.themeMode) { mode ->
-+                // Themes with their own background (Frutiger Aero, Vaporwave…) bring it along;
-+                // a background that came with the previous theme goes back to the default.
-+                val own = Presets[mode]?.backdrop?.takeIf { it != Backdrop.AURORA && it != Backdrop.NONE }?.name
-+                val previousOwn = Presets[s.themeMode]?.backdrop?.name
-+                val bg = when {
-+                    own != null -> own
-+                    s.backgroundStyle == previousOwn -> "AUTO"
-+                    else -> s.backgroundStyle
-+                }
-+                preview(s.copy(themeMode = mode, backgroundStyle = bg))
-             }
+-            }
 -            preview(s.copy(themeMode = mode, backgroundStyle = bg))
-+            Hint("Frutiger Aero brings back glossy glass, sky and bubbles; Vaporwave is neon pink and cyan over a retro grid.")
-         }
+-        }
 -        Hint("Frutiger Aero brings back glossy glass, sky and bubbles; Vaporwave is neon pink and cyan over a retro grid.")
 -    }
 -    Group("Accent colour") {
@@ -2466,18 +4164,9 @@ index 9cf3ea7..a191291 100644
 -            if (s.accent == "CUSTOM") {
 -                Label("Custom colour")
 -                HueSlider(s.customHue) { preview(s.copy(customHue = it)) }
-+        Group("Accent colour") {
-+            val own = !s.barebones && Presets[s.themeMode]?.accent1 != null
-+            if (own) Hint("${Presets[s.themeMode]?.name} uses its own colours. Pick Classic or Midnight to choose an accent.")
-+            else {
-+                AccentPicker(s.accent) { preview(s.copy(accent = it)) }
-+                if (s.accent == "CUSTOM") {
-+                    Label("Custom colour")
-+                    HueSlider(s.customHue) { preview(s.copy(customHue = it)) }
-+                }
-             }
-         }
-     }
+-            }
+-        }
+-    }
 -    Group("Text & shapes") {
 -        Label("Font")
 -        Choice(listOf("DEFAULT" to "Default", "ROUNDED" to "Sans", "SERIF" to "Serif", "MONO" to "Mono"), s.fontStyle) { preview(s.copy(fontStyle = it)) }
@@ -2487,19 +4176,8 @@ index 9cf3ea7..a191291 100644
 -        Label("Corners")
 -        Choice(listOf("0.0" to "Square", "0.5" to "Subtle", "1.0" to "Rounded", "1.5" to "Extra round"), "%.1f".format(java.util.Locale.US, s.cornerScale)) {
 -            preview(s.copy(cornerScale = it.toFloat()))
-+    Sub(d, "Text & shapes", "Font, headings, text size, corners") {
-+        Group("Text & shapes") {
-+            Label("Font")
-+            Choice(listOf("DEFAULT" to "Default", "ROUNDED" to "Sans", "SERIF" to "Serif", "MONO" to "Mono"), s.fontStyle) { preview(s.copy(fontStyle = it)) }
-+            Label("Headings")
-+            Choice(listOf("BOLD" to "Bold", "LIGHT" to "Light & airy"), s.headingStyle) { preview(s.copy(headingStyle = it)) }
-+            Steps("Text size", listOf(0.85f, 0.9f, 1f, 1.1f, 1.2f, 1.3f), s.textScale, { "${(it * 100).toInt()}%" }) { preview(s.copy(textScale = it)) }
-+            Label("Corners")
-+            Choice(listOf("0.0" to "Square", "0.5" to "Subtle", "1.0" to "Rounded", "1.5" to "Extra round"), "%.1f".format(java.util.Locale.US, s.cornerScale)) {
-+                preview(s.copy(cornerScale = it.toFloat()))
-+            }
-         }
-     }
+-        }
+-    }
 -    if (!s.barebones) Group("Motion & effects") {
 -        Toggle("Reduce motion", "Turns off drifting backgrounds, slow zooms and fly-in animations.", s.reduceMotion) { preview(s.copy(reduceMotion = it)) }
 -        Toggle("Animated background", "Moving backdrop behind the screens, in the theme's colours.", s.auroraGlow) { preview(s.copy(auroraGlow = it)) }
@@ -2523,33 +4201,8 @@ index 9cf3ea7..a191291 100644
 -            Steps("Effect strength", listOf(0.4f, 0.7f, 1f, 1.3f, 1.6f), s.glowLevel, {
 -                when (it) { 0.4f -> "Faint"; 0.7f -> "Subtle"; 1f -> "Normal"; 1.3f -> "Strong"; else -> "Bold" }
 -            }) { preview(s.copy(glowLevel = it)) }
-+    if (!s.barebones) Sub(d, "Motion & effects", if (s.reduceMotion) "Reduced motion" else if (s.auroraGlow) "Animated background" else "Still background") {
-+        Group("Motion & effects") {
-+            Toggle("Reduce motion", "Turns off drifting backgrounds, slow zooms and fly-in animations.", s.reduceMotion) { preview(s.copy(reduceMotion = it)) }
-+            Toggle("Animated background", "Moving backdrop behind the screens, in the theme's colours.", s.auroraGlow) { preview(s.copy(auroraGlow = it)) }
-+            if (s.auroraGlow) {
-+                // The theme's own background shows as "Match theme" (and picking it stores AUTO, so
-+                // it follows the theme when the theme changes).
-+                val own = Presets[s.themeMode]?.backdrop?.name ?: "AURORA"
-+                Dropdown(
-+                    "Background",
-+                    listOf(
-+                        "AUTO" to "Match theme", "AURORA" to "Glow", "AERO" to "Aero sky", "VAPOR" to "Retro grid",
-+                        "BOREALIS" to "Northern lights", "ABYSS" to "Deep sea", "MONSOON" to "Rain", "LAVA" to "Lava lamp",
-+                        "TROPICAL" to "Tropical island", "GALAXY" to "Galaxy",
-+                    ),
-+                    if (s.backgroundStyle == own) "AUTO" else s.backgroundStyle,
-+                ) { preview(s.copy(backgroundStyle = if (it == own) "AUTO" else it)) }
-+            }
-+            if (!Platform.isDesktop) Toggle("App icon follows the theme", "The home-screen icon takes the theme's colours after you leave the app. Some launchers move or remove a home-screen shortcut when it changes.", s.iconFollowsTheme) { s = s.copy(iconFollowsTheme = it) }
-+            Toggle("Opaque buttons", "Solid backgrounds for buttons, chips and search bars, so busy or bright themes don't show through and clash.", s.opaqueButtons) { preview(s.copy(opaqueButtons = it)) }
-+            if (s.auroraGlow) {
-+                Steps("Effect strength", listOf(0.4f, 0.7f, 1f, 1.3f, 1.6f), s.glowLevel, {
-+                    when (it) { 0.4f -> "Faint"; 0.7f -> "Subtle"; 1f -> "Normal"; 1.3f -> "Strong"; else -> "Bold" }
-+                }) { preview(s.copy(glowLevel = it)) }
-+            }
-         }
-     }
+-        }
+-    }
 -    HomeLookSettings(s) { s = it }
 -    Group("Library") {
 -        Toggle("Show rating badges", "IMDb, Rotten Tomatoes and Metacritic on title pages.", s.showRatings) { s = s.copy(showRatings = it) }
@@ -2565,60 +4218,16 @@ index 9cf3ea7..a191291 100644
 -        Toggle("One Library button", "Shows and movies (and anime, when it's its own category) in a single tab, in sections: swipe sideways between them.", s.combinedLibrary) { s = s.copy(combinedLibrary = it) }
 -        Toggle("Anime as its own category", "Anime gets its own tab and leaves Shows and Movies. Anime is recognised from AniList when a title is matched.", s.animeCategory) { s = s.copy(animeCategory = it) }
 -        Toggle("Japanese titles for anime", "In romaji, in italics under the English title on an anime's page.", s.animeJapaneseTitle) { s = s.copy(animeJapaneseTitle = it) }
-+    Sub(d, "Home screen", "Poster size, rows and details") { HomeLookSettings(s) { s = it } }
-+    Sub(d, "Library pages", "Rating badges, seasons, anime") {
-+        Group("Library") {
-+            Toggle("Show rating badges", "IMDb, Rotten Tomatoes and Metacritic on title pages.", s.showRatings) { s = s.copy(showRatings = it) }
-+            Label("Seasons on show pages")
-+            Choice(listOf("LIST" to "Season list", "TABS" to "Tabs above episodes"), s.seasonStyle) { s = s.copy(seasonStyle = it) }
-+            Toggle(
-+                "Anime in groups of episodes",
-+                "Long anime is numbered straight through, so its episodes are grouped by number (1–50, 51–100…) instead of by season.",
-+                s.animeEpisodeGroups,
-+            ) { s = s.copy(animeEpisodeGroups = it) }
-+            if (s.animeEpisodeGroups) Steps("Episodes per group", listOf(25, 50, 100, 200), s.animeGroupSize, { "$it" }) { s = s.copy(animeGroupSize = it) }
-+            Toggle("Show missing and upcoming episodes", "Episodes and seasons none of your torrents have, and ones still to air with their dates, appear greyed out on a show's page, with a button to find torrents for them.", s.showMissingEpisodes) { s = s.copy(showMissingEpisodes = it) }
-+            Toggle("One Library button", "Shows and movies (and anime, when it's its own category) in a single tab, in sections: swipe sideways between them.", s.combinedLibrary) { s = s.copy(combinedLibrary = it) }
-+            Toggle("Anime as its own category", "Anime gets its own tab and leaves Shows and Movies. Anime is recognised from AniList when a title is matched.", s.animeCategory) { s = s.copy(animeCategory = it) }
-+            Toggle("Japanese titles for anime", "In romaji, in italics under the English title on an anime's page.", s.animeJapaneseTitle) { s = s.copy(animeJapaneseTitle = it) }
-+        }
-     }
- }
- 
- @Composable
- internal fun PlayerSettings(d: SettingsDraft) {
-     var s by d.state
+-    }
+-}
+-
+-@Composable
+-internal fun PlayerSettings(d: SettingsDraft) {
+-    var s by d.state
 -    Group("Playback") {
 -        Toggle("Resume where you left off", "Otherwise videos always start from the beginning.", s.resumeMode != "NEVER") {
 -            s = s.copy(resumeMode = if (it) "ALWAYS" else "NEVER")
-+    Sub(d, "Playback", "${speedLabel(s.defaultSpeed).replaceFirstChar { it.uppercase() }} · ${if (s.autoPlayNext) "auto-play next" else "no auto-play"} · skip intro ${introLabel(s.skipIntro).lowercase()}") {
-+        Group("Playback") {
-+            Toggle("Resume where you left off", "Otherwise videos always start from the beginning.", s.resumeMode != "NEVER") {
-+                s = s.copy(resumeMode = if (it) "ALWAYS" else "NEVER")
-+            }
-+            Toggle("Pause other audio", "Music and podcast apps pause when a video starts.", s.pauseOtherAudio) { s = s.copy(pauseOtherAudio = it) }
-+            Toggle("Play next episode automatically", null, s.autoPlayNext) { s = s.copy(autoPlayNext = it) }
-+            if (s.autoPlayNext) {
-+                if (!Platform.isDesktop) Toggle(
-+                    "Count down at the end credits",
-+                    "Shows “Playing next episode in 5” as soon as the credits start (times from TheIntroDB, when known), on the phone and when casting.",
-+                    s.upNextAtCredits,
-+                ) { s = s.copy(upNextAtCredits = it) }
-+                Steps("Countdown before next episode", listOf(3, 5, 8, 10, 15), s.upNextSeconds, { "${it}s" }) { s = s.copy(upNextSeconds = it) }
-+            }
-+            Label("Skip intro")
-+            Choice(INTRO_CHOICES, s.skipIntro) { s = s.copy(skipIntro = it) }
-+            Hint("Intro times come from TheIntroDB, when someone has added them.")
-+            Steps("Default speed", listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f), s.defaultSpeed, { if (it == 1f) "Normal" else "${it}×" }) { s = s.copy(defaultSpeed = it) }
-+            Label("Default picture")
-+            Choice(listOf("FIT" to "Fit", "ZOOM" to "Zoom to fill", "STRETCH" to "Stretch"), s.defaultResize) { s = s.copy(defaultResize = it) }
-+            if (Platform.isDesktop) {
-+                Toggle("Open videos full screen", "Start playback filling the whole screen (F or double-click toggles).", s.orientation == "LANDSCAPE") { s = s.copy(orientation = if (it) "LANDSCAPE" else "AUTO") }
-+            } else {
-+                Label("Screen rotation")
-+                Choice(listOf("LANDSCAPE" to "Landscape", "AUTO" to "Auto-rotate", "DEVICE" to "Follow phone"), s.orientation) { s = s.copy(orientation = it) }
-+            }
-         }
+-        }
 -        Toggle("Pause other audio", "Music and podcast apps pause when a video starts.", s.pauseOtherAudio) { s = s.copy(pauseOtherAudio = it) }
 -        Toggle("Play next episode automatically", null, s.autoPlayNext) { s = s.copy(autoPlayNext = it) }
 -        if (s.autoPlayNext) {
@@ -2628,29 +4237,7 @@ index 9cf3ea7..a191291 100644
 -                s.upNextAtCredits,
 -            ) { s = s.copy(upNextAtCredits = it) }
 -            Steps("Countdown before next episode", listOf(3, 5, 8, 10, 15), s.upNextSeconds, { "${it}s" }) { s = s.copy(upNextSeconds = it) }
-+    }
-+    val controlsTitle = if (Platform.isDesktop) "Controls & keyboard" else "Controls & gestures"
-+    Sub(d, controlsTitle, "${s.skipSeconds}s skip · ${s.seekBarStyle.lowercase()} seek bar") {
-+        Group(controlsTitle) {
-+            Label(if (Platform.isDesktop) "Skip buttons and ← → keys" else "Skip buttons and double-tap jump")
-+            Choice(listOf("5" to "5 s", "10" to "10 s", "30" to "30 s"), s.skipSeconds.toString()) { s = s.copy(skipSeconds = it.toInt()) }
-+            if (Platform.isDesktop) {
-+                Toggle("Scroll wheel changes volume", "Scroll over the video to turn it up or down.", s.gestureVolume) { s = s.copy(gestureVolume = it) }
-+                Hint("Space or K: play/pause · ← →: skip · ↑ ↓: volume · F or double-click: full screen · M: mute · C: subtitles · Esc: back")
-+            } else {
-+                Toggle("Double-tap to skip", "Double-tap the left or right side of the video.", s.doubleTapSeek) { s = s.copy(doubleTapSeek = it) }
-+                Toggle("Swipe for brightness", "Swipe up and down on the left side.", s.gestureBrightness) { s = s.copy(gestureBrightness = it) }
-+                Toggle("Swipe for volume", "Swipe up and down on the right side.", s.gestureVolume) { s = s.copy(gestureVolume = it) }
-+            }
-+            Steps("Hide controls after", listOf(2, 3, 4, 6, 8, 12), s.controlsTimeoutSec, { "${it}s" }) { s = s.copy(controlsTimeoutSec = it) }
-+            Toggle("Show download speed & peers", "The torrent info under the play button.", s.showPlayerStats) { s = s.copy(showPlayerStats = it) }
-+            Label("Seek bar")
-+            Choice(
-+                listOf("CLASSIC" to "Classic", "WAVE" to "Wave", "SHIMMER" to "Shimmer", "NEON" to "Neon", "DOTS" to "Dots"),
-+                s.seekBarStyle,
-+            ) { s = s.copy(seekBarStyle = it) }
-+            SeekBarPreview(s.seekBarStyle)
-         }
+-        }
 -        Steps("Default speed", listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f), s.defaultSpeed, { if (it == 1f) "Normal" else "${it}×" }) { s = s.copy(defaultSpeed = it) }
 -        Label("Default picture")
 -        Choice(listOf("FIT" to "Fit", "ZOOM" to "Zoom to fill", "STRETCH" to "Stretch"), s.defaultResize) { s = s.copy(defaultResize = it) }
@@ -2659,23 +4246,8 @@ index 9cf3ea7..a191291 100644
 -        } else {
 -            Label("Screen rotation")
 -            Choice(listOf("LANDSCAPE" to "Landscape", "AUTO" to "Auto-rotate", "DEVICE" to "Follow phone"), s.orientation) { s = s.copy(orientation = it) }
-+    }
-+    Sub(d, "Player look", "Buttons, details and file info") { PlayerLookSettings(s) { s = it } }
-+    SubtitlesSettings(d)
-+    Sub(d, "Casting", "Convert ${when (s.castConvert) { "ALWAYS" -> "always"; "NEVER" -> "never"; else -> "when needed" }} · ${s.castQuality}p") {
-+        Group("Casting") {
-+            Label("Convert for the TV")
-+            Choice(listOf("AUTO" to "When needed", "ALWAYS" to "Always", "NEVER" to "Never"), s.castConvert) { s = s.copy(castConvert = it) }
-+            Hint("Apple TVs and most Chromecasts can't play MKV, x265 or DTS. Converting re-encodes the video on this ${Platform.deviceName} as it plays, so any file works, with a few seconds' delay.")
-+            Steps("Dim screen while casting", listOf(0, 10, 15, 30, 60, 120, 300), s.castDimSeconds, { if (it == 0) "Never" else if (it >= 60) "${it / 60} min" else "${it}s" }) { s = s.copy(castDimSeconds = it) }
-+            Hint("After this long without a touch, the phone fades to a black screen that saves battery. Tap to wake it.")
-+            Label("Converted quality")
-+            Choice(listOf("1080" to "1080p", "720" to if (Platform.isDesktop) "720p (lighter on the PC)" else "720p (cooler phone)"), s.castQuality) { s = s.copy(castQuality = it) }
-+            Steps("Converted audio timing", listOf(-600, -400, -250, -150, -75, 0, 75, 150, 250, 400, 600), s.castAudioOffsetMs,
-+                { when { it == 0 -> "In sync"; it < 0 -> "${-it} ms earlier"; else -> "$it ms later" } }) { s = s.copy(castAudioOffsetMs = it) }
-+            Hint("If the TV's sound lags the picture (common with soundbars), move it earlier. Takes effect on the next cast.")
-         }
-     }
+-        }
+-    }
 -    Group(if (Platform.isDesktop) "Controls & keyboard" else "Controls & gestures") {
 -        Label(if (Platform.isDesktop) "Skip buttons and ← → keys" else "Skip buttons and double-tap jump")
 -        Choice(listOf("5" to "5 s", "10" to "10 s", "30" to "30 s"), s.skipSeconds.toString()) { s = s.copy(skipSeconds = it.toInt()) }
@@ -2686,12 +4258,7 @@ index 9cf3ea7..a191291 100644
 -            Toggle("Double-tap to skip", "Double-tap the left or right side of the video.", s.doubleTapSeek) { s = s.copy(doubleTapSeek = it) }
 -            Toggle("Swipe for brightness", "Swipe up and down on the left side.", s.gestureBrightness) { s = s.copy(gestureBrightness = it) }
 -            Toggle("Swipe for volume", "Swipe up and down on the right side.", s.gestureVolume) { s = s.copy(gestureVolume = it) }
-+    Sub(d, "Performance", "Buffer ${if (s.bufferSeconds >= 60) "${s.bufferSeconds / 60} min" else "${s.bufferSeconds}s"}${if (s.preferFfmpegAudio) " · FFmpeg audio" else ""}") {
-+        Group("Performance") {
-+            Steps("Video buffer", listOf(15, 30, 60, 120, 300), s.bufferSeconds, { if (it >= 60) "${it / 60} min" else "${it}s" }) { s = s.copy(bufferSeconds = it) }
-+            Hint("How far ahead the player tries to load. More smooths out slow torrents but uses more memory.")
-+            Toggle("Always decode audio with FFmpeg", "Try this if a file's audio is silent or crackles.", s.preferFfmpegAudio) { s = s.copy(preferFfmpegAudio = it) }
-         }
+-        }
 -        Steps("Hide controls after", listOf(2, 3, 4, 6, 8, 12), s.controlsTimeoutSec, { "${it}s" }) { s = s.copy(controlsTimeoutSec = it) }
 -        Toggle("Show download speed & peers", "The torrent info under the play button.", s.showPlayerStats) { s = s.copy(showPlayerStats = it) }
 -        Label("Seek bar")
@@ -2718,14 +4285,17 @@ index 9cf3ea7..a191291 100644
 -        Steps("Video buffer", listOf(15, 30, 60, 120, 300), s.bufferSeconds, { if (it >= 60) "${it / 60} min" else "${it}s" }) { s = s.copy(bufferSeconds = it) }
 -        Hint("How far ahead the player tries to load. More smooths out slow torrents but uses more memory.")
 -        Toggle("Always decode audio with FFmpeg", "Try this if a file's audio is silent or crackles.", s.preferFfmpegAudio) { s = s.copy(preferFfmpegAudio = it) }
++internal fun Sub(d: SettingsDraft, title: String, summary: String, content: @Composable () -> Unit) {
++    when (d.sub.value) {
++        null -> NavRow(title, summary) { d.sub.value = title }
++        title -> content()
++        else -> {}
      }
  }
  
-+internal val INTRO_CHOICES = listOf("OFF" to "Off", "BUTTON" to "Button", "AUTO" to "Automatically")
-+internal fun introLabel(v: String) = INTRO_CHOICES.firstOrNull { it.first == v }?.second ?: "Same"
-+
  @Composable
- internal fun SubtitlesSettings(d: SettingsDraft) {
+-internal fun SubtitlesSettings(d: SettingsDraft) {
++internal fun AppearanceSettings(d: SettingsDraft) {
      var s by d.state
 -    Group("Subtitles") {
 -        Toggle("Turn subtitles on by default", "Picks your language when the video has it.", s.subtitlesOn) { s = s.copy(subtitlesOn = it) }
@@ -2747,65 +4317,46 @@ index 9cf3ea7..a191291 100644
 -        if (s.subtitleEdge != "NONE") {
 -            Label("Edge colour")
 -            ColorPicker(s.subtitleEdgeColor) { s = s.copy(subtitleEdgeColor = it) }
-+    Sub(d, SUB_SUBTITLES, if (s.subtitlesOn) "On${s.subtitleLanguage.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""} · look and online search" else "Off by default · look and online search") {
-+        Group("Subtitles") {
-+            Toggle("Turn subtitles on by default", "Picks your language when the video has it.", s.subtitlesOn) { s = s.copy(subtitlesOn = it) }
-+            Label("Subtitle language")
-+            LanguagePicker(s.subtitleLanguage) { s = s.copy(subtitleLanguage = it) }
-+            Steps("Text size", listOf(0.75f, 0.9f, 1f, 1.2f, 1.4f, 1.7f), s.subtitleScale, { "${(it * 100).toInt()}%" }) { s = s.copy(subtitleScale = it) }
-+            SubtitlePreview(s)
-+            if (!Platform.isDesktop) Toggle(
-+                "Styled ASS subtitles",
-+                "Anime and fansub subtitles (ASS/SSA) shown as their files style them: their fonts, sizes, colours, positions and signs. The size and colours here are for other subtitles. Off: their text only, in your style.",
-+                s.styledAss,
-+            ) { s = s.copy(styledAss = it) }
-+            Toggle(
-+                "Prefer styled (ASS) subtitles",
-+                "When a video has several subtitles in your language, pick ASS/SSA ones first (anime and fansubs), including ones that come as files with the torrent. Fonts in the torrent are used too.",
-+                s.preferAss,
-+            ) { s = s.copy(preferAss = it) }
++    fun preview(next: AppSettings) = d.preview(next)
++    Sub(d, "Theme & colours", "${brightnessLabel(s.brightness)} · ${if (s.barebones) "barebones" else modeLabel(s.themeMode)}") {
++        Group("Look") {
++            Choice(listOf("LIGHT" to "Light", "DARK" to "Dark", "BLACK" to "Black"), s.brightness) { preview(s.copy(brightness = it)) }
++            Hint("Every theme comes in light, dark and black. Black is true black (no glow), so OLED pixels switch off. The app ignores the system's light/dark setting; the player follows it too.")
++            Toggle("Barebones", "No animations or effects, and just the plain theme in light, dark or black.", s.barebones) { preview(s.copy(barebones = it)) }
          }
 -        Toggle("Box behind text", "Easier to read over bright scenes.", s.subtitleBackground) { s = s.copy(subtitleBackground = it) }
 -        if (s.subtitleBackground) {
 -            Label("Box colour")
 -            ColorPicker(s.subtitleBackgroundColor) { s = s.copy(subtitleBackgroundColor = it) }
 -            Steps("Box opacity", listOf(0.25f, 0.4f, 0.5f, 0.63f, 0.75f, 0.9f, 1f), s.subtitleBackgroundOpacity, { "${(it * 100).toInt()}%" }) { s = s.copy(subtitleBackgroundOpacity = it) }
-+        Group("Subtitle colours") {
-+            Label("Text colour")
-+            ColorPicker(s.subtitleColor) { s = s.copy(subtitleColor = it) }
-+            Toggle("Bold text", "All subtitle text in bold. Off: bold and italic show where the subtitles use them.", s.subtitleBold) { s = s.copy(subtitleBold = it) }
-+            Label("Edge")
-+            Choice(listOf("OUTLINE" to "Outline", "SHADOW" to "Drop shadow", "RAISED" to "Raised", "DEPRESSED" to "Depressed", "NONE" to "None"), s.subtitleEdge) { s = s.copy(subtitleEdge = it) }
-+            if (s.subtitleEdge != "NONE") {
-+                Steps("Edge thickness", listOf(0.5f, 1f, 1.5f, 2f, 3f), s.subtitleEdgeWidth, { when (it) { 0.5f -> "Thin"; 1f -> "Normal"; 1.5f -> "Thick"; 2f -> "Heavy"; else -> "Extra heavy" } }) { s = s.copy(subtitleEdgeWidth = it) }
-+                Label("Edge colour")
-+                ColorPicker(s.subtitleEdgeColor) { s = s.copy(subtitleEdgeColor = it) }
++        if (!s.barebones) Group("Theme") {
++            ThemePicker(s.themeMode) { mode ->
++                // Themes with their own background (Frutiger Aero, Vaporwave…) bring it along;
++                // a background that came with the previous theme goes back to the default.
++                val own = Presets[mode]?.backdrop?.takeIf { it != Backdrop.AURORA && it != Backdrop.NONE }?.name
++                val previousOwn = Presets[s.themeMode]?.backdrop?.name
++                val bg = when {
++                    own != null -> own
++                    s.backgroundStyle == previousOwn -> "AUTO"
++                    else -> s.backgroundStyle
++                }
++                preview(s.copy(themeMode = mode, backgroundStyle = bg))
 +            }
-+            Toggle("Box behind text", "Easier to read over bright scenes.", s.subtitleBackground) { s = s.copy(subtitleBackground = it) }
-+            if (s.subtitleBackground) {
-+                Label("Box colour")
-+                ColorPicker(s.subtitleBackgroundColor) { s = s.copy(subtitleBackgroundColor = it) }
-+                Steps("Box opacity", listOf(0.25f, 0.4f, 0.5f, 0.63f, 0.75f, 0.9f, 1f), s.subtitleBackgroundOpacity, { "${(it * 100).toInt()}%" }) { s = s.copy(subtitleBackgroundOpacity = it) }
-+            }
-+            SubtitlePreview(s)
-+            LinkText("Reset to white") {
-+                s = s.copy(subtitleColor = "#FFFFFF", subtitleEdge = "OUTLINE", subtitleEdgeColor = "#000000", subtitleEdgeWidth = 1f, subtitleBold = false, subtitleBackground = false, subtitleBackgroundColor = "#000000", subtitleBackgroundOpacity = 0.63f)
-+            }
++            Hint("Frutiger Aero brings back glossy glass, sky and bubbles; Vaporwave is neon pink and cyan over a retro grid.")
          }
 -        SubtitlePreview(s)
 -        LinkText("Reset to white") {
 -            s = s.copy(subtitleColor = "#FFFFFF", subtitleEdge = "OUTLINE", subtitleEdgeColor = "#000000", subtitleBackground = false, subtitleBackgroundColor = "#000000", subtitleBackgroundOpacity = 0.63f)
-+        if (!Platform.isDesktop) Group("Find subtitles online") {
-+            Toggle(
-+                "Find subtitles automatically",
-+                "When subtitles are on and a video has none in your language (or only forced ones), the best match is downloaded and shown.",
-+                s.autoSubtitles,
-+            ) { s = s.copy(autoSubtitles = it) }
-+            Hint("Searches Podnapisi, which needs no account. Adding a free OpenSubtitles API key adds the biggest library, and matches by the file itself, so the timing fits your exact release.")
-+            KeyField("OpenSubtitles API key (optional)", s.openSubtitlesKey) { s = s.copy(openSubtitlesKey = it) }
-+            Field("OpenSubtitles username (optional)", s.openSubtitlesUser) { s = s.copy(openSubtitlesUser = it.trim()) }
-+            KeyField("OpenSubtitles password", s.openSubtitlesPassword) { s = s.copy(openSubtitlesPassword = it) }
-+            Hint("Get a key: sign up free at opensubtitles.com, open opensubtitles.com/consumers, create a consumer (any name, e.g. \"Riptide\") and copy its API key. Without a login OpenSubtitles allows only a handful of downloads a day; logging in raises that.")
++        Group("Accent colour") {
++            val own = !s.barebones && Presets[s.themeMode]?.accent1 != null
++            if (own) Hint("${Presets[s.themeMode]?.name} uses its own colours. Pick Classic or Midnight to choose an accent.")
++            else {
++                AccentPicker(s.accent) { preview(s.copy(accent = it)) }
++                if (s.accent == "CUSTOM") {
++                    Label("Custom colour")
++                    HueSlider(s.customHue) { preview(s.copy(customHue = it)) }
++                }
++            }
          }
      }
 -    if (!Platform.isDesktop) Group("Find subtitles online") {
@@ -2824,39 +4375,94 @@ index 9cf3ea7..a191291 100644
 -        Label("Preferred audio language")
 -        LanguagePicker(s.audioLanguage) { s = s.copy(audioLanguage = it) }
 -        Hint("Used when a video has several audio tracks, e.g. original and dubbed.")
-+    Sub(d, "Audio", s.audioLanguage.ifBlank { "Video's own audio" }) {
-+        Group("Audio") {
-+            Label("Preferred audio language")
-+            LanguagePicker(s.audioLanguage) { s = s.copy(audioLanguage = it) }
-+            Hint("Used when a video has several audio tracks, e.g. original and dubbed.")
-+        }
-+    }
-+    // P14: everything that can be set apart for anime, in one place.
-+    Sub(d, "Anime", listOf(
-+        "subtitles ${when (s.animeSubtitles) { "ON" -> "on"; "OFF" -> "off"; else -> "same" }}",
-+        "audio ${s.animeAudioLanguage.ifBlank { "same" }}",
-+        "skip intro ${introLabel(s.animeSkipIntro).lowercase()}",
-+    ).joinToString(" · ").replaceFirstChar { it.uppercase() }) {
-+        Group("Anime") {
-+            Hint("For shows and films marked as anime. \"Same\" uses the choices for other videos.")
-+            Label("Subtitles for anime")
-+            Choice(listOf("SAME" to "Same", "ON" to "On", "OFF" to "Off"), s.animeSubtitles) { s = s.copy(animeSubtitles = it) }
-+            Label("Anime subtitle language")
-+            LanguagePicker(s.animeSubtitleLanguage) { s = s.copy(animeSubtitleLanguage = it) }
-+            Label("Anime audio language")
-+            LanguagePicker(s.animeAudioLanguage) { s = s.copy(animeAudioLanguage = it) }
-+            Hint("E.g. Japanese audio with English subtitles for anime, dubbed audio for everything else.")
-+            Label("Skip intro for anime")
-+            Choice(listOf("SAME" to "Same") + INTRO_CHOICES, s.animeSkipIntro) { s = s.copy(animeSkipIntro = it) }
-+            Hint("Openings are long and the same every episode, so many skip them automatically for anime only.")
-+        }
+-    }
+-}
+-
+-@Composable
+-internal fun StreamingSettings(d: SettingsDraft) {
+-    var s by d.state
+-    Group("Streaming") {
+-        Steps("Read-ahead", listOf(4, 8, 16, 32, 64, 128), s.readaheadMb, { "$it MB" }) { s = s.copy(readaheadMb = it) }
+-        Hint("How much of the video ahead of you is fetched urgently. Raise it if playback stutters on fast connections.")
+-        Toggle("Download in order", "Fetches the video from start to end, best for streaming.", s.sequential) { s = s.copy(sequential = it) }
+-        Toggle("Fetch the start and end first", "Most video files keep their index there, so playback starts faster.", s.prioritizeEdges) { s = s.copy(prioritizeEdges = it) }
+-        if (!Platform.isDesktop) Toggle("Wi-Fi only", "Pauses downloading and seeding on mobile data.", s.wifiOnly) { s = s.copy(wifiOnly = it) }
+-    }
+-    Group("Faster starts and seeks") {
+-        Toggle(
+-            "Warm up when a title opens",
+-            "Opening a show's or film's page connects to the peers of what you'd play next and fetches its first pieces, so pressing play doesn't wait for the swarm to wake up. Downloads up to a few pieces per title opened (a few MB, more for torrents with big pieces).",
+-            s.warmUp,
+-        ) { s = s.copy(warmUp = it) }
+-        Toggle(
+-            "Play pieces as they arrive",
+-            "Plays the parts of a piece already downloaded instead of waiting for all of it. Much faster with torrents that use big pieces; a rare bad block from a peer can show as a brief glitch.",
+-            s.partialPieces,
+-        ) { s = s.copy(partialPieces = it) }
+-        Toggle(
+-            "Ask peers for what's playing",
+-            "When the player is waiting, asks the fastest peers for exactly the parts it needs next instead of letting them send a piece from its start. Mostly helps starting and seeking in torrents with big pieces.",
+-            s.blockRequests,
+-        ) { s = s.copy(blockRequests = it) }
+-        Toggle(
+-            "Skip re-checking downloaded files",
+-            "Remembers what's already downloaded, so torrents you've watched from start straight away after the app restarts instead of checking every piece on disk first.",
+-            s.resumeData,
+-        ) { s = s.copy(resumeData = it) }
+-        Toggle(
+-            "Keep magnet peers",
+-            "The peers found while reading a magnet link's file list stay connected for playback, instead of being dropped and searched for again.",
+-            s.keepMagnetPeers,
+-        ) { s = s.copy(keepMagnetPeers = it) }
+-        Toggle(
+-            "Browser peers (WebTorrent)",
+-            "Adds WebTorrent trackers to public torrents, so Riptide can also download from people sharing in a web browser. Never used for private trackers.",
+-            s.webPeers,
+-        ) { s = s.copy(webPeers = it) }
+-        Toggle(
+-            "Remember fast peers",
+-            "Notes which peers send each torrent's data fastest and connects to them first next time, before trackers answer. Kept encrypted on this ${io.github.aeradawn.riptide.Platform.deviceName}.",
+-            s.rememberPeers,
+-        ) { s = s.copy(rememberPeers = it) }
+-        if (s.rememberPeers) {
+-            var known by remember { mutableStateOf(io.github.aeradawn.riptide.PeerMemory.count()) }
+-            if (known > 0) GhostButton("Forget remembered peers ($known torrent${if (known == 1) "" else "s"})") { io.github.aeradawn.riptide.PeerMemory.clear(); known = 0 }
++    Sub(d, "Text & shapes", "Font, headings, text size, corners") {
++        Group("Text & shapes") {
++            Label("Font")
++            Choice(listOf("DEFAULT" to "Default", "ROUNDED" to "Sans", "SERIF" to "Serif", "MONO" to "Mono"), s.fontStyle) { preview(s.copy(fontStyle = it)) }
++            Label("Headings")
++            Choice(listOf("BOLD" to "Bold", "LIGHT" to "Light & airy"), s.headingStyle) { preview(s.copy(headingStyle = it)) }
++            Steps("Text size", listOf(0.85f, 0.9f, 1f, 1.1f, 1.2f, 1.3f), s.textScale, { "${(it * 100).toInt()}%" }) { preview(s.copy(textScale = it)) }
++            Label("Corners")
++            Choice(listOf("0.0" to "Square", "0.5" to "Subtle", "1.0" to "Rounded", "1.5" to "Extra round"), "%.1f".format(java.util.Locale.US, s.cornerScale)) {
++                preview(s.copy(cornerScale = it.toFloat()))
++            }
+         }
+-        Label("Prepare episodes ahead")
+-        Choice(
+-            listOf("OFF" to "Off", "EPISODES" to "Next episodes", "SEASON" to "Rest of the season", "SHOW" to "Whole show"),
+-            s.prepareAhead,
+-        ) { s = s.copy(prepareAhead = it) }
+-        if (s.prepareAhead == "EPISODES") Steps("Episodes", listOf(1, 2, 3, 4, 5, 6, 8, 10), s.prepareCount, { "$it" }) { s = s.copy(prepareCount = it) }
+-        Hint("While an episode plays, the start and end of the next unwatched ones download in the background, so they begin almost at once. A few MB to about 30 MB each, depending on the torrent; the space used is shown in Settings → Storage.")
+-    }
+-    Group("Speed limits") {
+-        val rates = listOf(0, 128, 256, 512, 1024, 2048, 5120, 10240, 20480)
+-        Steps("Download limit", rates, s.downloadLimitKBps, { if (it == 0) "Unlimited" else limitLabel(it) }) { s = s.copy(downloadLimitKBps = it) }
+-        Steps("Upload limit", rates, s.uploadLimitKBps, { if (it == 0) "Unlimited" else limitLabel(it) }) { s = s.copy(uploadLimitKBps = it) }
      }
- }
- 
-@@ -336,27 +405,56 @@ internal fun StreamingSettings(d: SettingsDraft) {
- internal fun NetworkSettings(d: SettingsDraft) {
-     var s by d.state
-     var port by d.port
+-    Group("Connections") {
+-        Steps("Total connections", listOf(50, 100, 200, 300, 500, 800), s.maxConnections, { "$it" }) { s = s.copy(maxConnections = it) }
+-        Steps("Per torrent", listOf(20, 40, 80, 150, 300, 0), s.maxConnectionsPerTorrent, { if (it == 0) "Unlimited" else "$it" }) { s = s.copy(maxConnectionsPerTorrent = it) }
+-        Hint(if (Platform.isDesktop) "Fewer connections can help on slow routers." else "Fewer connections can help on slow phones or routers.")
+-    }
+-}
+-
+-@Composable
+-internal fun NetworkSettings(d: SettingsDraft) {
+-    var s by d.state
+-    var port by d.port
 -    Group("Private trackers") {
 -        Hint("Private torrents never use DHT, peer exchange or local discovery, and no extra trackers are added.")
 -        Toggle("Private-only mode", "Turn DHT and local discovery off for everything.", s.privateOnlyMode) { s = s.copy(privateOnlyMode = it) }
@@ -2876,64 +4482,79 @@ index 9cf3ea7..a191291 100644
 -        Label("Encryption")
 -        Choice(Encryption.entries.map { it.name to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.encryption.name) {
 -            s = s.copy(encryption = Encryption.valueOf(it))
-+    Sub(d, "Private trackers", if (s.privateOnlyMode) "Private-only mode" else "Rules for private torrents") {
-+        Group("Private trackers") {
-+            Hint("Private torrents never use DHT, peer exchange or local discovery, and no extra trackers are added.")
-+            Toggle("Private-only mode", "Turn DHT and local discovery off for everything.", s.privateOnlyMode) { s = s.copy(privateOnlyMode = it) }
-+            Field("Treat these tracker hosts as private", s.privateTrackerHosts, "tracker.example.org, example.net") { s = s.copy(privateTrackerHosts = it) }
-+            Hint("Client identity: ${TorrentEngine.clientIdentity}. Many private trackers only allow approved clients, so check your tracker's rules.")
-+        }
-+    }
-+    Sub(d, "Finding peers", listOfNotNull(if (s.dhtOn) "DHT" else null, if (s.lsdOn) "local discovery" else null, if (s.addPublicTrackers) "open trackers" else null).joinToString(" · ").ifEmpty { "Trackers only" }) {
-+        Group("Finding peers") {
-+            Toggle("DHT", "Find peers without a tracker (public torrents).", s.enableDht && !s.privateOnlyMode, enabled = !s.privateOnlyMode) { s = s.copy(enableDht = it) }
-+            Toggle("Local peer discovery", "Find peers on your local network.", s.enableLsd && !s.privateOnlyMode, enabled = !s.privateOnlyMode) { s = s.copy(enableLsd = it) }
-+            Toggle("Announce to every tracker", "Contact all of a torrent's trackers instead of the first that works.", s.announceAllTrackers) { s = s.copy(announceAllTrackers = it) }
-+            Toggle("Add open trackers", "Public torrents also ask well-known open trackers for peers (never private ones).", s.addPublicTrackers) { s = s.copy(addPublicTrackers = it) }
-+        }
-+    }
-+    Sub(d, "Connectivity", "${if (port.isBlank()) "Automatic port" else "Port $port"} · encryption ${s.encryption.name.lowercase()}") {
-+        Group("Connectivity") {
-+            Toggle("UPnP / NAT-PMP", "Ask your router to open the port so peers can reach you.", s.enableUpnp) { s = s.copy(enableUpnp = it) }
-+            Toggle("µTP", "A congestion-friendly protocol; turn off if your network handles it badly.", s.enableUtp) { s = s.copy(enableUtp = it) }
-+            Field("Listen port", port, "Automatic", KeyboardType.Number) { port = it.filter(Char::isDigit).take(5) }
-+            Label("Encryption")
-+            Choice(Encryption.entries.map { it.name to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.encryption.name) {
-+                s = s.copy(encryption = Encryption.valueOf(it))
++    if (!s.barebones) Sub(d, "Motion & effects", if (s.reduceMotion) "Reduced motion" else if (s.auroraGlow) "Animated background" else "Still background") {
++        Group("Motion & effects") {
++            Toggle("Reduce motion", "Turns off drifting backgrounds, slow zooms and fly-in animations.", s.reduceMotion) { preview(s.copy(reduceMotion = it)) }
++            Toggle("Animated background", "Moving backdrop behind the screens, in the theme's colours.", s.auroraGlow) { preview(s.copy(auroraGlow = it)) }
++            if (s.auroraGlow) {
++                // The theme's own background shows as "Match theme" (and picking it stores AUTO, so
++                // it follows the theme when the theme changes).
++                val own = Presets[s.themeMode]?.backdrop?.name ?: "AURORA"
++                Dropdown(
++                    "Background",
++                    listOf(
++                        "AUTO" to "Match theme", "AURORA" to "Glow", "AERO" to "Aero sky", "VAPOR" to "Retro grid",
++                        "BOREALIS" to "Northern lights", "ABYSS" to "Deep sea", "MONSOON" to "Rain", "LAVA" to "Lava lamp",
++                        "TROPICAL" to "Tropical island", "GALAXY" to "Galaxy",
++                    ),
++                    if (s.backgroundStyle == own) "AUTO" else s.backgroundStyle,
++                ) { preview(s.copy(backgroundStyle = if (it == own) "AUTO" else it)) }
 +            }
-+            Hint("\"Require\" only connects to encrypted peers, which can mean fewer peers.")
-+        }
-+    }
-+    Sub(d, "Proxy", if (s.proxyOn) "${if (s.proxyType == "HTTP") "HTTP" else "SOCKS5"} · ${s.proxyHost.trim()}:${s.proxyPort}" else "Off") { ProxySettings(d) }
-+}
-+
-+/** U2: a proxy of your own. No list of free proxies is offered (they can read or change traffic). */
-+@Composable
-+private fun ProxySettings(d: SettingsDraft) {
-+    var s by d.state
-+    Group("Proxy") {
-+        Hint("Sends torrent traffic through a proxy you run or pay for. Use one you trust: a proxy sees and can change what goes through it.")
-+        Choice(listOf("NONE" to "Off", "SOCKS5" to "SOCKS5", "HTTP" to "HTTP"), s.proxyType) { s = s.copy(proxyType = it) }
-+        if (s.proxyType != "NONE") {
-+            Field("Address", s.proxyHost, "proxy.example.org") { s = s.copy(proxyHost = it.trim()) }
-+            Field("Port", s.proxyPort.takeIf { it > 0 }?.toString() ?: "", "1080", KeyboardType.Number) {
-+                s = s.copy(proxyPort = it.filter(Char::isDigit).take(5).toIntOrNull()?.coerceIn(0, 65535) ?: 0)
++            if (!Platform.isDesktop) Toggle("App icon follows the theme", "The home-screen icon takes the theme's colours after you leave the app. Some launchers move or remove a home-screen shortcut when it changes.", s.iconFollowsTheme) { s = s.copy(iconFollowsTheme = it) }
++            Toggle("Opaque buttons", "Solid backgrounds for buttons, chips and search bars, so busy or bright themes don't show through and clash.", s.opaqueButtons) { preview(s.copy(opaqueButtons = it)) }
++            if (s.auroraGlow) {
++                Steps("Effect strength", listOf(0.4f, 0.7f, 1f, 1.3f, 1.6f), s.glowLevel, {
++                    when (it) { 0.4f -> "Faint"; 0.7f -> "Subtle"; 1f -> "Normal"; 1.3f -> "Strong"; else -> "Bold" }
++                }) { preview(s.copy(glowLevel = it)) }
 +            }
-+            Field("Username (optional)", s.proxyUser, "") { s = s.copy(proxyUser = it.trim()) }
-+            KeyField("Password", s.proxyPassword) { s = s.copy(proxyPassword = it) }
-+            if (!s.proxyOn) Hint("Enter the address and port to turn the proxy on.")
-+            Toggle("Peers through the proxy too", "Off: only trackers use it, and peers see your own address.", s.proxyPeers) { s = s.copy(proxyPeers = it) }
-+            Toggle("Also for web requests", "Search sites, artwork, subtitles and sync go through it as well. Your TV and local network are always reached directly.", s.proxyWeb) { s = s.copy(proxyWeb = it) }
-+            if (s.proxyType == "HTTP") Hint("HTTP proxies can't carry DHT, µTP or UDP trackers, so fewer peers may be found. SOCKS5 carries everything.")
          }
 -        Hint("\"Require\" only connects to encrypted peers, which can mean fewer peers.")
      }
+-}
+-
+-@Composable
+-internal fun SeedingSettings(d: SettingsDraft) {
+-    var s by d.state
+-    Group("After you watch") {
+-        Toggle("Keep seeding", "Finishes the download and keeps uploading in the background. Avoids hit-and-run warnings on private trackers.", s.keepSeeding) { s = s.copy(keepSeeding = it) }
+-        Toggle(
+-            "Seed everything cached",
+-            "Keeps sharing every video still on this device from streaming, in the background, with no end. Only what's already downloaded is shared: nothing more is fetched. Uses upload bandwidth and battery.",
+-            s.passiveSeeding,
+-        ) { s = s.copy(passiveSeeding = it) }
+-        if (s.keepSeeding) {
+-            Steps("Stop at ratio", listOf(0f, 0.5f, 1f, 1.5f, 2f, 3f, 5f), s.seedRatio, { if (it == 0f) "Never" else "$it" }) { s = s.copy(seedRatio = it) }
+-            Steps("…or after seeding for", listOf(0, 1, 6, 12, 24, 48, 72, 168), s.seedHours, {
+-                when { it == 0 -> "No limit"; it >= 24 -> "${it / 24} day${if (it >= 48) "s" else ""}"; else -> "${it}h" }
+-            }) { s = s.copy(seedHours = it) }
+-            Hint("Seeding stops when either target is reached. Private trackers usually ask for a ratio of 1 or a few days.")
+-            Toggle("Delete the download afterwards", "Frees space once seeding is done. It stays in your library.", s.deleteAfterSeeding) { s = s.copy(deleteAfterSeeding = it) }
++    Sub(d, "Home screen", "Poster size, rows and details") { HomeLookSettings(s) { s = it } }
++    Sub(d, "Library pages", "Rating badges, seasons, anime") {
++        Group("Library") {
++            Toggle("Show rating badges", "IMDb, Rotten Tomatoes and Metacritic on title pages.", s.showRatings) { s = s.copy(showRatings = it) }
++            Label("Seasons on show pages")
++            Choice(listOf("LIST" to "Season list", "TABS" to "Tabs above episodes"), s.seasonStyle) { s = s.copy(seasonStyle = it) }
++            Toggle(
++                "Anime in groups of episodes",
++                "Long anime is numbered straight through, so its episodes are grouped by number (1–50, 51–100…) instead of by season.",
++                s.animeEpisodeGroups,
++            ) { s = s.copy(animeEpisodeGroups = it) }
++            if (s.animeEpisodeGroups) Steps("Episodes per group", listOf(25, 50, 100, 200), s.animeGroupSize, { "$it" }) { s = s.copy(animeGroupSize = it) }
++            Toggle("Show missing and upcoming episodes", "Episodes and seasons none of your torrents have, and ones still to air with their dates, appear greyed out on a show's page, with a button to find torrents for them.", s.showMissingEpisodes) { s = s.copy(showMissingEpisodes = it) }
++            Toggle("One Library button", "Shows and movies (and anime, when it's its own category) in a single tab, in sections: swipe sideways between them.", s.combinedLibrary) { s = s.copy(combinedLibrary = it) }
++            Toggle("Anime as its own category", "Anime gets its own tab and leaves Shows and Movies. Anime is recognised from AniList when a title is matched.", s.animeCategory) { s = s.copy(animeCategory = it) }
++            Toggle("Japanese titles for anime", "In romaji, in italics under the English title on an anime's page.", s.animeJapaneseTitle) { s = s.copy(animeJapaneseTitle = it) }
+         }
+     }
+ }
+@@ -455,45 +237,6 @@ internal fun StorageSettings(d: SettingsDraft) {
+     }
  }
  
-@@ -458,32 +556,41 @@ internal fun StorageSettings(d: SettingsDraft) {
- @Composable
- internal fun SearchSettings(d: SettingsDraft) {
-     var s by d.state
+-@Composable
+-internal fun SearchSettings(d: SettingsDraft) {
+-    var s by d.state
 -    fun leave(action: () -> Unit) = d.leave(action)
 -    Group("Sites") {
 -        Hint(
@@ -2958,53 +4579,22 @@ index 9cf3ea7..a191291 100644
 -        if (s.searchUrl.isNotBlank()) {
 -            KeyField("API key", s.searchApiKey) { s = s.copy(searchApiKey = it) }
 -            SearchSites(s) { s = it }
-+    val siteCount = io.github.aeradawn.riptide.search.SiteSearch.sites(s.searchSites).count { it.enabled }
-+    Sub(d, "Sites", "$siteCount site${if (siteCount == 1) "" else "s"} on") {
-+        Group("Sites") {
-+            Hint(
-+                "The app searches these sites itself, all at once. Add any site with an RSS feed (most trackers have one, " +
-+                    "private ones included) or a search page with magnet links."
-+            )
-+            SiteList(s) { s = it }
-+        }
-+    }
-+    Sub(d, "Jackett / Prowlarr", if (s.searchUrl.isBlank()) "Not set up (optional)" else if (s.searchBackend == "PROWLARR") "Prowlarr" else "Jackett") {
-+        Group("Jackett / Prowlarr (optional)") {
-+            Hint("Not needed. If you already run one of these, its sites are searched too.")
-+            Choice(listOf("JACKETT" to "Jackett", "PROWLARR" to "Prowlarr"), s.searchBackend) { s = s.copy(searchBackend = it) }
-+            androidx.compose.material3.OutlinedTextField(
-+                value = s.searchUrl,
-+                onValueChange = { s = s.copy(searchUrl = it.trim()) },
-+                label = { Text("Address (leave empty to skip)") },
-+                placeholder = { Text(if (s.searchBackend == "PROWLARR") "http://192.168.1.10:9696" else "http://192.168.1.10:9117") },
-+                singleLine = true,
-+                shape = RoundedCornerShape(r(14)),
-+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Palette.Coral, unfocusedBorderColor = Palette.Haze, cursorColor = Palette.Coral),
-+                modifier = Modifier.fillMaxWidth(),
-+            )
-+            if (s.searchUrl.isNotBlank()) {
-+                KeyField("API key", s.searchApiKey) { s = s.copy(searchApiKey = it) }
-+                SearchSites(s) { s = it }
-+            }
-         }
-     }
-+    Sub(d, "Results", listOfNotNull(
-+        if (s.searchVideoOnly) "Video only" else null,
-+        if (s.searchMinSeeders > 0) "${s.searchMinSeeders}+ seeders" else null,
-+        io.github.aeradawn.riptide.search.ReleaseInfo.label(s.preferredResolution) + " first",
-+    ).joinToString(" · ")) {
-     Group("Results") {
-         Toggle("Movies and TV only", "Skip music, games, software and so on.", s.searchVideoOnly) { s = s.copy(searchVideoOnly = it) }
-         Toggle("Filter Pornography", "Leaves out results from adult categories and with explicit names. Films and shows with adult ratings (R, M, 18) aren't affected.", s.hideAdult) { s = s.copy(hideAdult = it) }
-@@ -492,6 +599,7 @@ internal fun SearchSettings(d: SettingsDraft) {
-         Choice(io.github.aeradawn.riptide.search.ReleaseInfo.CHOICES.map { it.toString() to io.github.aeradawn.riptide.search.ReleaseInfo.label(it) }, s.preferredResolution.toString()) { s = s.copy(preferredResolution = it.toInt()) }
-         Hint("When Riptide picks torrents for missing episodes, it goes for this resolution first, then the closest one that's well seeded.")
-     }
-+    }
- }
- 
+-        }
+-    }
+-    Group("Results") {
+-        Toggle("Movies and TV only", "Skip music, games, software and so on.", s.searchVideoOnly) { s = s.copy(searchVideoOnly = it) }
+-        Toggle("Filter Pornography", "Leaves out results from adult categories and with explicit names. Films and shows with adult ratings (R, M, 18) aren't affected.", s.hideAdult) { s = s.copy(hideAdult = it) }
+-        Steps("Minimum seeders", listOf(0, 1, 3, 5, 10, 25), s.searchMinSeeders, { if (it == 0) "Any" else "$it+" }) { s = s.copy(searchMinSeeders = it) }
+-        Label("Preferred quality")
+-        Choice(io.github.aeradawn.riptide.search.ReleaseInfo.CHOICES.map { it.toString() to io.github.aeradawn.riptide.search.ReleaseInfo.label(it) }, s.preferredResolution.toString()) { s = s.copy(preferredResolution = it.toInt()) }
+-        Hint("When Riptide picks torrents for missing episodes, it goes for this resolution first, then the closest one that's well seeded.")
+-    }
+-}
+-
  @Composable
-@@ -502,7 +610,7 @@ internal fun AdvancedSettings(d: SettingsDraft) {
+ internal fun AdvancedSettings(d: SettingsDraft) {
+     var s by d.state
+@@ -502,7 +245,7 @@ internal fun AdvancedSettings(d: SettingsDraft) {
      val onDiagnostics = d.onDiagnostics
      Group("Troubleshooting") {
          Toggle("Show diagnostics", "Adds a diagnostics button to the library.", s.showDiagnostics) { s = s.copy(showDiagnostics = it) }
@@ -3098,10 +4688,10 @@ index 0000000..70dde96
 +}
 diff --git a/shared/src/test/kotlin/io/github/aeradawn/riptide/ShowPrefsTest.kt b/shared/src/test/kotlin/io/github/aeradawn/riptide/ShowPrefsTest.kt
 new file mode 100644
-index 0000000..19b5e2a
+index 0000000..f1cc204
 --- /dev/null
 +++ b/shared/src/test/kotlin/io/github/aeradawn/riptide/ShowPrefsTest.kt
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,59 @@
 +package io.github.aeradawn.riptide
 +
 +import org.json.JSONObject
@@ -3138,6 +4728,15 @@ index 0000000..19b5e2a
 +        assertEquals("AUTO", s.introModeFor(true))
 +        assertEquals("BUTTON", s.introModeFor(false))
 +        assertEquals("BUTTON", s.copy(animeSkipIntro = "SAME").introModeFor(true))
++    }
++
++    @Test fun videoChoicesLayering() {
++        val s = AppSettings(subtitlesOn = true, animeSubtitles = "OFF", skipIntro = "BUTTON", animeSkipIntro = "AUTO")
++        val anime = VideoChoices.of(s, true, ShowPrefs())
++        assertTrue(anime.subtitlesOff); assertFalse(anime.languages.subtitlesOn); assertEquals("AUTO", anime.introMode)
++        val show = VideoChoices.of(s, true, ShowPrefs(subtitles = "ON", skipIntro = "OFF"))
++        assertFalse(show.subtitlesOff); assertTrue(show.languages.subtitlesOn); assertEquals("OFF", show.introMode)
++        assertFalse(VideoChoices.of(s, false, ShowPrefs()).subtitlesOff)
 +    }
 +
 +    @Test fun localAddressesSkipTheProxy() {
