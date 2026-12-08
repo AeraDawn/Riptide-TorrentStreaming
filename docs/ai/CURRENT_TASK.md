@@ -24,17 +24,29 @@ Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log.
   `DetailsScreen`, `DetailsParts`). A new chat applies the patch with `git apply`.
 
 ## Next group (owner approved 2026-12-08)
-1. **R5 backgrounds (research first, show options, no code yet).** Replace every generated backdrop in
-   `shared/ui/Backdrops.kt` with work by real artists, free to use (credits fine; add to the notices
-   file). Show the owner 2–3 options per background with licence + link. Backdrops (all `private fun …Sky(modifier, intensity)`,
-   picked by `Aurora()` ~line 539): Vaporwave `VaporSky` 45, Frutiger Aero `AeroSky` 90, Northern lights
-   `BorealisSky` 152, Deep sea `AbyssSky` 201, Monsoon `MonsoonSky` 250, Lava lamp `LavaSky` 300,
-   Tropical island `TropicalSky` 337, Deep space `GalaxySky` 457, signature glow blobs `GlowBlobs` 559.
-   "Work exactly the same" means: any size (phone top band via `backdropArea`, full window on PC), loops
-   forever, `intensity`, light/dark/black themes and accent tint, reduced motion/barebones, both apps,
-   small APK, and a licence that allows use in a free app (watch NC/ND/SA terms). Candidate kinds to check:
-   CC0/CC BY Lottie or Rive animations (scalable, tintable), CC0 shaders (GLSL; Shadertoy is mostly
-   CC BY-NC-SA by default), CC0 seamless video loops (not tintable, big). Name the trade-off each time.
+1. **R5 backgrounds: owner picked all nine (2026-12-08). Next: port them (code, waits for "build").**
+   Approach (owner): shaders. Android 13+ = AGSL `RuntimeShader` + `ShaderBrush`; PC = Skia `RuntimeEffect`
+   (SkSL); Android 7–12 keep today's Canvas drawing as the fallback. One `.sksl`-style source per backdrop in
+   `shared/` (AGSL and SkSL share syntax), uniforms: size, time, intensity, accent colours, ink. Reduced
+   motion = time frozen. Light theme: check each looks right. Add every credit to `THIRD_PARTY_NOTICES.md`.
+   Backdrops in `shared/ui/Backdrops.kt` (picked by `Aurora()` ~539): `VaporSky` 45, `AeroSky` 90,
+   `BorealisSky` 152, `AbyssSky` 201, `MonsoonSky` 250, `LavaSky` 300, `TropicalSky` 337, `GalaxySky` 457, `GlowBlobs` 559.
+   Picks (previews were close copies where marked *; get the real code and check its licence header first):
+   - Vaporwave: Synthwave canyon, mrange (Shadertoy), CC0 *.
+   - Frutiger Aero: Floating Bubbles, PmkExpert (godotshaders.com), MIT *.
+   - Northern lights: Aurora Borealis, miskatonicstudio (godotshaders.com), CC0 * (raymarch + noise texture; heavy).
+   - Deep sea: Paper Shaders Water + God Rays, Apache 2.0; keep today's drifting particles on top.
+   - Monsoon: Rain and Snow with Parallax, Brian Smith (godotshaders.com), MIT * + Paper Warp as storm clouds;
+     keep today's flash and ripples; no lightning bolts.
+   - Lava lamp: 2d Lava Lamp (godotshaders.com), CC0 *; drop the lamp sprites, keep blobs + glow.
+   - Tropical island: sunset sky + striped sun + today's clouds, Paper Water as the sea, island mound, no palms.
+   - Deep space: Star Nest, Pablo Andrioli/Kali (Shadertoy), MIT; tinted by accent; cut steps on phones.
+   - Glow blobs: Paper Shaders Mesh Gradient, Apache 2.0, accent colours.
+   Paper Shaders = npm `@paper-design/shaders` 0.0.84 (GLSL ES 3.0 in `dist/shaders/*.js`, noise texture in
+   `get-shader-noise-texture.js`); npm works from the AI workspace. godotshaders.com and shadertoy.com are
+   blocked from the workspace: ask the owner to paste those sources (or allow the domains).
+   Preview pages (owner's artifacts): Vaporwave, Frutiger Aero, Northern lights, Deep sea, Monsoon, Lava lamp,
+   Tropical island, Deep space, Glow blobs ("… backdrop options").
 2. **R1 Android: shaders + LUTs** — code. Media3 `effect` (`ExoPlayer.setVideoEffects`, `SingleColorLut`),
    Picture menu (presets + .cube import), per-show setting (P13). Android player: `app/…/PlayerController.kt`,
    `app/…/ui/PlayerControls.kt`; settings model `Settings.kt` (new fields need defaults).

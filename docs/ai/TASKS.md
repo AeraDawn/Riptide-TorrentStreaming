@@ -110,4 +110,4 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 - R2 Frame generation to a preferred frame rate (60 fps) — what it would take.
 - R3 Watch profiles (H3) — **approved** (2026-12-08): build per `tasks/storage-history.md` "Watch profiles".
 - R4 Suggested free proxies sorted by ping (U2).
-- R5 Better background animations (was P15; `ui/Backdrops.kt`) — owner wants **replacements made by real artists, free to use (credits OK)**, with options shown **per background**. Must work exactly like the current ones. Not started.
+- R5 Better background animations (was P15; `ui/Backdrops.kt`) — owner wants **replacements made by real artists, free to use (credits OK)**, with options shown **per background**. Must work exactly like the current ones. Research done, owner picked all nine (see `CURRENT_TASK.md`); port not started.
