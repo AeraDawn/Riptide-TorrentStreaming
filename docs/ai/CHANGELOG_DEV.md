@@ -3,6 +3,10 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-08 — next beta (R5 backgrounds, A4, A5, U9, U10)
+- Search: a passed browser check searches just that site again and adds its results (it restarted the whole
+  search, asking every site again). `onlyHost` in `TorrentSearch.search` / `EpisodeFinder.find`; screen keeps `extra`.
+- A4: Kitsu pictures stopped at metahub's (One Piece 1-53): the 30 s cap threw away everything fetched. Now
+  2 min, 10 pages at a time, partial results kept and saved as out of date (fetched again next visit); logged as ARTWORK.
 - R mark (Home, opening animation) now matches the app icon exactly: R from the font's outline (`R_OUTLINE` in
   LaunchIntro.kt) and the wave at the icon's measured positions (within edge pixels of `ic_launcher_glyph.png`).
 - Home wordmark: gradient across all of RIPTIDE ("RIP" was white).

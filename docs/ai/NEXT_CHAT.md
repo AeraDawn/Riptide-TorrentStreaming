@@ -25,5 +25,6 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-R5 backgrounds + A4/A5/U9/U10 were built 2026-12-08. If the owner pastes CI `e:` lines or test failures, fix
-those first (code map in `CURRENT_TASK.md`). Then R1 Android (shaders + LUTs), then R3 watch profiles.
+Apply `docs/ai/wip/search-recheck-kitsu.patch` with `git apply` (waits for "build"; see `CURRENT_TASK.md`).
+Then fix whatever the owner reports from today's builds (code map in `CURRENT_TASK.md`), then R1 Android
+(shaders + LUTs), then R3 watch profiles.

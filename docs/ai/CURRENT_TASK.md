@@ -38,6 +38,15 @@ Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log.
   `light`/`lightTracker` set in the stats poll; `StatsPill(stats, light)` in both PlayerControls; `Stats`
   gained `fileLength`, `indexReady`, `complete`).
 
+## Waiting for "build"
+- `docs/ai/wip/search-recheck-kitsu.patch` (apply with `git apply` first; changelog lines already written):
+  search after a passed browser check asks only that site (`onlyHost` in `TorrentSearch.search` /
+  `EpisodeFinder.find`, `searchSiteAgain` + `extra` in `TorrentSearchScreen.kt`); Kitsu pictures keep partial
+  results, 2 min cap, 10 pages at a time, ARTWORK log (`AnimeStills.forShow`/`fetch`). One Piece stopped at
+  ep 53 (likely metahub's own pictures; Kitsu never finished in 30 s). Unverified: whether Kitsu has One Piece
+  pictures past 53 (Kitsu blocks the AI's fetch) - check the owner's log for "Kitsu episode pictures".
+- Last build 4cb4425 (stats light, R mark, wordmark): Android + tests passed; Windows job not checked.
+
 ## Next group
 1. Fix whatever the owner reports from these builds.
 2. **R1 Android: shaders + LUTs** — code. Media3 `effect` (`ExoPlayer.setVideoEffects`, `SingleColorLut`),
