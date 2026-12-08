@@ -369,6 +369,8 @@ internal fun TropicalSky(modifier: Modifier, intensity: Float, shaderOn: Boolean
         val horizon = h * 0.46f
         val tau = 2 * PI
         // With the shader on, it draws sky, sun, sea and island; only the clouds are left here.
+        val sunC = Offset(w * 0.72f, horizon * 0.52f)
+        val sr = minOf(w, h) * 0.075f
         if (!shaderOn) {
         // Sky.
         drawRect(Brush.verticalGradient(listOf(skyTop.copy(alpha = 0.95f * k), skyLow.copy(alpha = 0.85f * k)), endY = horizon))
@@ -380,8 +382,6 @@ internal fun TropicalSky(modifier: Modifier, intensity: Float, shaderOn: Boolean
             drawCircle(Color.White.copy(alpha = 0.55f * tw * k), radius = 1.2f + (i % 3) * 0.5f, center = Offset(sx, sy))
         }
         // Sun or moon, with its glow and its path on the water.
-        val sunC = Offset(w * 0.72f, horizon * 0.52f)
-        val sr = minOf(w, h) * 0.075f
         drawCircle(Brush.radialGradient(listOf(sun.copy(alpha = 0.45f * k), Color.Transparent), center = sunC, radius = sr * 4f), radius = sr * 4f, center = sunC)
         drawCircle(sun.copy(alpha = 0.95f * k), radius = sr, center = sunC)
         // At night a crescent: the sky's colour over most of the disc.
