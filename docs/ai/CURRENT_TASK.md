@@ -4,10 +4,9 @@ Updated 2026-12-08. Branch `Riptide-Beta` at e8d681e = Riptide Beta 2-12-08-2026
 `main` = 1.7, build 128.
 
 ## State
-- **Unbuilt code is in `docs/ai/wip/groups-1-2-player-subtitles.patch`** (groups 1–2, 23 files,
-  checked to apply on 1fb7a1e). First step of the next chat: `git apply docs/ai/wip/groups-1-2-player-subtitles.patch`,
-  then keep working on top. At "build": one commit with all code, delete the patch file in it.
-  (`FILE_INDEX.md` already lists the patch's new files.)
+- **Unbuilt code is in `docs/ai/wip/groups-1-3.patch`** (groups 1–3). First step of the next chat:
+  `git apply docs/ai/wip/groups-1-3.patch`, then keep working on top. At "build": one commit with all
+  code, delete the patch file in it. (`FILE_INDEX.md` already lists the patch's new files.)
 - Built in beta-73: anime 480/720/1080 episodes + reparse v3, anime labels, episode names/pictures from
   the listing, `WatchHistory`, quality picker without 2K, Diagnostics tidy-up (bundle removed).
   Owner to test on device.
@@ -18,7 +17,11 @@ Updated 2026-12-08. Branch `Riptide-Beta` at e8d681e = Riptide Beta 2-12-08-2026
 - Group 2 (Subtitles) done, also uncommitted: S3–S7. New: `TorrentSubFiles.kt` (shared),
   `TorrentSubFilesTest.kt`; settings `preferAss`, `subtitleBold`, `subtitleEdgeWidth`, `anime*`.
   Proguard keep rules for Media3 subtitle painter fields.
-- Next: group 3 (Settings: U1 autosave + Undo, U2–U5 submenus, U7–U9, P13, P14).
+- Group 3 (Settings) done, also uncommitted: U1 autosave + Undo, U2–U5 submenus (`Sub()`), proxy
+  (`WebProxy.kt`, libtorrent `proxy_*`), U7–U9, P13 (`ShowPrefs.kt`, `ui/ShowVideoSettings.kt`), P14
+  (`animeSkipIntro`, players' `introMode`). Test: `ShowPrefsTest.kt`. Not compiled: the libtorrent4j
+  names `settings_pack.proxy_type_t` / `proxy_*` and vlcj `TrackDescription` are the likeliest CI errors.
+- Next: group 4 (Storage/torrents: T1–T5, H2 watch history viewer).
 
 ## Latest log (2026-12-06 self-test, beta 5-12-06)
 - Self-test passed except casting ("Self-test TV didn't respond").

@@ -38,8 +38,8 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 | P10 | Tap the video to close an open player menu | ready | Android tap now closes the side panel first (Windows already did). The More dropdown already closes on an outside tap. |
 | P11 | Wave seek bar: the played part should be only the wave, no bar behind | ready | `SeekBars.kt`: track/pieces/buffered start after the wave (`background(from = x + t)`). |
 | P12 | Skip opening option | ready | `Credits.introMs` (TheIntroDB intro segment, new cache `introdb-cache.json`). Setting `skipIntro` OFF/BUTTON/AUTO (Settings → Player). `SkipIntroButton` bottom-right during the intro; AUTO skips once per video. Both apps (not while casting). |
-| P13 | Custom video settings per show (player + show menu) | todo | |
-| P14 | Anime-only player/subtitle settings in a player-settings submenu | todo | |
+| P13 | Custom video settings per show (player + show menu) | ready | `ShowPrefs.kt` (`show-prefs.json`, keyed by IMDb/TMDB id): speed, picture, subtitles on/off + language, audio language, skip intro. Player More → "Keep these for this show"; show page menu → "Video settings…" (`ShowVideoSettings.kt`). Both players. |
+| P14 | Anime-only player/subtitle settings in a player-settings submenu | ready | Player → Anime: subtitles, languages, new `animeSkipIntro`. Players use `introMode` (show → anime → Settings). |
 | P15 | Better background animations | todo | Longer term. |
 
 ## Subtitles
@@ -73,15 +73,15 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 ## Settings and UI
 | # | Item | Status | Notes |
 |---|---|---|---|
-| U1 | Settings save at once; Save button becomes Undo | todo | Settings use a draft + Save flow now. |
-| U2 | Network settings in submenus; proxy options | todo / research | Proxy settings: todo. Suggested free proxies by ping: research (security/privacy risk). |
-| U3 | Appearance settings in submenus | todo | |
-| U4 | Finding-torrents settings in submenus | todo | |
-| U5 | Player settings in submenus, subtitles moved in, anime submenu | todo | |
+| U1 | Settings save at once; Save button becomes Undo | ready | `SettingsPage`: each change saves 0.6 s later (sliders/typing aren't applied every step), and on leaving. Undo puts back only the keys this page changed. New OMDb key refreshes titles once, on leaving. "Save your changes?" dialog gone. |
+| U2 | Network settings in submenus; proxy options | ready / research | Submenus via `Sub()` (`SettingsSections.kt`). Proxy: SOCKS5/HTTP, host, port, login; peers through it (default on); optional web requests (`WebProxy.kt`, ProxySelector, LAN/loopback direct). libtorrent `proxy_*` in `toSettingsPack`. Per device, not synced. Free-proxy list: research (R4). |
+| U3 | Appearance settings in submenus | ready | Theme & colours, Text & shapes, Motion & effects, Home screen, Library pages. |
+| U4 | Finding-torrents settings in submenus | ready | Sites, Jackett / Prowlarr, Results. |
+| U5 | Player settings in submenus, subtitles moved in, anime submenu | ready | Playback, Controls, Player look, Subtitles, Audio, Anime, Casting, Performance. "Subtitles & audio" left the home list; old links (`settings:subtitles`) open Player → Subtitles. |
 | U6 | Preferred quality range | built, test | 2K dropped by the owner (misunderstanding). Choices 4K, 1080p, 720p, 576p, 480p (576p new). Release names with "1440p"/"2K" or a frame size ("1920x1080") are now read for scoring. |
-| U7 | Dropdowns open on the same side as their option (screenshot) | todo | Dropdown in `ui/SettingsControls.kt` (settings) / `ui/Selection.kt`. |
-| U8 | Long setting descriptions: 2 lines, tap the left side to expand | todo | `ui/SettingsControls.kt`. |
-| U9 | Tomatometer / Metacritic misaligned with an OMDb key (screenshot) | todo | Badges are `ui/Posters.kt` (rating badges), used on the title page. |
+| U7 | Dropdowns open on the same side as their option (screenshot) | ready | `Dropdown` anchors the menu at the row's bottom-right. |
+| U8 | Long setting descriptions: 2 lines, tap the left side to expand | ready | `Description()` in `SettingsControls.kt`, used by `Toggle` and `Hint`. Short ones still toggle the switch. |
+| U9 | Tomatometer / Metacritic misaligned with an OMDb key (screenshot) | ready | Badges had different heights (emoji, score box). Fixed 36 dp height. |
 
 ## Branding and docs
 | # | Item | Status | Notes |
