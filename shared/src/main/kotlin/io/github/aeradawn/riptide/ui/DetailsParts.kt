@@ -586,6 +586,8 @@ internal fun MissingEpisodeRow(
     e: io.github.aeradawn.riptide.EpisodeGuide.Entry,
     m: MediaEntity,
     modifier: Modifier = Modifier,
+    /** Inside a pack's range but not in it: usually a special (crossover) batches leave out. */
+    skipped: Boolean = false,
     selecting: Boolean = false,
     selected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
@@ -624,7 +626,7 @@ internal fun MissingEpisodeRow(
                 else io.github.aeradawn.riptide.WatchHistory.mark(m, e.season, e.episode)?.let { k ->
                     // Watched before its torrent was removed: kept for when it's added again.
                     if (k.watched) "Watched · not in your torrents" else "Stopped at ${formatDuration(k.positionMs)} · not in your torrents"
-                } ?: ("Not in your torrents" + (e.airDate?.let { " · aired $it" } ?: "")),
+                } ?: ((if (skipped) "Special · not in your pack" else "Not in your torrents") + (e.airDate?.let { " · aired $it" } ?: "")),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (e.aired) Palette.TextFaint else Palette.Amber,
             )

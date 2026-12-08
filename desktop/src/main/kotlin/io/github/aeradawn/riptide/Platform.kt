@@ -48,6 +48,12 @@ object Platform {
     /** Decrypts what [seal] made; null if it can't be (another account or PC, or damaged). */
     fun open(sealed: ByteArray): ByteArray? = Dpapi.unprotect(sealed)
 
+    /** A shader for the animated backgrounds (Skia SkSL); null if it won't compile. */
+    fun runtimeShader(source: String): io.github.aeradawn.riptide.ui.shaders.BackdropShader? =
+        runCatching { SkslBackdropShader(source) }
+            .onFailure { System.err.println("Backdrop shader didn't compile; using the Canvas one: ${it.message}") }
+            .getOrNull()
+
     /** PCs are treated as always on an unmetered connection. */
     fun onUnmeteredNetwork(): Boolean = true
 

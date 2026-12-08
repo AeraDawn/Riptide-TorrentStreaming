@@ -283,11 +283,16 @@ object Library {
         // the show's first season doesn't have is counted through the seasons in order instead.
         val inOrder = episodes.filter { it.season > 0 }.sortedWith(compareBy({ it.season }, { it.episode }))
         val byKey = episodes.associateBy { it.season to it.episode }
+        val videos = dao.videosForNow(mediaId).filter { it.episode != null }
+        val shifts = if (dao.mediaNow(mediaId)?.anime == true) AnimeOrder.shifts(videos, inOrder.map { it.title }) else emptyMap()
         libraryBatch {
-            dao.videosForNow(mediaId).filter { it.episode != null }.forEach { v0 ->
+            videos.forEach { v0 ->
                 var v = v0
                 val season = v.season ?: 1
-                if (season == 1 && (1 to v.episode!!) !in byKey) {
+                val shifted = shifts[v.infoHash]?.let { AnimeOrder.shifted(it, v) }
+                if (shifted != null) {
+                    inOrder.getOrNull(shifted - 1)?.let { e -> v = v.copy(season = e.season, episode = e.episode) }
+                } else if (season == 1 && (1 to v.episode!!) !in byKey) {
                     inOrder.getOrNull(v.episode!! - 1)?.let { e -> v = v.copy(season = e.season, episode = e.episode) }
                 }
                 byKey[(v.season ?: 1) to v.episode!!]?.let { e ->

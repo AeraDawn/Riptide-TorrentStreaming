@@ -7,8 +7,6 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 
 - 214 `shared/beta:selftest/PretendTv.kt` — The self-test's pretend TV: a minimal AirPlay video receiver on this device. The app casts to
 - 625 `shared/beta:selftest/SelfTest.kt` — The beta's self-test (Settings → Advanced, beta builds only): plays two public-domain films
-- 54 `shared/AnimeOrder.kt` — Anime packs numbered without the specials the listing counts (crossovers): such a pack's
-- 129 `shared/AnimeStills.kt` — Episode pictures for anime from Kitsu (public, no key). Cinemeta's come from metahub, which
 - 141 `shared/Backup.kt` — Backup to a single file: the library's torrents (with any manual matches), settings, and
 - 122 `shared/Credits.kt` — When the end credits start, from TheIntroDB (theintrodb.org): a free, community-built
 - 64 `shared/DownloadPins.kt` — Videos you chose to download (an episode, a season, a show or a film), as "hash:fileIndex".
@@ -64,7 +62,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 179 `shared/sync/TorrentSync.kt` — Library sync through Google Drive's hidden app folder: every .torrent in the library is
 - 150 `shared/sync/Trakt.kt` — Trakt (trakt.tv). Signs in with a code entered at trakt.tv/activate. 
 - 230 `shared/ui/AddSheet.kt` — A title added by name: its page starts looking for torrents as soon as it opens. 
-- 590 `shared/ui/Backdrops.kt` — Vaporwave: a striped sun sinking behind a scrolling perspective grid. 
+- 605 `shared/ui/Backdrops.kt` — Vaporwave: a striped sun sinking behind a scrolling perspective grid. 
 - 135 `shared/ui/Buttons.kt` — The player's round buttons each sit in a slot this wide, so a row beside the seek bar
 - 67 `shared/ui/CombinedLibrary.kt` — The Library tab (Settings → Library → "One Library button"): shows, movies and anime as three
 - 276 `shared/ui/Components.kt` — Which library grid a poster was opened from. Only that grid's posters share keys with the
@@ -79,16 +77,16 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 99 `shared/ui/LookSettings.kt` — 
 - 481 `shared/ui/Looks.kt` — How the player's controls look and are laid out. 
 - 207 `shared/ui/MatchScreen.kt` — Manual matching: search TMDB and pick the right movie or show. 
-- 250 `shared/ui/NetworkSettings.kt` — U2: a proxy of your own. No list of free proxies is offered (they can read or change traffic). 
+- 259 `shared/ui/NetworkSettings.kt` — Torrent options (U10): the torrent settings, each former page a submenu (Network stays its own page). 
 - 208 `shared/ui/PlayerSettings.kt` — 
 - 162 `shared/ui/Posters.kt` — Two stable colours per title, for posters without artwork. 
 - 410 `shared/ui/SearchSiteSettings.kt` — Lists the sites set up in Jackett/Prowlarr (using the unsaved address/key) with on/off switches. 
 - 177 `shared/ui/SeekBars.kt` — The seek bar looks offered in Settings → Player. 
 - 132 `shared/ui/Selection.kt` — Multi-select: press and hold an item (right-click on Windows) to start, tap more to add or
-- 269 `shared/ui/SettingsControls.kt` — U8: a setting's description, two lines at most; when it's longer, tapping it shows the rest
+- 273 `shared/ui/SettingsControls.kt` — U8: a setting's description, two lines at most; when it's longer, tapping it shows the rest
 - 204 `shared/ui/SettingsPickers.kt` — Pick any colour: common ones as swatches, or any hue, or a typed #RRGGBB. 
-- 376 `shared/ui/SettingsScreen.kt` — Settings categories, each with its own page. 
-- 277 `shared/ui/SettingsSections.kt` — The settings a section page edits (saved a moment after each change), and what the page around
+- 399 `shared/ui/SettingsScreen.kt` — Settings categories, each with its own page. 
+- 288 `shared/ui/SettingsSections.kt` — The settings a section page edits (saved a moment after each change), and what the page around
 - 77 `shared/ui/ShowVideoSettings.kt` — P13: a show's (or film's) own video settings, from its page's menu. "Default" follows Settings
 - 200 `shared/ui/SiteCatalog.kt` — Pick a site from the community's list (the definitions Jackett and Prowlarr use), then fill
 - 108 `shared/ui/SourceTorrents.kt` — The torrents a show or film's videos come from, each with a button to take it out of the
@@ -111,7 +109,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 68 `app/KeystoreSeal.kt` — Encrypts small private files with an AES-256-GCM key kept in the Android Keystore: the app can
 - 235 `app/LibraryDb.kt` — A .torrent in the library. 
 - 328 `app/MainActivity.kt` — 
-- 157 `app/Platform.kt` — Android side of the small platform layer the shared code uses (the Windows app has its own
+- 164 `app/Platform.kt` — Android side of the small platform layer the shared code uses (the Windows app has its own
 - 122 `app/PlayerActivity.kt` — 
 - 1189 `app/PlayerController.kt` — Player state and actions shared by the player UI. 
 - 181 `app/SeedService.kt` — Keeps torrents downloading/seeding in the background until each one reaches the
@@ -142,7 +140,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 265 `desktop/LibraryDb.kt` — A .torrent in the library. 
 - 423 `desktop/Main.kt` — Screens of the main window. 
 - 146 `desktop/NativeLibs.kt` — Loads libtorrent's Windows DLL from the app's install folder before libtorrent is used. 
-- 117 `desktop/Platform.kt` — Where things live on Windows, and small desktop helpers used across the app. 
+- 123 `desktop/Platform.kt` — Where things live on Windows, and small desktop helpers used across the app. 
 - 799 `desktop/PlayerController.kt` — Player states, as the UI understands them. 
 - 90 `desktop/Prefs.kt` — A small key/value store saved as JSON in the app's data folder; the same shape as
 - 97 `desktop/SeedService.kt` — Keeps torrents downloading/seeding in the background until each one reaches the

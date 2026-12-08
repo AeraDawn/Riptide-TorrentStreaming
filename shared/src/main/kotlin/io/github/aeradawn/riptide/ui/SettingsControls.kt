@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.layout.layout
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -206,20 +207,23 @@ internal fun <T> Steps(title: String, values: List<T>, current: T, label: (T) ->
 
 @Composable
 internal fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
+    // Same card as the Settings home rows (gloss, border), without the coloured icon.
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(r(14)))
-            .background(Palette.glass(0.05f))
+            .clip(RoundedCornerShape(r(20)))
+            .background(Palette.Night)
+            .aeroGloss(0.4f)
+            .border(1.dp, Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(20)))
             .bouncyClickable(pressedScale = 0.97f, onClick = onClick)
-            .padding(14.dp),
+            .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1)
         }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextDim)
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextFaint)
     }
 }
 

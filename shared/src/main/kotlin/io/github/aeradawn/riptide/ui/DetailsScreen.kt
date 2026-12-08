@@ -172,6 +172,16 @@ fun DetailsScreen(
         val have = episodes.map { (it.season ?: 1) to it.episode }.toSet()
         guide.filter { (it.season to it.episode) !in have }
     }
+    // Anime: an episode a pack skips in the middle of its range (crossover specials, which
+    // batches often leave out) is shown as skipped, not counted or searched as missing.
+    val skipped = remember(missing, episodes, guide) {
+        if (!m.anime || missing.isEmpty()) return@remember emptySet<String>()
+        val abs = guide.associate { (it.season to it.episode) to it.absolute }
+        val ranges = episodes.groupBy { it.infoHash }.values.filter { it.size >= 10 }
+            .mapNotNull { pack -> pack.mapNotNull { abs[(it.season ?: 1) to it.episode] }.takeIf { it.isNotEmpty() }?.let { it.min()..it.max() } }
+        missing.filter { e -> e.aired && ranges.any { e.absolute in it } }.map { it.key }.toSet()
+    }
+    val gaps = remember(missing, skipped) { missing.filter { it.key !in skipped } }
     // Anime in groups of episodes (1–50, 51–100…) instead of seasons, when that look is on:
     // long anime is numbered straight through, and its "seasons" are often arbitrary.
     val looks = io.github.aeradawn.riptide.Settings.current
@@ -195,7 +205,9 @@ fun DetailsScreen(
         g >= UNNUMBERED -> "S${g - UNNUMBERED}"
         else -> "${(g - 1) * groupSize + 1}–${minOf(g * groupSize, maxAbs)}"
     }
-    fun missingIn(s: Int?) = missing.filter { eGroup(it) == s }
+    fun missingIn(s: Int?) = gaps.filter { eGroup(it) == s }
+    /** Rows of a group: missing and skipped episodes. */
+    fun absentIn(s: Int?) = missing.filter { eGroup(it) == s }
     // Not in the library yet: "Add to library" first; then finding torrents opens a dialog
     // (choose them yourself, or have Riptide pick; everything missing, some seasons, a range).
     var addingTitle by remember { mutableStateOf(false) }
@@ -230,7 +242,7 @@ fun DetailsScreen(
     /** Torrents for everything missing (a show), or for the film. */
     fun findAll() {
         if (preview) { addToLibrary(); return }
-        if (m.kind == Kind.SHOW && missing.any { it.aired }) { findDialog = true; return }
+        if (m.kind == Kind.SHOW && gaps.any { it.aired }) { findDialog = true; return }
         else onFind(listOfNotNull(m.title, m.year?.toString()).joinToString(" "))
     }
     // Just added by name: start looking for torrents straight away (once its episode list is in).
@@ -241,11 +253,11 @@ fun DetailsScreen(
         AddByName.findFor = null
         findAll()
     }
-    fun seasonKeys(sn: Int) = episodes.filter { vGroup(it) == sn }.map { it.key } + missingIn(sn).map { it.key }
+    fun seasonKeys(sn: Int) = episodes.filter { vGroup(it) == sn }.map { it.key } + absentIn(sn).map { it.key }
     val seasons = (episodes.mapNotNull { vGroup(it) } + missing.mapNotNull { eGroup(it) }).distinct().sorted()
     /** One season's episodes, the ones you have and the missing ones, in order. */
     fun seasonItems(sn: Int?): List<Any> =
-        (episodes.filter { vGroup(it) == sn } + missingIn(sn)).sortedBy {
+        (episodes.filter { vGroup(it) == sn } + absentIn(sn)).sortedBy {
             if (it is VideoEntity) (if (grouped) absoluteOf(it.season, it.episode) else null) ?: it.episode ?: 0
             else (it as io.github.aeradawn.riptide.EpisodeGuide.Entry).let { e -> if (grouped) e.absolute else e.episode }
         }
@@ -280,6 +292,7 @@ fun DetailsScreen(
             ) { selection.click(x.key) { Playback.play(x) } }
             is io.github.aeradawn.riptide.EpisodeGuide.Entry -> MissingEpisodeRow(
                 x, m,
+                skipped = x.key in skipped,
                 modifier = Modifier.entrance(i),
                 selecting = selection.active,
                 selected = x.key in selection,
@@ -343,7 +356,7 @@ fun DetailsScreen(
                         Text("“$it”", style = MaterialTheme.typography.titleMedium, fontStyle = FontStyle.Italic, color = Palette.TextDim)
                     }
                     m.overview?.let { ExpandableText(it) }
-                    if (missing.isNotEmpty() && !preview) MissingSummary(missing, m.anime) { findDialog = true }
+                    if (gaps.isNotEmpty() && !preview) MissingSummary(gaps, m.anime) { findDialog = true }
                 }
             }
 
@@ -619,7 +632,7 @@ fun DetailsScreen(
     }
 
     if (findDialog) FindTorrentsDialog(
-        missing = missing.filter { it.aired },
+        missing = gaps.filter { it.aired },
         groupLabel = { g -> groupLabel(g) },
         groupOf = { e -> eGroup(e) },
         onDismiss = { findDialog = false },

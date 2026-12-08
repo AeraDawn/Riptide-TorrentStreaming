@@ -59,12 +59,24 @@ internal class SettingsDraft(
  */
 @Composable
 internal fun Sub(d: SettingsDraft, title: String, summary: String, content: @Composable () -> Unit) {
-    when (d.sub.value) {
-        null -> NavRow(title, summary) { d.sub.value = title }
-        title -> content()
+    // Submenus can hold submenus (Appearance → Library & artwork → Watch history): the open one
+    // is a path of titles; each level shows its rows only while nothing below it is open.
+    val parent = LocalSubParent.current
+    val path = subPath(parent, title)
+    val open = d.sub.value
+    when {
+        open == parent -> NavRow(title, summary) { d.sub.value = path }
+        open == path || open?.startsWith(path + SUB_SEP) == true ->
+            androidx.compose.runtime.CompositionLocalProvider(LocalSubParent provides path) { content() }
         else -> {}
     }
 }
+
+private val LocalSubParent = androidx.compose.runtime.compositionLocalOf<String?> { null }
+internal const val SUB_SEP = " › "
+internal fun subPath(parent: String?, title: String) = if (parent == null) title else parent + SUB_SEP + title
+/** One level up from submenu [path] (null: the section's own page). */
+internal fun subUp(path: String): String? = path.substringBeforeLast(SUB_SEP, "").ifEmpty { null }
 
 @Composable
 internal fun AppearanceSettings(d: SettingsDraft) {
@@ -161,15 +173,14 @@ internal fun AppearanceSettings(d: SettingsDraft) {
             Toggle("Japanese titles for anime", "In romaji, in italics under the English title on an anime's page.", s.animeJapaneseTitle) { s = s.copy(animeJapaneseTitle = it) }
         }
     }
+    // Library & artwork was a page of its own (U10).
+    Sub(d, SUB_LIBRARY, SettingsSection.LIBRARY.summary(s)) { LibrarySettings(d) }
 }
 
 @Composable
 internal fun LibrarySettings(d: SettingsDraft) {
     var s by d.state
     fun openUrl(url: String) = Platform.openUrl(url)
-    // H2: every sitting, by show and episode.
-    Sub(d, "Watch history", "What you watched and when") { WatchHistoryPage() }
-    if (d.sub.value != null) return
     Group("Duplicates") {
         Hint("When several torrents have the same episode, the library shows one copy. Removing duplicates keeps season packs and the copies you've watched.")
         Toggle("Remove duplicates automatically", "When a torrent you add has episodes the library already has.", s.autoRemoveDuplicates) { s = s.copy(autoRemoveDuplicates = it) }

@@ -39,6 +39,15 @@ import io.github.aeradawn.riptide.formatBytes
 
 // Settings pages for torrents: Streaming, Network (with Proxy), Seeding and Torrent search (split from SettingsSections.kt).
 
+/** Torrent options (U10): the torrent settings, each former page a submenu (Network stays its own page). */
+@Composable
+internal fun TorrentSettings(d: SettingsDraft) {
+    val s = d.state.value
+    Sub(d, SUB_STREAMING, SettingsSection.STREAMING.summary(s)) { StreamingSettings(d) }
+    Sub(d, SUB_SEEDING, SettingsSection.SEEDING.summary(s)) { SeedingSettings(d) }
+    Sub(d, SUB_SEARCH, SettingsSection.SEARCH.summary(s)) { SearchSettings(d) }
+}
+
 @Composable
 internal fun StreamingSettings(d: SettingsDraft) {
     var s by d.state

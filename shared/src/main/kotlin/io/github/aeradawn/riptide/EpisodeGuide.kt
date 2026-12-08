@@ -47,6 +47,12 @@ object EpisodeGuide {
                 Entry(e.season, e.episode, e.title, e.overview, e.stillUrl,
                     e.released?.take(10)?.let { d -> runCatching { iso.get()!!.parse(d)?.time }.getOrNull() }, i + 1)
             }
+            .let { l ->
+                // Anime: Kitsu's pictures first; metahub's are mostly one stock picture (A4).
+                if (!m.anime) return@let l
+                val pics = AnimeStills.forShow(id, m.title, m.year)
+                if (pics.isEmpty()) l else l.map { e -> pics[e.absolute]?.let { e.copy(stillUrl = it) } ?: e }
+            }
         cache[id] = System.currentTimeMillis() to list
         if (m.anime) rememberSizes(id, list)
         return list

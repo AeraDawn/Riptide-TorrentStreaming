@@ -25,6 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-A wip patch (`docs/ai/wip/anime-a4-a5.patch`: A4, A5, U9, U10) waits for "build": apply it with `git apply` first.
-Then the next group in `CURRENT_TASK.md`: R5 port of the nine picked backgrounds (picks and plan there; ask
-the owner to paste the blocked shader sources first), then R1 Android and R3. If the owner pastes CI `e:` lines from beta 57a4393, fix those first.
+R5 backgrounds + A4/A5/U9/U10 were built 2026-12-08. If the owner pastes CI `e:` lines or test failures, fix
+those first (code map in `CURRENT_TASK.md`). Then R1 Android (shaders + LUTs), then R3 watch profiles.

@@ -87,7 +87,7 @@ private fun VaporSky(modifier: Modifier, intensity: Float) {
 
 /** Frutiger Aero: sky, sun glare, glossy ribbons and rising bubbles. */
 @Composable
-private fun AeroSky(modifier: Modifier, intensity: Float) {
+internal fun AeroSky(modifier: Modifier, intensity: Float, shaderOn: Boolean = false) {
     var tAnim: androidx.compose.runtime.State<Float>? = null
     var w2Anim: androidx.compose.runtime.State<Float>? = null
     if (!ThemeState.reduceMotion) {
@@ -133,7 +133,8 @@ private fun AeroSky(modifier: Modifier, intensity: Float) {
         ribbon(ribbonA, 0.42f, 0.05f, w2, 0.06f)
         ribbon(ribbonB, 0.52f, 0.04f, 1f - w2, 0.05f)
         val seeds = listOf(0.08f to 0.9f, 0.22f to 0.35f, 0.37f to 0.7f, 0.55f to 0.15f, 0.68f to 0.55f, 0.83f to 0.8f, 0.93f to 0.3f)
-        seeds.forEachIndexed { i, (sx, phase) ->
+        // With the shader on, it draws the bubbles (and the fade over them).
+        if (!shaderOn) seeds.forEachIndexed { i, (sx, phase) ->
             val r = w * (0.025f + 0.018f * ((i * 37) % 5))
             val prog = (t + phase) % 1f
             val cx = w * sx + w * 0.02f * sin((prog * 4 * PI + i)).toFloat()
@@ -143,13 +144,13 @@ private fun AeroSky(modifier: Modifier, intensity: Float) {
             drawCircle(Color.White.copy(alpha = 0.7f * fade), radius = r, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = r * 0.08f))
             drawCircle(Color.White.copy(alpha = 0.8f * fade), radius = r * 0.22f, center = Offset(cx - r * 0.38f, cy - r * 0.38f))
         }
-        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.45f, endY = h))
+        if (!shaderOn) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.45f, endY = h))
     }
 }
 
 /** Northern lights: curtains of light rippling over a starry sky. */
 @Composable
-private fun BorealisSky(modifier: Modifier, intensity: Float) {
+internal fun BorealisSky(modifier: Modifier, intensity: Float, shaderOn: Boolean = false) {
     var tAnim: androidx.compose.runtime.State<Float>? = null
     if (!ThemeState.reduceMotion) {
         val tr = rememberInfiniteTransition(label = "borealis")
@@ -189,16 +190,19 @@ private fun BorealisSky(modifier: Modifier, intensity: Float) {
                 )
             }
         }
-        curtain(c1, 0.30f, 0.05f, 1f, 0f, 0.22f)
-        curtain(c2, 0.24f, 0.04f, 0.7f, 2f, 0.16f)
-        curtain(c3, 0.36f, 0.03f, 1.4f, 4f, 0.12f)
-        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.4f, endY = h))
+        // With the shader on, it draws the curtains (and the fade over them).
+        if (!shaderOn) {
+            curtain(c1, 0.30f, 0.05f, 1f, 0f, 0.22f)
+            curtain(c2, 0.24f, 0.04f, 0.7f, 2f, 0.16f)
+            curtain(c3, 0.36f, 0.03f, 1.4f, 4f, 0.12f)
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.4f, endY = h))
+        }
     }
 }
 
 /** Deep sea: sunbeams through the surface, shimmering caustics and drifting particles. */
 @Composable
-private fun AbyssSky(modifier: Modifier, intensity: Float) {
+internal fun AbyssSky(modifier: Modifier, intensity: Float, shaderOn: Boolean = false) {
     var tAnim: androidx.compose.runtime.State<Float>? = null
     if (!ThemeState.reduceMotion) {
         val tr = rememberInfiniteTransition(label = "abyss")
@@ -215,6 +219,8 @@ private fun AbyssSky(modifier: Modifier, intensity: Float) {
         val w = size.width
         val h = size.height
         val k = intensity.coerceIn(0f, 1f)
+        // With the shader on, it draws the water, beams and caustics; only the particles are left here.
+        if (!shaderOn) {
         drawRect(Brush.verticalGradient(listOf(surface.copy(alpha = 0.9f * k), mixC(surface, Palette.Ink, 0.5f).copy(alpha = 0.7f * k), Color.Transparent), endY = h * 0.85f))
         for (i in 0 until 7) {
             val sway = sin(t * 2 * PI * 2 + i * 1.3).toFloat()
@@ -232,6 +238,7 @@ private fun AbyssSky(modifier: Modifier, intensity: Float) {
             val r = (w * (0.05f + 0.03f * sin(t * 2 * PI * 5 + i * 2).toFloat())).coerceAtLeast(1f)
             drawCircle(Brush.radialGradient(listOf(beam.copy(alpha = 0.14f * k), Color.Transparent), center = Offset(cx, cy), radius = r), radius = r, center = Offset(cx, cy))
         }
+        }
         for (i in 0 until 26) {
             val sx = ((i * 7919) % 1000) / 1000f
             val prog = (t * (0.6f + (i % 5) * 0.2f) + ((i * 104729) % 1000) / 1000f) % 1f
@@ -241,13 +248,13 @@ private fun AbyssSky(modifier: Modifier, intensity: Float) {
             if (i % 4 == 0) drawCircle(beam.copy(alpha = 0.55f * fade), radius = 3f + (i % 3) * 2f, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2f))
             else drawCircle((if (i % 3 == 0) particle else beam).copy(alpha = 0.35f * fade), radius = 1.2f + (i % 3) * 0.6f, center = Offset(cx, cy))
         }
-        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.45f, endY = h))
+        if (!shaderOn) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.45f, endY = h))
     }
 }
 
 /** Monsoon: rain streaking down, ripples below and the odd far-off flash of lightning. */
 @Composable
-private fun MonsoonSky(modifier: Modifier, intensity: Float) {
+internal fun MonsoonSky(modifier: Modifier, intensity: Float, shaderOn: Boolean = false) {
     var tAnim: androidx.compose.runtime.State<Float>? = null
     var slowAnim: androidx.compose.runtime.State<Float>? = null
     if (!ThemeState.reduceMotion) {
@@ -265,12 +272,13 @@ private fun MonsoonSky(modifier: Modifier, intensity: Float) {
         val w = size.width
         val h = size.height
         val k = intensity.coerceIn(0f, 1f)
-        drawRect(Brush.verticalGradient(listOf(cloud.copy(alpha = 0.9f * k), mixC(cloud, Palette.Ink, 0.6f).copy(alpha = 0.7f * k), Color.Transparent), endY = h * 0.8f))
+        // With the shader on, it draws the clouds and the rain; the flash and ripples stay here.
+        if (!shaderOn) drawRect(Brush.verticalGradient(listOf(cloud.copy(alpha = 0.9f * k), mixC(cloud, Palette.Ink, 0.6f).copy(alpha = 0.7f * k), Color.Transparent), endY = h * 0.8f))
         val f = slow * 17f
         val flash = when { f in 6.0f..6.12f -> 1f; f in 6.25f..6.4f -> 0.6f; else -> 0f }
         if (flash > 0f) drawRect(Brush.verticalGradient(listOf(rain.lighter.copy(alpha = 0.22f * flash * k), Color.Transparent), endY = h * 0.6f))
         val slant = w * 0.04f
-        for (layer in 0 until 3) {
+        if (!shaderOn) for (layer in 0 until 3) {
             val count = 22 + layer * 12
             val len = h * (0.05f - layer * 0.012f)
             val speed = 1f + layer * 0.35f
@@ -291,7 +299,7 @@ private fun MonsoonSky(modifier: Modifier, intensity: Float) {
             drawOval(rain.copy(alpha = 0.28f * (1f - p) * k), topLeft = Offset(cx - w * 0.06f * p, cy - h * 0.006f * p),
                 size = androidx.compose.ui.geometry.Size(w * 0.12f * p + 1f, h * 0.012f * p + 1f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2f))
         }
-        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.5f, endY = h))
+        if (!shaderOn) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.5f, endY = h))
     }
 }
 
@@ -334,7 +342,7 @@ private fun LavaSky(modifier: Modifier, intensity: Float) {
  * rolling in layers with glints on the water, and an island whose palm trees sway.
  */
 @Composable
-private fun TropicalSky(modifier: Modifier, intensity: Float) {
+internal fun TropicalSky(modifier: Modifier, intensity: Float, shaderOn: Boolean = false) {
     var tAnim: androidx.compose.runtime.State<Float>? = null // waves, sway, glints
     var driftAnim: androidx.compose.runtime.State<Float>? = null // clouds
     if (!ThemeState.reduceMotion) {
@@ -360,6 +368,8 @@ private fun TropicalSky(modifier: Modifier, intensity: Float) {
         val k = intensity.coerceIn(0f, 1f)
         val horizon = h * 0.46f
         val tau = 2 * PI
+        // With the shader on, it draws sky, sun, sea and island; only the clouds are left here.
+        if (!shaderOn) {
         // Sky.
         drawRect(Brush.verticalGradient(listOf(skyTop.copy(alpha = 0.95f * k), skyLow.copy(alpha = 0.85f * k)), endY = horizon))
         // Stars at night.
@@ -376,6 +386,7 @@ private fun TropicalSky(modifier: Modifier, intensity: Float) {
         drawCircle(sun.copy(alpha = 0.95f * k), radius = sr, center = sunC)
         // At night a crescent: the sky's colour over most of the disc.
         if (!day) drawCircle(skyTop.copy(alpha = k), radius = sr * 0.92f, center = sunC + Offset(sr * 0.45f, -sr * 0.2f))
+        }
         // Clouds drifting across.
         for (i in 0 until 4) {
             val cx = ((drift + i * 0.29f) % 1f) * (w * 1.4f) - w * 0.2f
@@ -385,6 +396,7 @@ private fun TropicalSky(modifier: Modifier, intensity: Float) {
             drawOval(c, topLeft = Offset(cx - cw / 2, cy - cw * 0.12f), size = androidx.compose.ui.geometry.Size(cw, cw * 0.24f))
             drawOval(c, topLeft = Offset(cx - cw * 0.25f, cy - cw * 0.24f), size = androidx.compose.ui.geometry.Size(cw * 0.5f, cw * 0.3f))
         }
+        if (!shaderOn) {
         // Sea.
         drawRect(Brush.verticalGradient(listOf(sea.copy(alpha = 0.9f * k), mixC(sea, Palette.Ink, 0.5f).copy(alpha = 0.9f * k)), startY = horizon, endY = h), topLeft = Offset(0f, horizon))
         // The sun's path: glints that shimmer.
@@ -445,7 +457,8 @@ private fun TropicalSky(modifier: Modifier, intensity: Float) {
                 x += 6f
             }
         }
-        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.55f, endY = h))
+        }
+        if (!shaderOn) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.55f, endY = h))
     }
 }
 
@@ -539,6 +552,8 @@ fun Modifier.backdropArea(phoneHeight: Dp): Modifier =
 fun Aurora(modifier: Modifier = Modifier, intensity: Float = 1f) {
     if (!ThemeState.aurora) return
     @Suppress("NAME_SHADOWING") val intensity = intensity * ThemeState.glow
+    // Android 13+ and PC: the shader versions (R5). Elsewhere, or if one won't compile, the Canvas ones below.
+    if (ShaderBackdrop(ThemeState.backdrop, modifier, intensity)) return
     when (ThemeState.backdrop) {
         Backdrop.AERO -> { AeroSky(modifier, intensity); return }
         Backdrop.VAPOR -> { VaporSky(modifier, intensity); return }

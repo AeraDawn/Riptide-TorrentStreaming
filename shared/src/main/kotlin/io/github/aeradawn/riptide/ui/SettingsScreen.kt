@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Palette as PaletteIcon
 import androidx.compose.material.icons.rounded.PlayCircleFilled
 import androidx.compose.material.icons.rounded.Security
@@ -65,11 +67,13 @@ enum class SettingsSection(val key: String, val title: String) {
     APPEARANCE("appearance", "Appearance"),
     PLAYER("player", "Player"),
     SUBTITLES("subtitles", "Subtitles & audio"),
+    TORRENT("torrent", "Torrent options"),
     STREAMING("streaming", "Streaming & downloads"),
     NETWORK("network", "Network & privacy"),
     TRANSFERS("transfers", "Transfers"),
     SEEDING("seeding", "Seeding"),
     LIBRARY("library", "Library & artwork"),
+    HISTORY("history", "Watch history"),
     SYNC("sync", "Sync"),
     SEARCH("search", "Torrent search"),
     STORAGE("storage", "Storage"),
@@ -81,15 +85,26 @@ enum class SettingsSection(val key: String, val title: String) {
             PLAYER -> Icons.Rounded.PlayCircleFilled
             SUBTITLES -> Icons.Rounded.ClosedCaption
             STREAMING -> Icons.Rounded.Speed
+            TORRENT -> Icons.Rounded.Tune
             NETWORK -> Icons.Rounded.Security
             TRANSFERS -> Icons.Rounded.SwapVert
             SEEDING -> Icons.Rounded.CloudUpload
             LIBRARY -> Icons.Rounded.Image
+            HISTORY -> Icons.Rounded.History
             SYNC -> Icons.Rounded.Sync
             SEARCH -> Icons.Rounded.TravelExplore
             STORAGE -> Icons.Rounded.Storage
             ADVANCED -> Icons.Rounded.BugReport
         }
+
+    /** The page this one lives on now: Subtitles in Player; Library in Appearance; the torrent pages in Torrent options. */
+    val parent: SettingsSection
+        get() = when (this) { SUBTITLES -> PLAYER; STREAMING, SEEDING, SEARCH -> TORRENT; LIBRARY -> APPEARANCE; else -> this }
+    /** Its submenu title on [parent], when it's one. */
+    val asSub: String?
+        get() = when (this) { SUBTITLES -> SUB_SUBTITLES; STREAMING -> SUB_STREAMING; SEEDING -> SUB_SEEDING; SEARCH -> SUB_SEARCH; LIBRARY -> SUB_LIBRARY; else -> null }
+    /** Listed on the Settings home page. */
+    val home: Boolean get() = parent == this
 
     fun summary(s: AppSettings): String = when (this) {
         APPEARANCE -> brightnessLabel(s.brightness) + " · " + when {
@@ -99,6 +114,7 @@ enum class SettingsSection(val key: String, val title: String) {
         }
         PLAYER -> "${s.skipSeconds}s skip · ${speedLabel(s.defaultSpeed)} · subtitles ${if (s.subtitlesOn) "on" else "off"}"
         SUBTITLES -> if (s.subtitlesOn) "Subtitles on${s.subtitleLanguage.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}" else "Subtitles off by default"
+        TORRENT -> "Streaming, seeding and search"
         STREAMING -> "${s.readaheadMb} MB read-ahead · ${limitLabel(s.downloadLimitKBps)} down${if (s.wifiOnly && !Platform.isDesktop) " · Wi-Fi only" else ""}"
         NETWORK -> listOfNotNull(
             if (s.privateOnlyMode) "Private-only" else null,
@@ -107,6 +123,7 @@ enum class SettingsSection(val key: String, val title: String) {
         ).joinToString(" · ")
         TRANSFERS -> "Downloading and seeding, live"
         SEEDING -> if (s.pureStream) "Off (pure stream)" else if (s.aggressiveSeeding) "Aggressive" else if (!s.keepSeeding) "Off" else "Until ${if (s.seedRatio > 0) "ratio ${s.seedRatio}" else "stopped"}${if (s.seedHours > 0) " or ${s.seedHours}h" else ""}"
+        HISTORY -> "What you watched and when"
         LIBRARY -> listOfNotNull(if (s.autoMatch) "Auto-identify" else "Manual", if (s.omdbKey.isNotBlank()) "Rotten Tomatoes on" else null).joinToString(" · ")
         SEARCH -> io.github.aeradawn.riptide.search.SiteSearch.sites(s.searchSites).count { it.enabled }.let { n -> "$n site${if (n == 1) "" else "s"} on" } +
             if (s.searchUrl.isNotBlank()) " · + ${if (s.searchBackend == "PROWLARR") "Prowlarr" else "Jackett"}" else ""
@@ -157,15 +174,15 @@ fun SettingsHome(onBack: (() -> Unit)?, onOpen: (SettingsSection) -> Unit, botto
                 }
                 Text("Settings", style = MaterialTheme.typography.displaySmall)
             }
-            SettingsSection.entries.filter { it != SettingsSection.SUBTITLES }.forEachIndexed { i, section ->
+            SettingsSection.entries.filter { it.home }.forEachIndexed { i, section ->
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .entrance(i)
                         .clip(RoundedCornerShape(r(20)))
-                        .background(if (section == selected) Palette.Coral.copy(alpha = 0.16f) else Palette.Night)
+                        .background(if (section == selected?.parent) Palette.Coral.copy(alpha = 0.16f) else Palette.Night)
                         .aeroGloss(0.4f)
-                        .border(1.dp, if (section == selected) Palette.Coral.copy(alpha = 0.6f) else Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(20)))
+                        .border(1.dp, if (section == selected?.parent) Palette.Coral.copy(alpha = 0.6f) else Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(20)))
                         .bouncyClickable(pressedScale = 0.97f) { onOpen(section) }
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -191,9 +208,9 @@ fun SettingsHome(onBack: (() -> Unit)?, onOpen: (SettingsSection) -> Unit, botto
 
 @Composable
 fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () -> Unit) {
-    // Subtitles now live in Player (U5); old links to the Subtitles page open that submenu.
-    val page = if (section == SettingsSection.SUBTITLES) SettingsSection.PLAYER else section
-    val subState = remember { mutableStateOf(if (section == SettingsSection.SUBTITLES) SUB_SUBTITLES else null) }
+    // Pages that became submenus (U5, U10): old links open the submenu on its parent page.
+    val page = section.parent
+    val subState = remember { mutableStateOf(section.asSub) }
     var sub by subState
     val original = remember { Settings.current }
     val sState = remember { mutableStateOf(original) }
@@ -288,7 +305,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
     }
     val canUndo = edited || isDirty()
 
-    BackHandler { if (sub != null) sub = null else leave(onBack) }
+    BackHandler { sub?.let { sub = subUp(it) } ?: leave(onBack) }
     // Lets the two-pane settings (Windows) save before switching section.
     androidx.compose.runtime.DisposableEffect(Unit) {
         SettingsGuard.leave = { action -> leave(action) }
@@ -308,9 +325,9 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                BackButton { if (sub != null) sub = null else leave(onBack) }
+                BackButton { sub?.let { sub = subUp(it) } ?: leave(onBack) }
                 Spacer(Modifier.width(12.dp))
-                Text(sub ?: page.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f), maxLines = 1)
+                Text(sub?.substringAfterLast(SUB_SEP) ?: page.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f), maxLines = 1)
             }
 
             when (page) {
@@ -318,9 +335,11 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
                 SettingsSection.PLAYER, SettingsSection.SUBTITLES -> PlayerSettings(draft)
                 SettingsSection.STREAMING -> StreamingSettings(draft)
                 SettingsSection.NETWORK -> NetworkSettings(draft)
+                SettingsSection.TORRENT -> TorrentSettings(draft)
                 SettingsSection.TRANSFERS -> TransfersPage()
                 SettingsSection.SEEDING -> SeedingSettings(draft)
                 SettingsSection.LIBRARY -> LibrarySettings(draft)
+                SettingsSection.HISTORY -> WatchHistoryPage() // H2: every sitting, by show and episode
                 SettingsSection.STORAGE -> StorageSettings(draft)
                 SettingsSection.SYNC -> {} // has its own screen
                 SettingsSection.SEARCH -> SearchSettings(draft)
@@ -368,6 +387,10 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> 
 
 /** The Player page's subtitles submenu (old links to Settings → Subtitles open it). */
 internal const val SUB_SUBTITLES = "Subtitles"
+internal const val SUB_STREAMING = "Streaming & downloads"
+internal const val SUB_SEEDING = "Seeding"
+internal const val SUB_SEARCH = "Torrent search"
+internal const val SUB_LIBRARY = "Library & artwork"
 
 /** The open settings page's "leave" step (saves what's still waiting to be saved). */
 object SettingsGuard {

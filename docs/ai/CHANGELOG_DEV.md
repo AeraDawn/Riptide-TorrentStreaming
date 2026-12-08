@@ -2,6 +2,11 @@
 
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
+## 2026-12-08 — next beta (R5 backgrounds, A4, A5, U9, U10)
+- R5: all nine backgrounds as shaders on Android 13+ (AGSL) and PC (SkSL); Canvas ones stay on Android 7–12
+  and if a shader won't compile. Cheaper versions on phones (fewer steps). Credits in `THIRD_PARTY_NOTICES.md`.
+- A4 anime episode pictures from Kitsu; A5 crossover specials / shifted packs; U9 submenu rows; U10 Settings regrouping.
+
 ## 2026-12-08 — next beta after beta-73 (groups 1–5)
 - Player (S1, P5–P7, P9–P12), Subtitles (S3–S7), Settings (U1–U5, U7–U9, P13, P14), Storage (T1–T5, H2).
 - Windows: Cloudflare check window no longer fails at once (W2); Home look preview fits (W1, player preview later).

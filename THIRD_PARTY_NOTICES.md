@@ -25,6 +25,21 @@ at the links given; the full GPL-3.0 text is in [LICENSE](LICENSE).
 | JSON-java | JSON (Windows) | Public domain | https://github.com/stleary/JSON-java |
 | Google Play services (Cast framework, Sign-In) | Chromecast and Google Drive (Android) | Proprietary, Android Software Development Kit terms | https://developers.google.com/android/guides/overview |
 
+### Background shaders
+
+The animated backgrounds on Android 13+ and Windows are ported from these shaders (code in
+`shared/…/ui/shaders/`; each file says what was changed).
+
+| Background | Shader, author | Licence | Source |
+|---|---|---|---|
+| Vaporwave | "another synthwave sunset thing", stduhpf | No licence stated; the author allows commercial use as long as it isn't sold as someone else's work (comment on the shader page, 2026-07-20). Credited here as stduhpf's work. | https://www.shadertoy.com (search the title) |
+| Frutiger Aero | Floating Bubbles, PmkExpert | MIT | https://godotshaders.com/shader/floating-bubbles/ |
+| Northern lights | Aurora Borealis, miskatonicstudio | CC0 (godotshaders.com default) | https://godotshaders.com/shader/aurora-borealis/ |
+| Monsoon (rain) | Rain and Snow with Parallax Effect, Brian Smith (steampunkdemon) | MIT | https://godotshaders.com/shader/rain-and-snow-with-parallax-scrolling-effect/ |
+| Monsoon (clouds), Deep sea, Tropical island (sea), Glow blobs | Paper Shaders: Warp, Water, God Rays, Mesh Gradient | Apache-2.0 | https://github.com/paper-design/shaders |
+| Deep space | Star Nest, Pablo Roman Andrioli (Kali) | MIT | https://www.shadertoy.com/view/XlfGRj |
+| Lava lamp | Own code, after the idea of 2d Lava Lamp by Dan3008 | CC0 (idea only) | https://godotshaders.com/shader/2d-lava-lamp/ |
+
 The Windows release ships VLC's own `COPYING.txt` and notices in its `vlc` folder. VLC's source
 code is available from VideoLAN at the address above (version 3.0.21 is the one bundled).
 
