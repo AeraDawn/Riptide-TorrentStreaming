@@ -27,6 +27,11 @@ Treat history retention and storage cleanup as separate policies. Never conflate
   `removeTorrent`, `removeVideos`, `removeTorrentFrom` deleted it. Wip patch: `WatchHistory.kt` keeps it
   in `watch-history.json` keyed by IMDb id (or detected name) + "season:episode"/"film", restores it in
   `fillEpisodes` / `applyMatch` / `add`, and missing-episode rows show "Watched"/"Stopped at".
+## Findings (2026-12-08, group 4)
+- T3: `TorrentStore.files` (every file ever opened) drove what downloads; now only `DownloadPins` +
+  `TorrentStore.lastFile` (`TorrentEngine.backgroundWanted`). The limit trims cache files of pinned torrents.
+- Sizes use file lengths (as `diskUsage` does): files are full size from the start, so the Storage screen shows download % from `fileProgress`.
+- H2 done as `PlayLog.kt`. Old notes:
 - A watch-history viewer (H2) needs a session log (start/end position + time per play), not just the
   last state. Store it alongside, append-only, trimmed by age.
 

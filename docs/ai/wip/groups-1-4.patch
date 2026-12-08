@@ -154,6 +154,44 @@ index 57ab3c7..547d01c 100644
      fun isExternal(label: String?) = label?.startsWith(TAG) == true
      fun pathFor(subs: List<ExternalSub>, label: String?) = subs.firstOrNull { TAG + it.label == label }?.path
  }
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/MainActivity.kt b/app/src/main/java/io/github/aeradawn/riptide/MainActivity.kt
+index dfa71f1..b02f4a9 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/MainActivity.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/MainActivity.kt
+@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
+         }
+ 
+         // Downloads you asked for carry on in the background after a restart.
+-        runCatching { if (DownloadPins.hashes().isNotEmpty() || Settings.current.passiveSeeding) SeedService.start(this) }
++        runCatching { if (DownloadPins.hashes().isNotEmpty() || Settings.current.sharesCache) SeedService.start(this) }
+         io.github.aeradawn.riptide.ui.AppVersion.name = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+         Updater.onLaunch()
+         setContent {
+@@ -176,7 +176,7 @@ private fun StreamApp() {
+     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+     LaunchedEffect(Unit) {
+         Settings.flow.collect { st ->
+-            if (st.passiveSeeding) runCatching { SeedService.start(appContext); TorrentEngine.seedCached() }
++            if (st.sharesCache) runCatching { SeedService.start(appContext); TorrentEngine.seedCached() }
+         }
+     }
+ 
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/PlayerActivity.kt b/app/src/main/java/io/github/aeradawn/riptide/PlayerActivity.kt
+index 35d0b04..cc420c8 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/PlayerActivity.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/PlayerActivity.kt
+@@ -113,7 +113,10 @@ class PlayerActivity : ComponentActivity() {
+             io.github.aeradawn.riptide.cast.StreamServer.stream = null
+             val stream = TorrentEngine.currentStream
+             TorrentEngine.clearCurrentStream()
+-            if (stream != null && !Settings.current.keepSeeding && !Settings.current.passiveSeeding) TorrentEngine.stopSharing(stream.infoHash)
++            if (stream != null && !Settings.current.keepSeeding && !Settings.current.sharesCache) TorrentEngine.stopSharing(stream.infoHash)
++            // Pure stream mode: delete what was viewed (T5).
++            if (stream != null) TorrentEngine.afterViewing(stream)
++            runCatching { io.github.aeradawn.riptide.PlayLog.flush() }
+         }
+     }
+ }
 diff --git a/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt b/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
 index 4e1c4cc..8a66ff4 100644
 --- a/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
@@ -589,6 +627,29 @@ index 4e1c4cc..8a66ff4 100644
                  probeState = Triple(player.currentPosition, player.duration.coerceAtLeast(0), player.isPlaying)
                  probeSubs = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
                  if (TestHooks.muted && player.volume != 0f) player.volume = 0f
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/SeedService.kt b/app/src/main/java/io/github/aeradawn/riptide/SeedService.kt
+index 5b1b23b..5fc6bf7 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/SeedService.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/SeedService.kt
+@@ -70,7 +70,8 @@ class SeedService : Service() {
+             var down = 0L
+ 
+             for ((hash, th) in TorrentEngine.managedTorrents()) {
+-                val passive = s.passiveSeeding
++                // Never stopped: sharing the cache, or a private torrent with "seed private forever" (T2).
++                val passive = s.sharesCache || (s.seedPrivateForever && TorrentEngine.isPrivateHash(hash))
+                 if (TorrentStore.isDone(hash) && !passive) continue
+                 val st = runCatching { th.status() }.getOrNull() ?: continue
+ 
+@@ -100,7 +101,7 @@ class SeedService : Service() {
+ 
+             runCatching { TorrentEngine.enforceStorageLimit(keepHash = streamingHash) }
+             // Passive seeding: pick up anything newly cached every few minutes.
+-            if (s.passiveSeeding && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
++            if (s.sharesCache && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
+ 
+             // Wi-Fi only: pause on mobile data, pick up again on Wi-Fi. Apply the policy
+             // on the first poll too: the service may have been recreated while the engine lives on.
 diff --git a/app/src/main/java/io/github/aeradawn/riptide/SubtitleSearch.kt b/app/src/main/java/io/github/aeradawn/riptide/SubtitleSearch.kt
 index 8e106dd..3c4c78f 100644
 --- a/app/src/main/java/io/github/aeradawn/riptide/SubtitleSearch.kt
@@ -742,8 +803,21 @@ index 5412a5c..9e84c2b 100644
 +        invalidate()
 +    }.onFailure { io.github.aeradawn.riptide.TorrentEngine.debug("PLAYER", "Subtitle edge thickness not applied: ${it.message}") }
  }
+diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/Main.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/Main.kt
+index 335335a..597b000 100644
+--- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/Main.kt
++++ b/desktop/src/main/kotlin/io/github/aeradawn/riptide/Main.kt
+@@ -133,7 +133,7 @@ fun main(args: Array<String>) {
+     VerboseLog.watchUiThread({ javax.swing.SwingUtilities.invokeLater(it) }) {
+         Thread.getAllStackTraces().keys.firstOrNull { it.name.startsWith("AWT-EventQueue") }
+     }
+-    if ((Settings.current.keepSeeding || Settings.current.passiveSeeding || runCatching { DownloadPins.hashes().isNotEmpty() }.getOrDefault(false)) && !CrashLog.previousRunCrashed) SeedService.start()
++    if ((Settings.current.keepSeeding || Settings.current.sharesCache || runCatching { DownloadPins.hashes().isNotEmpty() }.getOrDefault(false)) && !CrashLog.previousRunCrashed) SeedService.start()
+     SingleInstance.listen { handleArgs(it) }
+     handleArgs(args.toList())
+ 
 diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt
-index 504e8c3..b718185 100644
+index 504e8c3..39940b0 100644
 --- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt
 +++ b/desktop/src/main/kotlin/io/github/aeradawn/riptide/PlayerController.kt
 @@ -190,6 +190,22 @@ class PlayerController {
@@ -1019,6 +1093,39 @@ index 504e8c3..b718185 100644
      }
  
      val subtitlesDisabled: Boolean get() = selectedSubtitleId() == null
+@@ -600,6 +781,9 @@ class PlayerController {
+         if (released) return
+         saveProgress()
+         released = true
++        // Pure stream mode: delete what was viewed (T5).
++        stream?.let { TorrentEngine.afterViewing(it) }
++        runCatching { PlayLog.flush() }
+         scope.cancel()
+         val p = mp
+         val f = factory
+diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/SeedService.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/SeedService.kt
+index 7441876..ea473a6 100644
+--- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/SeedService.kt
++++ b/desktop/src/main/kotlin/io/github/aeradawn/riptide/SeedService.kt
+@@ -51,7 +51,8 @@ object SeedService {
+             var down = 0L
+ 
+             for ((hash, th) in TorrentEngine.managedTorrents()) {
+-                val passive = s.passiveSeeding
++                // Never stopped: sharing the cache, or a private torrent with "seed private forever" (T2).
++                val passive = s.sharesCache || (s.seedPrivateForever && TorrentEngine.isPrivateHash(hash))
+                 if (TorrentStore.isDone(hash) && !passive) continue
+                 val st = runCatching { th.status() }.getOrNull() ?: continue
+                 val sessionUp = st.totalUpload()
+@@ -78,7 +79,7 @@ object SeedService {
+             }
+             runCatching { TorrentEngine.enforceStorageLimit(keepHash = streamingHash) }
+             // Passive seeding: pick up anything newly cached every few minutes.
+-            if (s.passiveSeeding && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
++            if (s.sharesCache && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
+ 
+             if (active == 0 && streamingHash == null) {
+                 status.value = null
 diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/player/Vlc.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/player/Vlc.kt
 index 1557415..c7e2553 100644
 --- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/player/Vlc.kt
@@ -1279,8 +1386,159 @@ index 4629f08..130349d 100644
 +            ?: run { TorrentEngine.debug("PLAYER", "Ignoring credits time ${ms / 1000}s for a ${durationMs / 1000}s video"); null }
 +    }
  }
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/DownloadPins.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/DownloadPins.kt
+index 829a6eb..f3f5638 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/DownloadPins.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/DownloadPins.kt
+@@ -32,6 +32,8 @@ object DownloadPins {
+ 
+     fun isPinned(hash: String, index: Int): Boolean { ensure(); return "$hash:$index" in pins }
+     fun hashes(): Set<String> { ensure(); return pins.map { it.substringBefore(':') }.toSet() }
++    fun files(hash: String): List<Int> { ensure(); return pins.filter { it.startsWith("$hash:") }.mapNotNull { it.substringAfter(':').toIntOrNull() } }
++    fun all(): Set<String> { ensure(); return pins.toSet() }
+     fun isPinnedTorrent(hash: String): Boolean { ensure(); return pins.any { it.startsWith("$hash:") } }
+ 
+     fun pin(videos: List<VideoEntity>) { ensure(); videos.forEach { pins += "${it.infoHash}:${it.fileIndex}" }; save() }
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/Library.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/Library.kt
+index 217adca..48e21a5 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/Library.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/Library.kt
+@@ -353,6 +353,8 @@ object Library {
+             dao.touchTorrent(video.infoHash, now)
+             dao.touchMedia(video.mediaId, now)
+         }
++        // H2: the sitting this save belongs to, for the watch history viewer.
++        runCatching { PlayLog.record(video, dao.mediaNow(video.mediaId), positionMs, durationMs) }
+         // Just finished: sync soon. Otherwise only resume points changed (Drive): no rush.
+         io.github.aeradawn.riptide.sync.SyncManager.requestSync(if (watched && !video.watched) 3_000 else 60_000)
+     }
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/PlayLog.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/PlayLog.kt
+new file mode 100644
+index 0000000..5a8e14c
+--- /dev/null
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/PlayLog.kt
+@@ -0,0 +1,119 @@
++package io.github.aeradawn.riptide
++
++import org.json.JSONArray
++import org.json.JSONObject
++
++/**
++ * H2: every sitting with a video — when it started and ended, and from where to where in the
++ * video — for the watch history viewer. Fed by [Library.saveProgress] (every 5 s while playing):
++ * a save within [GAP_MS] of the last one for the same video extends that sitting, otherwise a new
++ * one starts. Kept in `play-log.json`, newest last, trimmed by age and count. Separate from
++ * [WatchHistory], which keeps only the latest state per episode.
++ */
++object PlayLog {
++
++    data class Session(
++        /** The title's IMDb id or detected name (as [WatchHistory] keys it). */
++        val titleKey: String,
++        val title: String,
++        val season: Int?,
++        val episode: Int?,
++        /** Episode name, or the file name for a video that isn't an episode. */
++        val label: String,
++        val fromMs: Long,
++        val toMs: Long,
++        val durationMs: Long,
++        val startedAt: Long,
++        val endedAt: Long,
++    )
++
++    private const val GAP_MS = 10 * 60_000L
++    private const val MAX_AGE_MS = 2 * 365 * 24 * 3_600_000L
++    private const val MAX_SESSIONS = 5000
++
++    private val file get() = java.io.File(Platform.dataDir, "play-log.json")
++    private val lock = Any()
++
++    /** Bumped on every change, so the viewer can refresh. */
++    val version = kotlinx.coroutines.flow.MutableStateFlow(0)
++
++    private val sessions: MutableList<Session> by lazy {
++        val list = mutableListOf<Session>()
++        runCatching {
++            val a = JSONArray(SafeFiles.readable(file)?.readText() ?: return@runCatching)
++            for (i in 0 until a.length()) {
++                val o = a.getJSONObject(i)
++                list += Session(
++                    o.getString("k"), o.optString("n"),
++                    o.optInt("s", -1).takeIf { it >= 0 }, o.optInt("e", -1).takeIf { it >= 0 },
++                    o.optString("l"), o.optLong("f"), o.optLong("t"), o.optLong("d"), o.optLong("a"), o.optLong("b"),
++                )
++            }
++        }
++        list
++    }
++
++    /** Which video the open sitting is for ("hash:index"), so a save can extend it. */
++    @Volatile private var openKey: String? = null
++
++    /** Called with each progress save: [video] as the player opened it, the position now. */
++    fun record(video: VideoEntity, media: MediaEntity?, positionMs: Long, durationMs: Long) {
++        if (durationMs <= 0) return
++        val now = System.currentTimeMillis()
++        val key = "${video.infoHash}:${video.fileIndex}"
++        synchronized(lock) {
++            val last = sessions.lastOrNull()
++            if (last != null && openKey == key && now - last.endedAt < GAP_MS) {
++                sessions[sessions.lastIndex] = last.copy(toMs = positionMs, durationMs = durationMs, endedAt = now)
++            } else {
++                val title = media?.title ?: video.fileName
++                val tk = media?.let { it.imdbId ?: ("name:" + NameParser.normalize(it.detectedTitle.ifBlank { it.title })) } ?: ("file:" + video.fileName)
++                // Started where the player resumed (the row as it was when opened).
++                val from = if (video.watched) 0L else video.positionMs.coerceAtMost(positionMs)
++                sessions += Session(tk, title, video.season, video.episode, video.episodeTitle ?: video.fileName, from, positionMs, durationMs, now, now)
++                openKey = key
++                trim(now)
++                lastWrite = 0L // a new sitting is written at once
++            }
++        }
++        save()
++    }
++
++    /** All sittings, newest first. */
++    fun all(): List<Session> = synchronized(lock) { sessions.toList() }.asReversed()
++
++    /** Forget the whole log. */
++    fun clear() {
++        synchronized(lock) { sessions.clear(); openKey = null }
++        save(force = true)
++    }
++
++    private fun trim(now: Long) {
++        sessions.removeAll { now - it.endedAt > MAX_AGE_MS }
++        while (sessions.size > MAX_SESSIONS) sessions.removeAt(0)
++    }
++
++    // Written at most every 30 s while playing (a save comes every 5 s); a new sitting, or the
++    // player closing ([flush]), writes at once.
++    @Volatile private var lastWrite = 0L
++
++    private fun save(force: Boolean = false) {
++        version.value++
++        val now = System.currentTimeMillis()
++        if (!force && now - lastWrite < 30_000) return
++        lastWrite = now
++        runCatching {
++            val a = JSONArray()
++            for (s in synchronized(lock) { sessions.toList() }) {
++                a.put(JSONObject().put("k", s.titleKey).put("n", s.title).put("s", s.season ?: -1).put("e", s.episode ?: -1)
++                    .put("l", s.label).put("f", s.fromMs).put("t", s.toMs).put("d", s.durationMs).put("a", s.startedAt).put("b", s.endedAt))
++            }
++            SafeFiles.write(file, a.toString())
++        }
++    }
++
++    /** Write what's pending: the player closed (its last progress save lands a moment later). */
++    fun flush() {
++        Thread({ Thread.sleep(2000); save(force = true) }, "play-log").apply { isDaemon = true }.start()
++    }
++}
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt
-index 0b6d5be..7ea257c 100644
+index 0b6d5be..ff23bae 100644
 --- a/shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt
 +++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt
 @@ -116,6 +116,8 @@ data class AppSettings(
@@ -1330,7 +1588,20 @@ index 0b6d5be..7ea257c 100644
  
      // ---- Seeding ----
      val keepSeeding: Boolean = true,
-@@ -212,6 +238,23 @@ data class AppSettings(
+@@ -194,6 +220,12 @@ data class AppSettings(
+     val seedHours: Int = 0,
+     /** Delete the download once its seeding target is reached. */
+     val deleteAfterSeeding: Boolean = false,
++    /** T1: share everything cached, never stop at the ratio/time target, more upload slots, no upload cap. */
++    val aggressiveSeeding: Boolean = false,
++    /** T2: private-tracker torrents keep seeding (no ratio/time stop, not deleted afterwards). */
++    val seedPrivateForever: Boolean = false,
++    /** T5: stream only; what's viewed is deleted when the player closes, nothing is shared afterwards. */
++    val pureStream: Boolean = false,
+ 
+     // ---- Library ----
+     val omdbKey: String = "",
+@@ -212,6 +244,26 @@ data class AppSettings(
      /** First-run setup finished or skipped (saved settings from before it existed count as done). */
      val setupDone: Boolean = false,
  ) {
@@ -1351,10 +1622,42 @@ index 0b6d5be..7ea257c 100644
 +    /** A proxy is set up and complete. */
 +    val proxyOn get() = proxyType != "NONE" && proxyHost.isNotBlank() && proxyPort in 1..65535
 +
++    /** Share what's cached (passive or aggressive seeding), unless streaming only. */
++    val sharesCache get() = (passiveSeeding || aggressiveSeeding) && !pureStream
++
      val storageLimitBytes: Long get() = storageLimitGb.toLong() * 1024 * 1024 * 1024
      val dhtOn get() = enableDht && !privateOnlyMode
      val lsdOn get() = enableLsd && !privateOnlyMode
-@@ -294,6 +337,23 @@ data class AppSettings(
+@@ -241,15 +293,15 @@ data class AppSettings(
+         // performance warnings, piece progress (needed for tracker messages and PIECE_FINISHED).
+         sp.setInteger(settings_pack.int_types.alert_mask.swigValue(), if (verboseLog) VERBOSE_ALERT_MASK else ALERT_MASK)
+ 
+-        sp.setInteger(settings_pack.int_types.upload_rate_limit.swigValue(), uploadLimitKBps * 1024)
++        sp.setInteger(settings_pack.int_types.upload_rate_limit.swigValue(), if (aggressiveSeeding) 0 else uploadLimitKBps * 1024)
+         sp.setInteger(settings_pack.int_types.download_rate_limit.swigValue(), downloadLimitKBps * 1024)
+         sp.setInteger(settings_pack.int_types.connections_limit.swigValue(), maxConnections.coerceAtLeast(10))
+         // Queue limits: libtorrent's defaults (3 downloading, 5 seeding) are meant for a desktop
+         // client with many queued torrents; here restored downloads and passive seeding would
+         // fill them and leave new torrents paused. Connections stay capped by connections_limit.
+         sp.setInteger(settings_pack.int_types.active_downloads.swigValue(), 12)
+-        sp.setInteger(settings_pack.int_types.active_seeds.swigValue(), 60)
+-        sp.setInteger(settings_pack.int_types.active_limit.swigValue(), 100)
++        sp.setInteger(settings_pack.int_types.active_seeds.swigValue(), if (aggressiveSeeding) 200 else 60)
++        sp.setInteger(settings_pack.int_types.active_limit.swigValue(), if (aggressiveSeeding) 250 else 100)
+ 
+         // More peers, sooner: try connections faster and give up on dead ones quicker, remember
+         // more candidate peers, let a new torrent open more connections at once, accept peers on
+@@ -259,7 +311,8 @@ data class AppSettings(
+         sp.setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 6000)
+         sp.setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 80)
+         sp.setBoolean(settings_pack.bool_types.no_connect_privileged_ports.swigValue(), false)
+-        sp.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), 20)
++        // Aggressive seeding: more peers get uploaded to at once.
++        sp.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), if (aggressiveSeeding) 60 else 20)
+ 
+         // Streaming: urgent pieces must not wait on one slow peer. (Self-test log: after a seek,
+         // half of a needed piece sat with two peers that never sent it; the piece took 21 s at
+@@ -294,6 +347,23 @@ data class AppSettings(
          if (listenPort in 1..65535) {
              sp.setString(settings_pack.string_types.listen_interfaces.swigValue(), "0.0.0.0:$listenPort,[::]:$listenPort")
          }
@@ -1378,7 +1681,7 @@ index 0b6d5be..7ea257c 100644
          return sp
      }
  
-@@ -315,7 +375,7 @@ data class AppSettings(
+@@ -315,7 +385,7 @@ data class AppSettings(
          put("partialPieces", partialPieces); put("styledAss", styledAss); put("blockRequests", blockRequests); put("resumeData", resumeData); put("keepMagnetPeers", keepMagnetPeers); put("webPeers", webPeers); put("rememberPeers", rememberPeers); put("prepareAhead", prepareAhead); put("prepareCount", prepareCount)
          put("combinedLibrary", combinedLibrary)
          put("animeCategory", animeCategory); put("animeJapaneseTitle", animeJapaneseTitle)
@@ -1387,7 +1690,7 @@ index 0b6d5be..7ea257c 100644
          put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize)
          put("orientation", orientation); put("gestureBrightness", gestureBrightness); put("gestureVolume", gestureVolume)
          put("doubleTapSeek", doubleTapSeek); put("controlsTimeoutSec", controlsTimeoutSec)
-@@ -327,12 +387,16 @@ data class AppSettings(
+@@ -327,14 +397,19 @@ data class AppSettings(
          put("subtitleScale", subtitleScale.toDouble()); put("subtitleBackground", subtitleBackground); put("subtitleColor", subtitleColor)
          put("subtitleBackgroundColor", subtitleBackgroundColor); put("subtitleBackgroundOpacity", subtitleBackgroundOpacity.toDouble())
          put("subtitleEdge", subtitleEdge); put("subtitleEdgeColor", subtitleEdgeColor)
@@ -1402,9 +1705,13 @@ index 0b6d5be..7ea257c 100644
 +        put("proxyType", proxyType); put("proxyHost", proxyHost); put("proxyPort", proxyPort); put("proxyUser", proxyUser); put("proxyPassword", proxyPassword)
 +        put("proxyPeers", proxyPeers); put("proxyWeb", proxyWeb)
          put("keepSeeding", keepSeeding); put("seedRatio", seedRatio.toDouble()); put("seedHours", seedHours)
-         put("deleteAfterSeeding", deleteAfterSeeding)
+-        put("deleteAfterSeeding", deleteAfterSeeding)
++        put("deleteAfterSeeding", deleteAfterSeeding); put("aggressiveSeeding", aggressiveSeeding)
++        put("seedPrivateForever", seedPrivateForever); put("pureStream", pureStream)
          put("omdbKey", omdbKey); put("autoMatch", autoMatch); put("autoRemoveDuplicates", autoRemoveDuplicates); put("storageLimitGb", storageLimitGb)
-@@ -405,6 +469,7 @@ data class AppSettings(
+         put("showDiagnostics", showDiagnostics); put("verboseLog", verboseLog); put("hideAdult", hideAdult); put("setupDone", setupDone)
+     }.toString()
+@@ -405,6 +480,7 @@ data class AppSettings(
                  autoPlayNext = j.optBoolean("autoPlayNext", d.autoPlayNext),
                  upNextSeconds = j.optInt("upNextSeconds", d.upNextSeconds),
                  upNextAtCredits = j.optBoolean("upNextAtCredits", d.upNextAtCredits),
@@ -1412,7 +1719,7 @@ index 0b6d5be..7ea257c 100644
                  resumeMode = j.optString("resumeMode", d.resumeMode),
                  skipSeconds = j.optInt("skipSeconds", d.skipSeconds),
                  defaultSpeed = j.optDouble("defaultSpeed", d.defaultSpeed.toDouble()).toFloat(),
-@@ -435,6 +500,13 @@ data class AppSettings(
+@@ -435,6 +511,13 @@ data class AppSettings(
                  subtitleBackgroundOpacity = j.optDouble("subtitleBackgroundOpacity", d.subtitleBackgroundOpacity.toDouble()).toFloat(),
                  subtitleEdge = j.optString("subtitleEdge", d.subtitleEdge),
                  subtitleEdgeColor = j.optString("subtitleEdgeColor", d.subtitleEdgeColor),
@@ -1426,7 +1733,7 @@ index 0b6d5be..7ea257c 100644
                  readaheadMb = j.optInt("readaheadMb", d.readaheadMb),
                  sequential = j.optBoolean("sequential", d.sequential),
                  prioritizeEdges = j.optBoolean("prioritizeEdges", d.prioritizeEdges),
-@@ -454,6 +526,13 @@ data class AppSettings(
+@@ -454,10 +537,20 @@ data class AppSettings(
                  encryption = runCatching { Encryption.valueOf(j.optString("encryption")) }.getOrDefault(d.encryption),
                  listenPort = j.optInt("listenPort", d.listenPort),
                  privateTrackerHosts = j.optString("privateTrackerHosts", d.privateTrackerHosts),
@@ -1440,7 +1747,14 @@ index 0b6d5be..7ea257c 100644
                  keepSeeding = j.optBoolean("keepSeeding", d.keepSeeding),
                  seedRatio = j.optDouble("seedRatio", d.seedRatio.toDouble()).toFloat(),
                  seedHours = j.optInt("seedHours", d.seedHours),
-@@ -482,6 +561,7 @@ object Settings {
+                 deleteAfterSeeding = j.optBoolean("deleteAfterSeeding", d.deleteAfterSeeding),
++                aggressiveSeeding = j.optBoolean("aggressiveSeeding", d.aggressiveSeeding),
++                seedPrivateForever = j.optBoolean("seedPrivateForever", d.seedPrivateForever),
++                pureStream = j.optBoolean("pureStream", d.pureStream),
+                 omdbKey = j.optString("omdbKey", d.omdbKey),
+                 autoMatch = j.optBoolean("autoMatch", d.autoMatch),
+                 autoRemoveDuplicates = j.optBoolean("autoRemoveDuplicates", d.autoRemoveDuplicates),
+@@ -482,6 +575,7 @@ object Settings {
          val json = prefs.getString("all", null)
          _flow.value = if (json != null) runCatching { AppSettings.fromJson(json) }.getOrDefault(AppSettings()) else legacy()
          applyTheme(_flow.value)
@@ -1448,7 +1762,7 @@ index 0b6d5be..7ea257c 100644
      }
  
      /** Settings saved by earlier versions, one key per option. */
-@@ -522,6 +602,7 @@ object Settings {
+@@ -522,6 +616,7 @@ object Settings {
          _flow.value = clean
          applyTheme(clean)
          TorrentEngine.applySettings(clean)
@@ -1653,6 +1967,312 @@ index 0000000..0d06916
 +        return tracks.indexOfFirst { pick.language != null && same(it.language, pick.language) }.takeIf { it >= 0 }
 +    }
 +}
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentEngine.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentEngine.kt
+index 2a1e583..89bc5bb 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentEngine.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentEngine.kt
+@@ -379,6 +379,22 @@ object TorrentEngine {
+     fun isPrivate(t: LoadedTorrent, s: AppSettings = Settings.current): Boolean =
+         isPrivate(t.info, t.trackers, s)
+ 
++    /** [isPrivate] for a torrent in the session (its handle and the trackers it was added with). */
++    fun isPrivateHash(hash: String): Boolean = privateByHash.getOrPut(hash) {
++        // Remembered: Transfers asks every second, and torrentFile() copies the whole info.
++        val ti = managed[hash]?.takeIf { it.isValid }?.torrentFile() ?: return false
++        isPrivate(ti, trackersByHash[hash].orEmpty(), Settings.current)
++    }
++    private val privateByHash = ConcurrentHashMap<String, Boolean>()
++
++    /** T2: where a torrent comes from, for Transfers: its first tracker's host (or "DHT / magnet"). */
++    fun sourceOf(hash: String): String {
++        val url = trackersByHash[hash].orEmpty().firstOrNull()
++            ?: runCatching { managed[hash]?.trackers()?.firstOrNull()?.url() }.getOrNull()
++        val host = url?.let { runCatching { java.net.URI(it).host }.getOrNull() }?.removePrefix("www.")
++        return host ?: "DHT / magnet"
++    }
++
+     private fun isPrivate(ti: TorrentInfo, trackers: List<String>, s: AppSettings) =
+         ti.isPrivate || trackers.any { s.matchesPrivateHost(it) }
+ 
+@@ -579,10 +595,10 @@ object TorrentEngine {
+             enforceStorageLimit(keepHash = hash, reserveBytes = fileSize)
+ 
+             TorrentStore.remember(t, fileIndex)
+-            val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }
+-                // Other files kept from earlier (for seeding) only get leftover bandwidth; ones
+-                // you asked to download (a season's Download button) keep downloading normally.
+-                .associateWith { i -> if (DownloadPins.isPinned(hash, i)) Priority.DEFAULT else Priority.LOW } + (fileIndex to Priority.TOP_PRIORITY)
++            TorrentStore.setLastFile(hash, fileIndex)
++            // Your downloads keep going; episodes watched earlier only share what's on disk
++            // (T3: they used to finish in the background, downloads nobody chose).
++            val wanted = DownloadPins.files(hash).associateWith { Priority.DEFAULT } + (fileIndex to Priority.TOP_PRIORITY)
+ 
+             val th = addOrFind(t, wanted)
+             // Take the torrent being watched out of libtorrent's queue: with several other
+@@ -644,7 +660,7 @@ object TorrentEngine {
+         for (h in list) {
+             val th = managed[h]?.takeIf { it.isValid } ?: continue
+             // Left as they would be otherwise: off Wi-Fi, paused by you, or finished and not sharing.
+-            if (networkPaused || Transfers.isUserPaused(h) || (TorrentStore.isDone(h) && !Settings.current.passiveSeeding)) continue
++            if (networkPaused || Transfers.isUserPaused(h) || (TorrentStore.isDone(h) && !Settings.current.sharesCache)) continue
+             runCatching { th.setFlags(TorrentFlags.AUTO_MANAGED); th.resume() }
+             n++
+         }
+@@ -658,8 +674,8 @@ object TorrentEngine {
+     suspend fun downloadFiles(hash: String, files: List<Int>) = withContext(Dispatchers.IO) {
+         val t = TorrentStore.load(hash) ?: throw IOException("This torrent's file isn't saved on this device")
+         files.forEach { TorrentStore.remember(t, it) }
+-        val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }.associateWith { Priority.DEFAULT }.toMutableMap()
+-        currentStream?.takeIf { it.infoHash == hash }?.let { wanted[it.fileIndex] = Priority.TOP_PRIORITY }
++        val wanted = backgroundWanted(hash)
++        files.forEach { wanted.putIfAbsent(it, Priority.DEFAULT) }
+         addOrFind(t, wanted)
+         log("APP", "Downloading ${files.size} file${if (files.size == 1) "" else "s"} of ${hash.take(8)}")
+         SeedService.start()
+@@ -675,9 +691,7 @@ object TorrentEngine {
+         var th = managed[hash]?.takeIf { it.isValid }
+         if (th == null) {
+             val t = TorrentStore.load(hash) ?: return@withContext 0
+-            val wanted = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }.associateWith { Priority.DEFAULT }.toMutableMap()
+-            currentStream?.takeIf { it.infoHash == hash }?.let { wanted[it.fileIndex] = Priority.TOP_PRIORITY }
+-            th = addOrFind(t, wanted)
++            th = addOrFind(t, backgroundWanted(hash))
+         }
+         val ti = th.torrentFile() ?: return@withContext 0
+         var n = 0
+@@ -701,7 +715,7 @@ object TorrentEngine {
+     fun warmUp(hash: String, fileIndex: Int) {
+         // A few MB to tens of MB per title page (pieces can be 16 MB): only on Wi-Fi or another
+         // unmetered network.
+-        if (!Settings.current.warmUp || networkPaused || !onUnmeteredNetwork()) return
++        if (!Settings.current.warmUp || Settings.current.pureStream || networkPaused || !onUnmeteredNetwork()) return
+         val key = "$hash:$fileIndex"
+         if (warmed == key || currentStream != null) return
+         warmed = key
+@@ -764,7 +778,7 @@ object TorrentEngine {
+ 
+     /** After a stream has a good start: prepare what comes next (Settings → Streaming). */
+     private fun afterStart(s: TorrentStream) {
+-        if (Settings.current.prepareAhead == "OFF") return
++        if (Settings.current.prepareAhead == "OFF" || Settings.current.pureStream) return
+         holdScope.launch {
+             val t0 = System.currentTimeMillis()
+             // Not while it's starting: it would take bandwidth from the video being opened.
+@@ -824,7 +838,7 @@ object TorrentEngine {
+      * video playing keep their normal priorities.
+      */
+     suspend fun seedCached() = withContext(Dispatchers.IO) {
+-        if (!Settings.current.passiveSeeding) return@withContext
++        if (!Settings.current.sharesCache) return@withContext
+         var added = 0
+         for (hash in diskUsage().filterValues { it > 0 }.keys) {
+             if (managed[hash]?.isValid == true) continue
+@@ -837,12 +851,27 @@ object TorrentEngine {
+ 
+     /** Re-add torrents from previous runs that haven't reached their seeding target. */
+     suspend fun restoreSaved() = withContext(Dispatchers.IO) {
++        if (Settings.current.pureStream) return@withContext
+         for (e in TorrentStore.all()) {
+             if (e.done || managed[e.hash]?.isValid == true || e.files.isEmpty()) continue
+-            runCatching { addOrFind(e.torrent, e.files.associateWith { Priority.DEFAULT }) }
++            // Only your downloads and the last episode watched carry on; the rest just shares.
++            runCatching { addOrFind(e.torrent, backgroundWanted(e.hash)) }
+         }
+     }
+ 
++    /**
++     * What [hash] should download when it isn't being opened to play: your downloads, plus
++     * (with Keep seeding) the last episode watched from it, so it finishes and
++     * seeds. Earlier episodes aren't fetched any further. The file playing keeps top priority.
++     */
++    private fun backgroundWanted(hash: String): MutableMap<Int, Priority> {
++        val m = DownloadPins.files(hash).associateWith { Priority.DEFAULT }.toMutableMap()
++        val s = Settings.current
++        if (s.keepSeeding && !s.pureStream) TorrentStore.lastFile(hash)?.let { m.putIfAbsent(it, Priority.DEFAULT) }
++        currentStream?.takeIf { it.infoHash == hash }?.let { m[it.fileIndex] = Priority.TOP_PRIORITY }
++        return m
++    }
++
+     // --- Magnets: the torrent that fetched the metadata is the one that plays ---
+ 
+     /** Magnets added only to fetch metadata so far: hash → when. */
+@@ -1109,7 +1138,7 @@ object TorrentEngine {
+             if (paused) {
+                 th.pause()
+             } else if (hash !in heldForStart && !Transfers.isUserPaused(hash) &&
+-                (!TorrentStore.isDone(hash) || Settings.current.passiveSeeding)
++                (!TorrentStore.isDone(hash) || Settings.current.sharesCache)
+             ) {
+                 th.resume()
+             }
+@@ -1343,6 +1372,25 @@ object TorrentEngine {
+         true
+     }.onFailure { log("STREAM", "Couldn't ${if (blocked) "block" else "unblock"} a stalled peer: $it") }.getOrDefault(false)
+ 
++    /**
++     * The player closed on [s]. Pure stream mode (T5): what was viewed is deleted, unless it's one
++     * of your downloads (or a private torrent with "seed private forever" on).
++     */
++    fun afterViewing(s: TorrentStream) {
++        val set = Settings.current
++        if (!set.pureStream) return
++        val hash = s.infoHash
++        if (set.seedPrivateForever && isPrivateHash(hash)) return
++        holdScope.launch {
++            kotlinx.coroutines.delay(1000) // the player lets go of the file first
++            // The next episode of the same torrent already started: its own close cleans up.
++            val now = currentStream
++            if (now != null && now !== s && now.infoHash == hash) return@launch
++            val r = runCatching { discardTestFile(hash, s.fileIndex) }.getOrElse { "failed: ${it.message}" }
++            log("APP", "Pure stream: ${r.replace("this file", "what was viewed")}")
++        }
++    }
++
+     fun clearCurrentStream() {
+         PeerMemory.flush()
+         currentStream?.release()
+@@ -1401,18 +1449,33 @@ object TorrentEngine {
+             deleteData(hash)
+             return@withContext "removed everything the torrent had downloaded"
+         }
++        val gone = dropFiles(hash, listOf(fileIndex)) > 0 || fileGone(hash, fileIndex)
++        if (gone) "removed this file; your downloads from the same torrent carry on" else "couldn't remove the file"
++    }
++
++    private fun filePath(hash: String, index: Int): File? = runCatching {
++        ((managed[hash]?.takeIf { it.isValid }?.torrentFile()) ?: TorrentStore.load(hash)?.info)?.files()?.filePath(index)
++    }.getOrNull()?.let { File(torrentDir(hash), it) }
++
++    private fun fileGone(hash: String, index: Int) = filePath(hash, index)?.exists() == false
++
++    /**
++     * Delete files [drop] of [hash] from disk, keeping the rest: the torrent leaves the session,
++     * the files go, and it's added back for your downloads (libtorrent re-checks what's left).
++     * Returns the bytes freed.
++     */
++    private suspend fun dropFiles(hash: String, drop: List<Int>): Long {
++        val files = drop.mapNotNull { i -> filePath(hash, i)?.takeIf { it.exists() } }
++        if (files.isEmpty()) return 0
+         if (currentStream?.infoHash == hash) clearCurrentStream()
+-        val th = managed.remove(hash)?.takeIf { it.isValid }
+-        val path = runCatching { (th?.torrentFile() ?: TorrentStore.load(hash)?.info)?.files()?.filePath(fileIndex) }.getOrNull()
+-        th?.let { removing[hash] = System.currentTimeMillis(); runCatching { session.remove(it) } }
++        managed.remove(hash)?.takeIf { it.isValid }?.let { removing[hash] = System.currentTimeMillis(); runCatching { session.remove(it) } }
+         forgetResumeData(hash)
+         PieceTrace.forget(hash)
+-        val f = path?.let { File(torrentDir(hash), it) }
+-        val gone = f?.let { !it.exists() || it.delete() } ?: false
+-        // Your downloads from the same torrent carry on.
+-        val pinned = TorrentStore.files(hash).mapNotNull { it.toIntOrNull() }
++        var freed = 0L
++        for (f in files) { val n = f.length(); if (f.delete()) freed += n }
++        val pinned = DownloadPins.files(hash)
+         if (pinned.isNotEmpty()) runCatching { downloadFiles(hash, pinned) }
+-        if (gone) "removed this file; your downloads from the same torrent carry on" else "couldn't remove ${f?.name ?: "the file"}"
++        return freed
+     }
+ 
+     /**
+@@ -1443,7 +1506,9 @@ object TorrentEngine {
+     }
+ 
+     /**
+-     * Keep downloads under the storage limit by deleting the least recently watched ones.
++     * Keep the viewing cache under the storage limit by deleting the least recently watched
++     * torrents. With "Keep downloads" on, your downloads don't count and aren't deleted, but the
++     * other files of their torrents (episodes only streamed) are cache like any other (T3).
+      * [keepHash] (and whatever is playing) is never deleted.
+      */
+     @Volatile private var lastLimitCheck = 0L
+@@ -1456,20 +1521,45 @@ object TorrentEngine {
+         val now = System.currentTimeMillis()
+         if (reserveBytes == 0L && now - lastLimitCheck < 60_000) return
+         lastLimitCheck = now
+-        val usage = diskUsage().toMutableMap()
+-        var total = usage.values.sum() + reserveBytes - (keepHash?.let { usage[it] } ?: 0)
+-        if (Settings.current.keepDownloads) total -= DownloadPins.hashes().sumOf { usage[it] ?: 0L }
++        val usage = diskUsage()
++        val keep = Settings.current.keepDownloads
++        val pinnedBytes = if (keep) DownloadPins.hashes().associateWith { downloadBytes(it) } else emptyMap()
++        var total = usage.values.sum() + reserveBytes - (keepHash?.let { usage[it] } ?: 0) - pinnedBytes.values.sum()
+         if (total <= limit) return
+         val lastPlayed = runCatching { Library.dao.allTorrentsNow().associate { it.infoHash to it.lastPlayedAt } }
+             .getOrDefault(emptyMap())
+-        // Downloads you chose to keep aren't cleared (unless "Keep downloads" is off).
+-        val pinned = if (Settings.current.keepDownloads) DownloadPins.hashes() else emptySet()
+-        val protected = setOfNotNull(keepHash, currentStream?.infoHash) + pinned
+-        val victims = usage.keys.filter { it !in protected }.sortedBy { lastPlayed[it] ?: 0L }
+-        for (hash in victims) {
++        val protected = setOfNotNull(keepHash, currentStream?.infoHash)
++        for (hash in usage.keys.filter { it !in protected }.sortedBy { lastPlayed[it] ?: 0L }) {
+             if (total <= limit) break
+-            total -= usage[hash] ?: 0
+-            deleteData(hash)
++            if (hash in pinnedBytes) {
++                // Only what isn't one of your downloads goes.
++                val n = runCatching { TorrentStore.load(hash)?.info?.numFiles() }.getOrNull() ?: continue
++                val pins = DownloadPins.files(hash).toSet()
++                val freed = dropFiles(hash, (0 until n).filter { it !in pins })
++                total -= freed
++                if (freed > 0) log("APP", "Storage limit: cleared ${formatBytes(freed)} of streamed episodes from ${hash.take(8)}, kept your downloads")
++            } else {
++                total -= usage[hash] ?: 0
++                deleteData(hash)
++            }
+         }
+     }
++
++    /**
++     * T4: remove one of your downloads: it's no longer kept, stops downloading and its file is
++     * deleted. Other downloads (and the cache) of the same torrent stay.
++     */
++    suspend fun removeDownload(video: VideoEntity) = withContext(Dispatchers.IO) {
++        DownloadPins.unpin(listOf(video))
++        runCatching { stopDownloading(video.infoHash, listOf(video.fileIndex)) }
++        // Playing from this torrent: it stays as cache (the storage limit clears it later).
++        if (currentStream?.infoHash == video.infoHash) return@withContext
++        dropFiles(video.infoHash, listOf(video.fileIndex))
++    }
++
++    /** Bytes on disk of [hash]'s files you chose to download. */
++    fun downloadBytes(hash: String): Long = DownloadPins.files(hash).sumOf { i -> fileBytes(hash, i) }
++
++    /** Bytes on disk of one file. */
++    fun fileBytes(hash: String, index: Int): Long = filePath(hash, index)?.takeIf { it.isFile }?.length() ?: 0L
+ }
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStore.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStore.kt
+index cfecf06..294e3f0 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStore.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStore.kt
+@@ -36,7 +36,7 @@ object TorrentStore {
+     /** Forget a torrent completely: its .torrent and everything noted about it. */
+     fun forget(hash: String) {
+         deleteTorrentFile(hash)
+-        prefs.edit().remove("files_$hash").remove("done_$hash").apply()
++        prefs.edit().remove("files_$hash").remove("done_$hash").remove("last_$hash").apply()
+         forgetSeeding(hash)
+     }
+ 
+@@ -55,6 +55,10 @@ object TorrentStore {
+         prefs.edit().putStringSet("files_$hash", left).apply()
+     }
+ 
++    /** The file last opened to play from [hash]: with Keep seeding, the one that finishes in the background. */
++    fun lastFile(hash: String): Int? = prefs.getInt("last_$hash", -1).takeIf { it >= 0 }
++    fun setLastFile(hash: String, index: Int) = prefs.edit().putInt("last_$hash", index).apply()
++
+     fun files(hash: String): Set<String> = prefs.getStringSet("files_$hash", emptySet())!!.toSet()
+ 
+     /** Torrents with seeding state (i.e. something was streamed from them). */
+@@ -80,7 +84,7 @@ object TorrentStore {
+ 
+     /** Forget seeding state for one torrent (its data was deleted); the .torrent is kept. */
+     fun forgetSeeding(hash: String) {
+-        prefs.edit().remove("files_$hash").remove("done_$hash").remove("up_$hash").remove("seed_$hash").apply()
++        prefs.edit().remove("files_$hash").remove("done_$hash").remove("up_$hash").remove("seed_$hash").remove("last_$hash").apply()
+     }
+ 
+     /** Forget all seeding state; .torrent files (the library) are kept. */
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStream.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStream.kt
 index 2538b21..6954b84 100644
 --- a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStream.kt
@@ -1834,6 +2454,32 @@ index 0000000..fe4ad25
 +    }
 +
 +}
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/Transfers.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/Transfers.kt
+index e5dce68..8203c1c 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/Transfers.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/Transfers.kt
+@@ -24,7 +24,12 @@ object Transfers {
+         val fromCache: Boolean = false,
+         /** The files it's downloading or sharing (name, bytes here, file size). */
+         val files: List<Triple<String, Long, Long>> = emptyList(),
++        /** Where it comes from: its tracker's host (T2). */
++        val source: String = "",
++        val isPrivate: Boolean = false,
+     ) {
++        /** "tracker.example · Private" */
++        val sourceLabel: String get() = "$source · ${if (isPrivate) "Private" else "Public"}"
+         val ratio: Double get() = if (downloaded > 0) uploaded.toDouble() / downloaded else 0.0
+         val finished: Boolean get() = wanted > 0 && downloaded >= wanted
+     }
+@@ -70,6 +75,8 @@ object Transfers {
+                 streaming = hash == streaming,
+                 fromCache = wanted == 0L && hash != streaming,
+                 files = filesOf(th),
++                source = TorrentEngine.sourceOf(hash),
++                isPrivate = TorrentEngine.isPrivateHash(hash),
+             )
+         }.sortedWith(compareByDescending<Transfer> { it.streaming }.thenByDescending { it.downRate + it.upRate }.thenBy { it.name.lowercase() })
+     }
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/WebProxy.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/WebProxy.kt
 new file mode 100644
 index 0000000..7086cb0
@@ -1910,13 +2556,15 @@ index 0000000..7086cb0
 +    }
 +}
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/sync/SettingsSync.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/sync/SettingsSync.kt
-index ca5d4da..74bfefd 100644
+index ca5d4da..71fd6b4 100644
 --- a/shared/src/main/kotlin/io/github/aeradawn/riptide/sync/SettingsSync.kt
 +++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/sync/SettingsSync.kt
-@@ -17,6 +17,7 @@ object SettingsSync {
+@@ -16,7 +16,8 @@ object SettingsSync {
+     val local = setOf(
          "storageLimitGb", "listenPort", "wifiOnly", "enableUpnp", "maxConnections", "maxConnectionsPerTorrent",
          "uploadLimitKBps", "downloadLimitKBps", "readaheadMb", "bufferSeconds", "preferFfmpegAudio",
-         "castAudioOffsetMs", "orientation", "passiveSeeding", "showDiagnostics", "verboseLog", "setupDone",
+-        "castAudioOffsetMs", "orientation", "passiveSeeding", "showDiagnostics", "verboseLog", "setupDone",
++        "castAudioOffsetMs", "orientation", "passiveSeeding", "aggressiveSeeding", "pureStream", "showDiagnostics", "verboseLog", "setupDone",
 +        "proxyType", "proxyHost", "proxyPort", "proxyUser", "proxyPassword", "proxyPeers", "proxyWeb",
      )
  
@@ -3257,10 +3905,10 @@ index d21f3ca..4ff833c 100644
 +internal val detailsEdge get() = if (Platform.isDesktop) 32.dp else 20.dp
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt
 new file mode 100644
-index 0000000..66c10cd
+index 0000000..3c4cbf7
 --- /dev/null
 +++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,250 @@
 +package io.github.aeradawn.riptide.ui
 +
 +import io.github.aeradawn.riptide.Settings
@@ -3432,8 +4080,9 @@ index 0000000..66c10cd
 +@Composable
 +internal fun SeedingSettings(d: SettingsDraft) {
 +    var s by d.state
++    if (s.pureStream) Hint("Pure stream mode is on (Settings → Storage): nothing is shared after the player closes.")
 +    Group("After you watch") {
-+        Toggle("Keep seeding", "Finishes the download and keeps uploading in the background. Avoids hit-and-run warnings on private trackers.", s.keepSeeding) { s = s.copy(keepSeeding = it) }
++        Toggle("Keep seeding", "Finishes the episode you watched and keeps uploading in the background. Earlier episodes only share what's already here. Avoids hit-and-run warnings on private trackers.", s.keepSeeding) { s = s.copy(keepSeeding = it) }
 +        Toggle(
 +            "Seed everything cached",
 +            "Keeps sharing every video still on this device from streaming, in the background, with no end. Only what's already downloaded is shared: nothing more is fetched. Uses upload bandwidth and battery.",
@@ -3447,6 +4096,18 @@ index 0000000..66c10cd
 +            Hint("Seeding stops when either target is reached. Private trackers usually ask for a ratio of 1 or a few days.")
 +            Toggle("Delete the download afterwards", "Frees space once seeding is done. It stays in your library.", s.deleteAfterSeeding) { s = s.copy(deleteAfterSeeding = it) }
 +        }
++        Toggle(
++            "Seed private torrents forever",
++            "Private-tracker torrents never stop at the ratio or time above and aren't deleted afterwards. Public ones follow the targets. The storage limit still applies.",
++            s.seedPrivateForever,
++        ) { s = s.copy(seedPrivateForever = it) }
++    }
++    Group("Aggressive seeding") {
++        Toggle(
++            "Aggressive seeding",
++            "Shares everything cached with no end (ignores the targets above), uploads to many more peers at once and lifts the upload speed limit. Uses much more upload bandwidth and battery.",
++            s.aggressiveSeeding,
++        ) { s = s.copy(aggressiveSeeding = it) }
 +    }
 +}
 +
@@ -3872,7 +4533,7 @@ index bb4bc98..c95de37 100644
              ),
              modifier = Modifier
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsScreen.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsScreen.kt
-index d51096d..35ba00e 100644
+index d51096d..ae6e833 100644
 --- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsScreen.kt
 +++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsScreen.kt
 @@ -97,7 +97,7 @@ enum class SettingsSection(val key: String, val title: String) {
@@ -3884,6 +4545,23 @@ index d51096d..35ba00e 100644
          SUBTITLES -> if (s.subtitlesOn) "Subtitles on${s.subtitleLanguage.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}" else "Subtitles off by default"
          STREAMING -> "${s.readaheadMb} MB read-ahead · ${limitLabel(s.downloadLimitKBps)} down${if (s.wifiOnly && !Platform.isDesktop) " · Wi-Fi only" else ""}"
          NETWORK -> listOfNotNull(
+@@ -106,14 +106,14 @@ enum class SettingsSection(val key: String, val title: String) {
+             if (s.listenPort > 0) "port ${s.listenPort}" else "auto port",
+         ).joinToString(" · ")
+         TRANSFERS -> "Downloading and seeding, live"
+-        SEEDING -> if (!s.keepSeeding) "Off" else "Until ${if (s.seedRatio > 0) "ratio ${s.seedRatio}" else "stopped"}${if (s.seedHours > 0) " or ${s.seedHours}h" else ""}"
++        SEEDING -> if (s.pureStream) "Off (pure stream)" else if (s.aggressiveSeeding) "Aggressive" else if (!s.keepSeeding) "Off" else "Until ${if (s.seedRatio > 0) "ratio ${s.seedRatio}" else "stopped"}${if (s.seedHours > 0) " or ${s.seedHours}h" else ""}"
+         LIBRARY -> listOfNotNull(if (s.autoMatch) "Auto-identify" else "Manual", if (s.omdbKey.isNotBlank()) "Rotten Tomatoes on" else null).joinToString(" · ")
+         SEARCH -> io.github.aeradawn.riptide.search.SiteSearch.sites(s.searchSites).count { it.enabled }.let { n -> "$n site${if (n == 1) "" else "s"} on" } +
+             if (s.searchUrl.isNotBlank()) " · + ${if (s.searchBackend == "PROWLARR") "Prowlarr" else "Jackett"}" else ""
+         SYNC -> io.github.aeradawn.riptide.sync.Service.entries
+             .filter { io.github.aeradawn.riptide.sync.SyncManager.isSignedIn(it) }
+             .joinToString(" · ") { it.title }.ifEmpty { "Off · Simkl, Trakt or Google Drive" }
+-        STORAGE -> if (s.storageLimitGb == 0) "No limit" else "${s.storageLimitGb} GB limit"
++        STORAGE -> (if (s.storageLimitGb == 0) "No limit" else "${s.storageLimitGb} GB limit") + if (s.pureStream) " · pure stream" else ""
+         ADVANCED -> if (s.showDiagnostics) "Diagnostics shown" else "Diagnostics hidden"
+     }
+ 
 @@ -157,7 +157,7 @@ fun SettingsHome(onBack: (() -> Unit)?, onOpen: (SettingsSection) -> Unit, botto
                  }
                  Text("Settings", style = MaterialTheme.typography.displaySmall)
@@ -4105,7 +4783,7 @@ index d51096d..35ba00e 100644
      var leave: ((() -> Unit) -> Unit)? = null
      fun request(action: () -> Unit) { leave?.invoke(action) ?: action() }
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt
-index 9cf3ea7..10f8c1a 100644
+index 9cf3ea7..6a96e3a 100644
 --- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt
 +++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt
 @@ -38,8 +38,8 @@ import io.github.aeradawn.riptide.TorrentEngine
@@ -4451,7 +5129,7 @@ index 9cf3ea7..10f8c1a 100644
 -        val rates = listOf(0, 128, 256, 512, 1024, 2048, 5120, 10240, 20480)
 -        Steps("Download limit", rates, s.downloadLimitKBps, { if (it == 0) "Unlimited" else limitLabel(it) }) { s = s.copy(downloadLimitKBps = it) }
 -        Steps("Upload limit", rates, s.uploadLimitKBps, { if (it == 0) "Unlimited" else limitLabel(it) }) { s = s.copy(uploadLimitKBps = it) }
-     }
+-    }
 -    Group("Connections") {
 -        Steps("Total connections", listOf(50, 100, 200, 300, 500, 800), s.maxConnections, { "$it" }) { s = s.copy(maxConnections = it) }
 -        Steps("Per torrent", listOf(20, 40, 80, 150, 300, 0), s.maxConnectionsPerTorrent, { if (it == 0) "Unlimited" else "$it" }) { s = s.copy(maxConnectionsPerTorrent = it) }
@@ -4474,7 +5152,7 @@ index 9cf3ea7..10f8c1a 100644
 -        Toggle("Local peer discovery", "Find peers on your local network.", s.enableLsd && !s.privateOnlyMode, enabled = !s.privateOnlyMode) { s = s.copy(enableLsd = it) }
 -        Toggle("Announce to every tracker", "Contact all of a torrent's trackers instead of the first that works.", s.announceAllTrackers) { s = s.copy(announceAllTrackers = it) }
 -        Toggle("Add open trackers", "Public torrents also ask well-known open trackers for peers (never private ones).", s.addPublicTrackers) { s = s.copy(addPublicTrackers = it) }
--    }
+     }
 -    Group("Connectivity") {
 -        Toggle("UPnP / NAT-PMP", "Ask your router to open the port so peers can reach you.", s.enableUpnp) { s = s.copy(enableUpnp = it) }
 -        Toggle("µTP", "A congestion-friendly protocol; turn off if your network handles it badly.", s.enableUtp) { s = s.copy(enableUtp = it) }
@@ -4548,7 +5226,37 @@ index 9cf3ea7..10f8c1a 100644
          }
      }
  }
-@@ -455,45 +237,6 @@ internal fun StorageSettings(d: SettingsDraft) {
+@@ -385,6 +167,9 @@ internal fun SeedingSettings(d: SettingsDraft) {
+ internal fun LibrarySettings(d: SettingsDraft) {
+     var s by d.state
+     fun openUrl(url: String) = Platform.openUrl(url)
++    // H2: every sitting, by show and episode.
++    Sub(d, "Watch history", "What you watched and when") { WatchHistoryPage() }
++    if (d.sub.value != null) return
+     Group("Duplicates") {
+         Hint("When several torrents have the same episode, the library shows one copy. Removing duplicates keeps season packs and the copies you've watched.")
+         Toggle("Remove duplicates automatically", "When a torrent you add has episodes the library already has.", s.autoRemoveDuplicates) { s = s.copy(autoRemoveDuplicates = it) }
+@@ -438,7 +223,18 @@ internal fun StorageSettings(d: SettingsDraft) {
+     }
+     Group("Download size limit") {
+         Steps("Limit", listOf(0, 2, 5, 10, 20, 30, 50, 75, 100, 200, 500), s.storageLimitGb, { if (it == 0) "No limit" else "$it GB" }) { s = s.copy(storageLimitGb = it) }
+-        Hint("When full, the least recently watched downloads are deleted. They stay in your library and download again when played.")
++        Hint("When full, the least recently watched videos are deleted (with Keep downloads on, only what you streamed; your downloads stay). They stay in your library and download again when played.")
++    }
++    Group("Pure stream mode") {
++        Toggle(
++            "Pure stream mode",
++            "Nothing is kept: what you watch is deleted when the player closes, and nothing is shared afterwards. Your downloads (Download buttons) still stay. Preparing ahead is off.",
++            s.pureStream,
++        ) { s = s.copy(pureStream = it) }
++        if (s.pureStream) Hint(
++            "Private trackers: leaving without seeding counts as hit-and-run and can get your account warned or banned." +
++                if (s.seedPrivateForever) " Private torrents are kept and seeded (Seeding → Seed private torrents forever)." else " Turn on Seeding → Seed private torrents forever to keep seeding those.",
++        )
+     }
+     Group("Downloads") {
+         // Walking the downloads folder can take a while: off the UI thread.
+@@ -455,45 +251,6 @@ internal fun StorageSettings(d: SettingsDraft) {
      }
  }
  
@@ -4594,7 +5302,7 @@ index 9cf3ea7..10f8c1a 100644
  @Composable
  internal fun AdvancedSettings(d: SettingsDraft) {
      var s by d.state
-@@ -502,7 +245,7 @@ internal fun AdvancedSettings(d: SettingsDraft) {
+@@ -502,7 +259,7 @@ internal fun AdvancedSettings(d: SettingsDraft) {
      val onDiagnostics = d.onDiagnostics
      Group("Troubleshooting") {
          Toggle("Show diagnostics", "Adds a diagnostics button to the library.", s.showDiagnostics) { s = s.copy(showDiagnostics = it) }
@@ -4685,6 +5393,258 @@ index 0000000..70dde96
 +            else TextButton(onClick = onDismiss) { Text("Cancel", color = Palette.TextDim) }
 +        },
 +    )
++}
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/StorageScreen.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/StorageScreen.kt
+index 8dbe167..444b070 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/StorageScreen.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/StorageScreen.kt
+@@ -41,7 +41,9 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
++import io.github.aeradawn.riptide.DownloadPins
+ import io.github.aeradawn.riptide.Library
++import io.github.aeradawn.riptide.VideoEntity
+ import io.github.aeradawn.riptide.Settings
+ import io.github.aeradawn.riptide.TorrentEngine
+ import io.github.aeradawn.riptide.formatBytes
+@@ -58,18 +60,37 @@ fun StorageScreen(onBack: () -> Unit) {
+     var refresh by remember { mutableIntStateOf(0) }
+     var lifetime by remember { mutableStateOf(Triple(LifetimeStats.downloaded, LifetimeStats.uploaded, LifetimeStats.ratio)) }
+     var confirm by remember { mutableStateOf<Pair<String, String>?>(null) } // hash/"ALL" to label
+-    LaunchedEffect(refresh) {
++    // T4: your downloads ("hash:index" → bytes here), apart from the viewing cache.
++    var downloads by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
++    // How far each download is (null when its torrent isn't loaded): files are full size on disk from the start.
++    var progress by remember { mutableStateOf<Map<String, Float?>>(emptyMap()) }
++    var confirmRemove by remember { mutableStateOf<VideoEntity?>(null) }
++    val pinsVersion by DownloadPins.version.collectAsState()
++    val videos by Library.videos.collectAsState()
++    val media by Library.media.collectAsState()
++    LaunchedEffect(refresh, pinsVersion) {
+         while (true) {
+             usage = withContext(Dispatchers.IO) { TorrentEngine.diskUsage() }
++            downloads = withContext(Dispatchers.IO) {
++                DownloadPins.all().associateWith { k -> k.substringAfter(':').toIntOrNull()?.let { TorrentEngine.fileBytes(k.substringBefore(':'), it) } ?: 0L }
++            }
++            progress = withContext(Dispatchers.IO) {
++                downloads.keys.associateWith { k -> k.substringAfter(':').toIntOrNull()?.let { TorrentEngine.fileProgress(k.substringBefore(':'), it) } }
++            }
+             lifetime = Triple(LifetimeStats.downloaded, LifetimeStats.uploaded, LifetimeStats.ratio)
+             delay(3000)
+         }
+     }
+     val names = torrents.associate { it.infoHash to it.name }
+     val total = usage.values.sum()
++    val downloadTotal = downloads.values.sum().coerceAtMost(total)
++    val cacheTotal = total - downloadTotal
++    val keepDownloads = Settings.current.keepDownloads
++    // With "Keep downloads" on, only the viewing cache counts against the limit.
++    val counted = if (keepDownloads) cacheTotal else total
+     val limit = Settings.current.storageLimitBytes
+     val fraction by animateFloatAsState(
+-        if (limit > 0) (total.toFloat() / limit).coerceIn(0f, 1f) else 0f,
++        if (limit > 0) (counted.toFloat() / limit).coerceIn(0f, 1f) else 0f,
+         spring(dampingRatio = 0.7f, stiffness = 192f),
+         label = "usage",
+     )
+@@ -92,9 +113,13 @@ fun StorageScreen(onBack: () -> Unit) {
+                 Panel {
+                     Text(formatBytes(total), style = MaterialTheme.typography.displaySmall)
+                     Text(
+-                        if (limit > 0) "used of your ${formatBytes(limit)} limit" else "used · no limit set (Settings → Storage)",
++                        if (limit > 0) "used · ${if (keepDownloads) "viewing cache: " else ""}${formatBytes(counted)} of your ${formatBytes(limit)} limit" else "used · no limit set (Settings → Storage)",
+                         color = Palette.TextDim,
+                     )
++                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
++                        LifetimeFigure("Your downloads", formatBytes(downloadTotal), Palette.Amber)
++                        LifetimeFigure("Viewing cache", formatBytes(cacheTotal), Palette.Sky)
++                    }
+                     if (limit > 0) {
+                         Box(Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).background(Palette.Haze)) {
+                             Box(Modifier.fillMaxWidth(fraction).height(12.dp).clip(CircleShape).background(BrandGradientH))
+@@ -127,6 +152,30 @@ fun StorageScreen(onBack: () -> Unit) {
+             }
+             item { Text("Nothing downloaded yet.", color = Palette.TextDim, modifier = Modifier.padding(8.dp)) }
+             }
++            if (downloads.isNotEmpty()) {
++                item { SectionCaption("Your downloads") }
++                val byKey = videos.associateBy { "${it.infoHash}:${it.fileIndex}" }
++                val titles = media.orEmpty().associate { it.id to it.title }
++                val rows = downloads.entries.mapNotNull { (k, b) -> byKey[k]?.let { it to b } }
++                    .sortedWith(compareBy({ titles[it.first.mediaId].orEmpty() }, { it.first.season ?: 0 }, { it.first.episode ?: 0 }))
++                itemsIndexed(rows, key = { _, r -> "dl:${r.first.infoHash}:${r.first.fileIndex}" }) { i, (v, bytes) ->
++                    Row(
++                        Modifier.fillMaxWidth().animateItem().entrance(i).clip(RoundedCornerShape(r(16))).background(Palette.Night).padding(14.dp),
++                        verticalAlignment = Alignment.CenterVertically,
++                    ) {
++                        Column(Modifier.weight(1f)) {
++                            Text(titles[v.mediaId] ?: v.fileName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
++                            Text(
++                                (if (v.season != null || v.episode != null) "${v.label} · " else "") +
++                                    formatBytes(bytes) + (progress["${v.infoHash}:${v.fileIndex}"]?.takeIf { it < 0.999f }?.let { " · downloading, ${(it * 100).toInt()}%" } ?: ""),
++                                style = MaterialTheme.typography.labelMedium, color = Palette.Amber,
++                            )
++                        }
++                        CircleIconButton(Icons.Rounded.Delete, "Remove download") { confirmRemove = v }
++                    }
++                }
++                item { SectionCaption("By torrent (downloads and cache)") }
++            }
+             itemsIndexed(usage.entries.sortedByDescending { it.value }.toList(), key = { _, e -> e.key }) { i, (hash, bytes) ->
+                 val name = names[hash] ?: "Older download (${hash.take(12)})"
+                 Row(
+@@ -149,6 +198,22 @@ fun StorageScreen(onBack: () -> Unit) {
+         }
+     }
+ 
++    confirmRemove?.let { v ->
++        AlertDialog(
++            onDismissRequest = { confirmRemove = null },
++            containerColor = Palette.Dusk,
++            title = { Text("Remove this download?") },
++            text = { Text("${v.label} is deleted from this ${io.github.aeradawn.riptide.Platform.deviceName} and no longer kept. It stays in your library and streams when you play it.") },
++            confirmButton = {
++                TextButton(onClick = {
++                    confirmRemove = null
++                    scope.launch { TorrentEngine.removeDownload(v); refresh++ }
++                }) { Text("Remove", color = Palette.Coral) }
++            },
++            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } },
++        )
++    }
++
+     confirm?.let { (target, label) ->
+         AlertDialog(
+             onDismissRequest = { confirm = null },
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/TransfersPage.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/TransfersPage.kt
+index ff59160..70ad8b0 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/TransfersPage.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/TransfersPage.kt
+@@ -102,7 +102,7 @@ fun TransfersPage() {
+                         )
+                     }
+                     if (t.files.size > 12) Text("and ${t.files.size - 12} more", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
+-                    Text("Uploaded ${formatBytes(t.uploaded)}", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
++                    Text("Uploaded ${formatBytes(t.uploaded)} · ${t.sourceLabel}", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+                 }
+             }
+         }
+@@ -146,6 +146,7 @@ private fun TransferCard(t: Transfers.Transfer, onPause: () -> Unit, onResume: (
+                     ).joinToString(" · "),
+                     style = MaterialTheme.typography.bodySmall, color = stateColor(t),
+                 )
++                Text(t.sourceLabel, style = MaterialTheme.typography.labelSmall, color = if (t.isPrivate) Palette.Amber else Palette.TextFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+             }
+             CircleIconButton(if (t.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (t.paused) "Resume" else "Pause") { if (t.paused) onResume() else onPause() }
+             Spacer(Modifier.width(8.dp))
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/WatchHistoryPage.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/WatchHistoryPage.kt
+new file mode 100644
+index 0000000..c594b92
+--- /dev/null
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/WatchHistoryPage.kt
+@@ -0,0 +1,102 @@
++package io.github.aeradawn.riptide.ui
++
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.rounded.Delete
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import io.github.aeradawn.riptide.PlayLog
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
++
++/**
++ * H2: Settings → Library → Watch history. Shows (most recently watched first) → episodes →
++ * each sitting: the date, the clock times, and from where to where in the video.
++ */
++@Composable
++internal fun WatchHistoryPage() {
++    val version by PlayLog.version.collectAsState()
++    val all = remember(version) { PlayLog.all() }
++    var open by remember { mutableStateOf<String?>(null) }
++    var confirmClear by remember { mutableStateOf(false) }
++
++    if (all.isEmpty()) {
++        Group("Watch history") { Hint("Nothing yet. Every time you watch something, when and how far is noted here.") }
++        return
++    }
++    // Newest first, so the first sitting of each title decides its order.
++    val titles = all.groupBy { it.titleKey }
++    Group("Watch history") {
++        Hint("${all.size} sitting${if (all.size == 1) "" else "s"} across ${titles.size} title${if (titles.size == 1) "" else "s"}. Tap a title for its episodes.")
++        GhostButton("Clear watch history", Icons.Rounded.Delete, Modifier.fillMaxWidth()) { confirmClear = true }
++    }
++    for ((key, sittings) in titles) {
++        val first = sittings.first()
++        val expanded = open == key
++        Group(first.title) {
++            Row(
++                Modifier.fillMaxWidth().clickable { open = if (expanded) null else key }.padding(vertical = 6.dp),
++                verticalAlignment = Alignment.CenterVertically,
++            ) {
++                Text(
++                    "${sittings.size} sitting${if (sittings.size == 1) "" else "s"} · last ${day(first.endedAt)}",
++                    style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.weight(1f),
++                )
++                Text(if (expanded) "Hide" else "Show", style = MaterialTheme.typography.labelLarge, color = Palette.Sky)
++            }
++            if (expanded) {
++                // Episodes in order; a film (no episode) is one group.
++                val episodes = sittings.groupBy { (it.season ?: 0) to (it.episode ?: -1) }.toSortedMap(compareBy<Pair<Int, Int>>({ it.first }, { it.second }))
++                for ((se, list) in episodes) {
++                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
++                        val e = list.first()
++                        val head = if (se.second >= 0) "S${se.first} · E${se.second}" + (e.label.takeIf { it.isNotBlank() && !it.contains('.') }?.let { " — $it" } ?: "") else e.label
++                        Text(head, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
++                        for (s in list) {
++                            Text(
++                                "${day(s.startedAt)}, ${clock(s.startedAt)}–${clock(s.endedAt)} · ${pos(s.fromMs)} → ${pos(s.toMs)} of ${pos(s.durationMs)}",
++                                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
++                            )
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    if (confirmClear) AlertDialog(
++        onDismissRequest = { confirmClear = false },
++        containerColor = Palette.Dusk,
++        title = { Text("Clear watch history?") },
++        text = { Text("Every sitting noted here is forgotten. Watched marks and where you stopped stay.") },
++        confirmButton = { TextButton(onClick = { confirmClear = false; PlayLog.clear() }) { Text("Clear", color = Palette.Coral) } },
++        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
++    )
++}
++
++private fun day(t: Long) = SimpleDateFormat("EEE d MMM yyyy", Locale.getDefault()).format(Date(t))
++private fun clock(t: Long) = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t))
++
++/** 1:02:03 or 42:10. */
++private fun pos(ms: Long): String {
++    val s = ms / 1000
++    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 +}
 diff --git a/shared/src/test/kotlin/io/github/aeradawn/riptide/ShowPrefsTest.kt b/shared/src/test/kotlin/io/github/aeradawn/riptide/ShowPrefsTest.kt
 new file mode 100644

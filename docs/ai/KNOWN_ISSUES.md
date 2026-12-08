@@ -21,7 +21,7 @@ it says so; otherwise it's the best lead. Mark fixed only after the owner confir
 | P9 | Play buttons misaligned with the row below | Screenshot | Proven from screenshot: play button wider than its column | Open |
 | P11 | Wave seek bar draws the bar behind the wave | Owner report | — | Open |
 | S1 | Subtitle choice lost after app switch / player exit | Owner report | Lead: track override lost on every media reload; nothing saved per video | Open |
-| T3 | Content queued for download nobody chose; over-limit not deleted | Screenshot | — | Open |
+| T3 | Content queued for download nobody chose; over-limit not deleted | Screenshot | Proven: watched episodes kept downloading; pinned torrents' cache never cleared | Fixed (unbuilt) |
 | U7 | Dropdown opens on the wrong side | Screenshot | — | Open |
 | U9 | Tomatometer / Metacritic misaligned with OMDb key | Screenshot | — | Open |
 

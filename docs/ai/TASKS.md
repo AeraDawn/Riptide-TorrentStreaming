@@ -58,17 +58,17 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 | # | Item | Status | Notes |
 |---|---|---|---|
 | H1 | Keep watched marks and stop points when all torrents for a title are removed | built, test | New `WatchHistory.kt` (JSON file): saved on every removal, put back when the episode/film is added again; missing-episode rows show "Watched" / "Stopped at". |
-| H2 | Watch history viewer (shows → episodes → dates, from/to times) | todo | Needs a play log (start/stop positions per session); H1 only keeps the last state. |
+| H2 | Watch history viewer (shows → episodes → dates, from/to times) | ready | `PlayLog.kt` (`play-log.json`, fed by `Library.saveProgress`, sittings merged within 10 min); viewer `ui/WatchHistoryPage.kt` in Settings → Library → Watch history. |
 | H3 | Watch profiles (my watch-through vs. a shared one) | research | Write-up only. |
 
 ## Torrents and storage
 | # | Item | Status | Notes |
 |---|---|---|---|
-| T1 | Aggressive seeding setting | todo | `keepSeeding`, `passiveSeeding` exist. |
-| T2 | Show each torrent's source in Transfers; option to permanently seed only private-tracker torrents | todo | `ui/TransfersPage.kt`. |
-| T3 | Storage maximum: anything over the max that isn't downloaded should be deleted; things queued for download that nobody chose (screenshot) | todo | `storageLimitGb` in Settings; cleanup is `TorrentEngine.enforceStorageLimit`. |
-| T4 | Storage screen: separate total for explicit downloads vs. viewing cache; list to view/remove downloads | todo | `ui/StorageScreen.kt`, `DownloadPins.kt`. |
-| T5 | Pure stream mode (no storage, delete after viewing, private-tracker warning, off by default) | todo | |
+| T1 | Aggressive seeding setting | ready | `aggressiveSeeding`: shares all cached (`AppSettings.sharesCache`), no ratio/time stop, 60 unchoke slots, no upload cap (`toSettingsPack`). |
+| T2 | Show each torrent's source in Transfers; option to permanently seed only private-tracker torrents | ready | Tracker host + Private/Public (`TorrentEngine.sourceOf`, `isPrivateHash`). `seedPrivateForever`: private torrents never stop/delete (SeedService, both). |
+| T3 | Storage maximum: anything over the max that isn't downloaded should be deleted; things queued for download that nobody chose (screenshot) | ready | Cause: every opened episode kept downloading (LOW in `startStream`, DEFAULT in `restoreSaved`/`prepareFile`/`downloadFiles`). Now `backgroundWanted`: pins + last episode (`TorrentStore.lastFile`, Keep seeding). Limit trims non-pinned files of pinned torrents (`dropFiles`). |
+| T4 | Storage screen: separate total for explicit downloads vs. viewing cache; list to view/remove downloads | ready | Totals + "Your downloads" list; remove = `TorrentEngine.removeDownload`. |
+| T5 | Pure stream mode (no storage, delete after viewing, private-tracker warning, off by default) | ready | `pureStream` (Settings → Storage). `TorrentEngine.afterViewing` on player close (both); no restore/prepare/warm-up/sharing; private kept with `seedPrivateForever`. |
 
 ## Settings and UI
 | # | Item | Status | Notes |
