@@ -25,5 +25,6 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Groups 1–5 are built. Fix CI errors if any (see `CURRENT_TASK.md`), handle the owner's test results, then review the
-research items (R1–R5) with the owner. W1 player preview is parked until the owner brings it up.
+A wip patch (`docs/ai/wip/anime-a4-a5.patch`: A4, A5, U9, U10) waits for "build": apply it with `git apply` first.
+Then the next group in `CURRENT_TASK.md`: R5 background options (research, show the owner), then R1 Android
+and R3. If the owner pastes CI `e:` lines from beta 57a4393, fix those first.

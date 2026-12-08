@@ -7,13 +7,15 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 
 - 214 `shared/beta:selftest/PretendTv.kt` — The self-test's pretend TV: a minimal AirPlay video receiver on this device. The app casts to
 - 625 `shared/beta:selftest/SelfTest.kt` — The beta's self-test (Settings → Advanced, beta builds only): plays two public-domain films
+- 54 `shared/AnimeOrder.kt` — Anime packs numbered without the specials the listing counts (crossovers): such a pack's
+- 129 `shared/AnimeStills.kt` — Episode pictures for anime from Kitsu (public, no key). Cinemeta's come from metahub, which
 - 141 `shared/Backup.kt` — Backup to a single file: the library's torrents (with any manual matches), settings, and
 - 122 `shared/Credits.kt` — When the end credits start, from TheIntroDB (theintrodb.org): a free, community-built
 - 64 `shared/DownloadPins.kt` — Videos you chose to download (an episode, a season, a show or a film), as "hash:fileIndex".
 - 98 `shared/Duplicates.kt` — The same episode (or film) added more than once, from different torrents.
-- 97 `shared/EpisodeGuide.kt` — Every episode a show has (or will have), from its IMDb listing: so a show's page can show
+- 103 `shared/EpisodeGuide.kt` — Every episode a show has (or will have), from its IMDb listing: so a show's page can show
 - 31 `shared/Favorites.kt` — Favourite shows, films and anime: shown in their own row at the top of the Shows, Movies and
-- 589 `shared/Library.kt` — The library: torrents grouped into movies and shows, with metadata and watch progress. 
+- 594 `shared/Library.kt` — The library: torrents grouped into movies and shows, with metadata and watch progress. 
 - 63 `shared/LifetimeStats.kt` — All-time totals of data downloaded and uploaded (across app restarts), for the
 - 96 `shared/LoadedTorrent.kt` — A parsed torrent plus its original .torrent bytes (saved for seeding after restarts)
 - 20 `shared/LocalSeal.kt` — Encrypts small private files kept on this device, with a key the system holds for the app:
@@ -63,14 +65,14 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 150 `shared/sync/Trakt.kt` — Trakt (trakt.tv). Signs in with a code entered at trakt.tv/activate. 
 - 230 `shared/ui/AddSheet.kt` — A title added by name: its page starts looking for torrents as soon as it opens. 
 - 590 `shared/ui/Backdrops.kt` — Vaporwave: a striped sun sinking behind a scrolling perspective grid. 
-- 134 `shared/ui/Buttons.kt` — The player's round buttons each sit in a slot this wide, so a row beside the seek bar
+- 135 `shared/ui/Buttons.kt` — The player's round buttons each sit in a slot this wide, so a row beside the seek bar
 - 67 `shared/ui/CombinedLibrary.kt` — The Library tab (Settings → Library → "One Library button"): shows, movies and anime as three
 - 276 `shared/ui/Components.kt` — Which library grid a poster was opened from. Only that grid's posters share keys with the
-- 641 `shared/ui/DetailsParts.kt` — Episodes as a list, or two columns when the window is wide. 
-- 656 `shared/ui/DetailsScreen.kt` — The video the big Play button plays: in-progress first, then the next unwatched episode. 
+- 643 `shared/ui/DetailsParts.kt` — Episodes as a list, or two columns when the window is wide. 
+- 669 `shared/ui/DetailsScreen.kt` — The video the big Play button plays: in-progress first, then the next unwatched episode. 
 - 151 `shared/ui/DiagnosticsScreen.kt` — Live view of what libtorrent is doing, with a Copy button for sharing. 
 - 126 `shared/ui/DownloadUi.kt` — Download state of a group of videos: none kept, downloading (with progress), or all downloaded. 
-- 222 `shared/ui/FirstRunSetup.kt` — First-run setup, shown over the app until it's finished or skipped: Google Drive sync, torrent
+- 223 `shared/ui/FirstRunSetup.kt` — First-run setup, shown over the app until it's finished or skipped: Google Drive sync, torrent
 - 168 `shared/ui/LaunchIntro.kt` — Plays once per launch. 
 - 918 `shared/ui/LibraryScreen.kt` — The same library page, focused differently for each bottom tab. 
 - 53 `shared/ui/Licenses.kt` — Third-party software in the app, with licences (kept in step with THIRD_PARTY_NOTICES.md). 

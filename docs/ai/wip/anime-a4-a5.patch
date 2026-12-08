@@ -1,0 +1,640 @@
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/AnimeOrder.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/AnimeOrder.kt
+new file mode 100644
+index 0000000..96c5b87
+--- /dev/null
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/AnimeOrder.kt
+@@ -0,0 +1,54 @@
++package io.github.aeradawn.riptide
++
++/**
++ * Anime packs numbered without the specials the listing counts (crossovers): such a pack's
++ * "493" is the listing's 494. Told only from episode titles in the file names, so a pack
++ * numbered the listing's way, or one without titles, is left alone.
++ */
++object AnimeOrder {
++
++    /** A pack's offsets: from straight-through number [from] on, add [by]. */
++    data class Step(val from: Int, val by: Int)
++
++    private const val MAX_SHIFT = 5
++    private const val MIN_TITLE = 10 // normalized; shorter titles ("Episode 5") prove nothing
++
++    /** Per torrent (info hash), its steps; only packs with a real shift are returned. */
++    fun shifts(videos: List<VideoEntity>, titles: List<String>): Map<String, List<Step>> {
++        val norm = titles.map { NameParser.normalize(it) }
++        val out = HashMap<String, List<Step>>()
++        for ((hash, pack) in videos.groupBy { it.infoHash }) {
++            if (pack.size < 10) continue
++            // (file's own number, shift its title shows), in order.
++            val seen = pack.mapNotNull { v ->
++                val n = raw(v) ?: return@mapNotNull null
++                val name = NameParser.normalize(v.fileName)
++                (0..MAX_SHIFT).firstOrNull { k -> norm.getOrNull(n - 1 + k)?.takeIf { it.length >= MIN_TITLE }?.let { name.contains(it) } == true }
++                    ?.let { n to it }
++            }.sortedBy { it.first }
++            if (seen.size < 5) continue
++            // A new shift counts once two files in a row agree (one wrong listing title doesn't move it).
++            val steps = ArrayList<Step>()
++            var cur = 0
++            for (i in seen.indices) {
++                val (n, k) = seen[i]
++                if (k != cur && seen.getOrNull(i + 1)?.second == k) { steps += Step(n, k); cur = k }
++            }
++            if (steps.isNotEmpty()) out[hash] = steps
++        }
++        return out
++    }
++
++    /** The listing's straight-through number for [v] in a pack with [steps], or null. */
++    fun shifted(steps: List<Step>, v: VideoEntity): Int? {
++        val n = raw(v) ?: return null
++        return n + (steps.lastOrNull { it.from <= n }?.by ?: 0)
++    }
++
++    /** The number in the file's name, when it's counted straight through (no season, or season 1). */
++    private fun raw(v: VideoEntity): Int? {
++        val p = NameParser.parse(v.path)
++        if (p.season != null && p.season != 1) return null
++        return p.episode
++    }
++}
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/AnimeStills.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/AnimeStills.kt
+new file mode 100644
+index 0000000..5531093
+--- /dev/null
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/AnimeStills.kt
+@@ -0,0 +1,129 @@
++package io.github.aeradawn.riptide
++
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.async
++import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
++import org.json.JSONObject
++import java.io.File
++import java.net.HttpURLConnection
++import java.net.URL
++import java.net.URLEncoder
++import java.util.concurrent.ConcurrentHashMap
++
++/**
++ * Episode pictures for anime from Kitsu (public, no key). Cinemeta's come from metahub, which
++ * serves one stock picture for every episode it has none for: most of a long anime (One Piece).
++ * Kitsu numbers anime episodes straight through, so pictures are keyed by that number.
++ * Kept on disk per show; fetched again after [KEEP_MS] so airing shows get new episodes.
++ */
++object AnimeStills {
++
++    // kitsu.io moved to kitsu.app; HttpURLConnection won't follow a redirect to another host.
++    private val HOSTS = listOf("https://kitsu.app/api/edge", "https://kitsu.io/api/edge")
++    private const val PAGE = 20 // Kitsu's largest page for episodes
++    private const val KEEP_MS = 3 * 24 * 60 * 60 * 1000L
++    private val dir get() = File(Platform.dataDir, "anime-stills")
++    private val memory = ConcurrentHashMap<String, Pair<Long, Map<Int, String>>>()
++    private val locks = ConcurrentHashMap<String, Mutex>()
++
++    /** Picture per straight-through episode number, or empty when Kitsu has none or can't be reached. */
++    suspend fun forShow(imdbId: String, title: String, year: Int?): Map<Int, String> =
++        locks.getOrPut(imdbId) { Mutex() }.withLock {
++            val now = System.currentTimeMillis()
++            val known = memory[imdbId] ?: load(imdbId)?.also { memory[imdbId] = it }
++            if (known != null && now - known.first < KEEP_MS) return@withLock known.second
++            // A slow or failed fetch never holds up the page for long; old pictures stay.
++            val fresh = withTimeoutOrNull(30_000) { runCatching { fetch(title, year) }.getOrNull() }
++            if (fresh == null) return@withLock known?.second.orEmpty()
++            memory[imdbId] = now to fresh
++            save(imdbId, now, fresh)
++            fresh
++        }
++
++    private suspend fun fetch(title: String, year: Int?): Map<Int, String> = withContext(Dispatchers.IO) {
++        val (base, id) = find(title, year) ?: return@withContext emptyMap()
++        val first = JSONObject(get("$base/anime/$id/episodes?page[limit]=$PAGE&page[offset]=0&sort=number"))
++        val total = first.optJSONObject("meta")?.optInt("count") ?: 0
++        val out = HashMap<Int, String>()
++        fun take(page: JSONObject) {
++            val data = page.optJSONArray("data") ?: return
++            for (i in 0 until data.length()) {
++                val a = data.optJSONObject(i)?.optJSONObject("attributes") ?: continue
++                val n = a.optInt("number", -1).takeIf { it > 0 } ?: continue
++                val pic = a.optJSONObject("thumbnail")?.let { it.str("original") ?: it.str("large") } ?: continue
++                out[n] = pic
++            }
++        }
++        take(first)
++        // The rest in a few parallel batches (One Piece: ~60 pages).
++        (PAGE until total step PAGE).chunked(6).forEach { batch ->
++            coroutineScope {
++                batch.map { off -> async { runCatching { JSONObject(get("$base/anime/$id/episodes?page[limit]=$PAGE&page[offset]=$off&sort=number")) }.getOrNull() } }
++                    .awaitAll().filterNotNull().forEach { take(it) }
++            }
++        }
++        out
++    }
++
++    /** Kitsu's id for the anime that's really [title]: one of its names matches, year within one. */
++    private fun find(title: String, year: Int?): Pair<String, String>? {
++        val want = NameParser.normalize(title)
++        for (base in HOSTS) {
++            val body = runCatching { get("$base/anime?filter[text]=${encode(title)}&page[limit]=10") }.getOrNull() ?: continue
++            val data = JSONObject(body).optJSONArray("data") ?: return null
++            val hits = (0 until data.length()).mapNotNull { data.optJSONObject(it) }.filter { d ->
++                val a = d.optJSONObject("attributes") ?: return@filter false
++                val names = buildList {
++                    a.str("canonicalTitle")?.let(::add)
++                    a.optJSONObject("titles")?.let { t -> t.keys().forEach { k -> t.str(k)?.let(::add) } }
++                    a.optJSONArray("abbreviatedTitles")?.let { s -> for (i in 0 until s.length()) s.optString(i).takeIf { it.isNotBlank() }?.let(::add) }
++                }
++                val y = a.str("startDate")?.take(4)?.toIntOrNull()
++                names.any { NameParser.normalize(it) == want } && (year == null || y == null || kotlin.math.abs(y - year) <= 1)
++            }
++            // The TV series over a film or special of the same name.
++            val pick = hits.firstOrNull { it.optJSONObject("attributes")?.str("subtype") == "TV" } ?: hits.firstOrNull()
++            return pick?.optString("id")?.takeIf { it.isNotBlank() }?.let { base to it }
++        }
++        return null
++    }
++
++    private fun get(url: String): String {
++        val c = URL(url).openConnection() as HttpURLConnection
++        try {
++            c.connectTimeout = 10_000
++            c.readTimeout = 15_000
++            c.setRequestProperty("Accept", "application/vnd.api+json")
++            if (c.responseCode !in 200..299) throw java.io.IOException("Kitsu HTTP ${c.responseCode}")
++            return c.inputStream.bufferedReader().readText()
++        } finally {
++            c.disconnect()
++        }
++    }
++
++    private fun file(imdbId: String) = File(dir, "$imdbId.json")
++
++    private fun load(imdbId: String): Pair<Long, Map<Int, String>>? = runCatching {
++        val j = JSONObject(SafeFiles.readable(file(imdbId))?.readText() ?: return null)
++        val p = j.getJSONObject("pictures")
++        j.getLong("at") to p.keys().asSequence().associate { it.toInt() to p.getString(it) }
++    }.getOrNull()
++
++    private fun save(imdbId: String, at: Long, pics: Map<Int, String>) {
++        runCatching {
++            dir.mkdirs()
++            val p = JSONObject().apply { pics.forEach { (n, u) -> put(n.toString(), u) } }
++            SafeFiles.write(file(imdbId), JSONObject().put("at", at).put("pictures", p).toString())
++        }
++    }
++
++    private fun JSONObject.str(key: String): String? =
++        if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() && it != "null" }
++
++    private fun encode(v: String) = URLEncoder.encode(v, "UTF-8").replace("+", "%20")
++}
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/EpisodeGuide.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/EpisodeGuide.kt
+index 1d2093f..02f5c28 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/EpisodeGuide.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/EpisodeGuide.kt
+@@ -47,6 +47,12 @@ object EpisodeGuide {
+                 Entry(e.season, e.episode, e.title, e.overview, e.stillUrl,
+                     e.released?.take(10)?.let { d -> runCatching { iso.get()!!.parse(d)?.time }.getOrNull() }, i + 1)
+             }
++            .let { l ->
++                // Anime: Kitsu's pictures first; metahub's are mostly one stock picture (A4).
++                if (!m.anime) return@let l
++                val pics = AnimeStills.forShow(id, m.title, m.year)
++                if (pics.isEmpty()) l else l.map { e -> pics[e.absolute]?.let { e.copy(stillUrl = it) } ?: e }
++            }
+         cache[id] = System.currentTimeMillis() to list
+         if (m.anime) rememberSizes(id, list)
+         return list
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/Library.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/Library.kt
+index 48e21a5..64224f9 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/Library.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/Library.kt
+@@ -283,11 +283,16 @@ object Library {
+         // the show's first season doesn't have is counted through the seasons in order instead.
+         val inOrder = episodes.filter { it.season > 0 }.sortedWith(compareBy({ it.season }, { it.episode }))
+         val byKey = episodes.associateBy { it.season to it.episode }
++        val videos = dao.videosForNow(mediaId).filter { it.episode != null }
++        val shifts = if (dao.mediaNow(mediaId)?.anime == true) AnimeOrder.shifts(videos, inOrder.map { it.title }) else emptyMap()
+         libraryBatch {
+-            dao.videosForNow(mediaId).filter { it.episode != null }.forEach { v0 ->
++            videos.forEach { v0 ->
+                 var v = v0
+                 val season = v.season ?: 1
+-                if (season == 1 && (1 to v.episode!!) !in byKey) {
++                val shifted = shifts[v.infoHash]?.let { AnimeOrder.shifted(it, v) }
++                if (shifted != null) {
++                    inOrder.getOrNull(shifted - 1)?.let { e -> v = v.copy(season = e.season, episode = e.episode) }
++                } else if (season == 1 && (1 to v.episode!!) !in byKey) {
+                     inOrder.getOrNull(v.episode!! - 1)?.let { e -> v = v.copy(season = e.season, episode = e.episode) }
+                 }
+                 byKey[(v.season ?: 1) to v.episode!!]?.let { e ->
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsParts.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsParts.kt
+index 43b8026..2b97b2d 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsParts.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsParts.kt
+@@ -586,6 +586,8 @@ internal fun MissingEpisodeRow(
+     e: io.github.aeradawn.riptide.EpisodeGuide.Entry,
+     m: MediaEntity,
+     modifier: Modifier = Modifier,
++    /** Inside a pack's range but not in it: usually a special (crossover) batches leave out. */
++    skipped: Boolean = false,
+     selecting: Boolean = false,
+     selected: Boolean = false,
+     onLongClick: (() -> Unit)? = null,
+@@ -624,7 +626,7 @@ internal fun MissingEpisodeRow(
+                 else io.github.aeradawn.riptide.WatchHistory.mark(m, e.season, e.episode)?.let { k ->
+                     // Watched before its torrent was removed: kept for when it's added again.
+                     if (k.watched) "Watched · not in your torrents" else "Stopped at ${formatDuration(k.positionMs)} · not in your torrents"
+-                } ?: ("Not in your torrents" + (e.airDate?.let { " · aired $it" } ?: "")),
++                } ?: ((if (skipped) "Special · not in your pack" else "Not in your torrents") + (e.airDate?.let { " · aired $it" } ?: "")),
+                 style = MaterialTheme.typography.bodySmall,
+                 color = if (e.aired) Palette.TextFaint else Palette.Amber,
+             )
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt
+index 4ff833c..440610f 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt
+@@ -172,6 +172,16 @@ fun DetailsScreen(
+         val have = episodes.map { (it.season ?: 1) to it.episode }.toSet()
+         guide.filter { (it.season to it.episode) !in have }
+     }
++    // Anime: an episode a pack skips in the middle of its range (crossover specials, which
++    // batches often leave out) is shown as skipped, not counted or searched as missing.
++    val skipped = remember(missing, episodes, guide) {
++        if (!m.anime || missing.isEmpty()) return@remember emptySet<String>()
++        val abs = guide.associate { (it.season to it.episode) to it.absolute }
++        val ranges = episodes.groupBy { it.infoHash }.values.filter { it.size >= 10 }
++            .mapNotNull { pack -> pack.mapNotNull { abs[(it.season ?: 1) to it.episode] }.takeIf { it.isNotEmpty() }?.let { it.min()..it.max() } }
++        missing.filter { e -> e.aired && ranges.any { e.absolute in it } }.map { it.key }.toSet()
++    }
++    val gaps = remember(missing, skipped) { missing.filter { it.key !in skipped } }
+     // Anime in groups of episodes (1–50, 51–100…) instead of seasons, when that look is on:
+     // long anime is numbered straight through, and its "seasons" are often arbitrary.
+     val looks = io.github.aeradawn.riptide.Settings.current
+@@ -195,7 +205,9 @@ fun DetailsScreen(
+         g >= UNNUMBERED -> "S${g - UNNUMBERED}"
+         else -> "${(g - 1) * groupSize + 1}–${minOf(g * groupSize, maxAbs)}"
+     }
+-    fun missingIn(s: Int?) = missing.filter { eGroup(it) == s }
++    fun missingIn(s: Int?) = gaps.filter { eGroup(it) == s }
++    /** Rows of a group: missing and skipped episodes. */
++    fun absentIn(s: Int?) = missing.filter { eGroup(it) == s }
+     // Not in the library yet: "Add to library" first; then finding torrents opens a dialog
+     // (choose them yourself, or have Riptide pick; everything missing, some seasons, a range).
+     var addingTitle by remember { mutableStateOf(false) }
+@@ -230,7 +242,7 @@ fun DetailsScreen(
+     /** Torrents for everything missing (a show), or for the film. */
+     fun findAll() {
+         if (preview) { addToLibrary(); return }
+-        if (m.kind == Kind.SHOW && missing.any { it.aired }) { findDialog = true; return }
++        if (m.kind == Kind.SHOW && gaps.any { it.aired }) { findDialog = true; return }
+         else onFind(listOfNotNull(m.title, m.year?.toString()).joinToString(" "))
+     }
+     // Just added by name: start looking for torrents straight away (once its episode list is in).
+@@ -241,11 +253,11 @@ fun DetailsScreen(
+         AddByName.findFor = null
+         findAll()
+     }
+-    fun seasonKeys(sn: Int) = episodes.filter { vGroup(it) == sn }.map { it.key } + missingIn(sn).map { it.key }
++    fun seasonKeys(sn: Int) = episodes.filter { vGroup(it) == sn }.map { it.key } + absentIn(sn).map { it.key }
+     val seasons = (episodes.mapNotNull { vGroup(it) } + missing.mapNotNull { eGroup(it) }).distinct().sorted()
+     /** One season's episodes, the ones you have and the missing ones, in order. */
+     fun seasonItems(sn: Int?): List<Any> =
+-        (episodes.filter { vGroup(it) == sn } + missingIn(sn)).sortedBy {
++        (episodes.filter { vGroup(it) == sn } + absentIn(sn)).sortedBy {
+             if (it is VideoEntity) (if (grouped) absoluteOf(it.season, it.episode) else null) ?: it.episode ?: 0
+             else (it as io.github.aeradawn.riptide.EpisodeGuide.Entry).let { e -> if (grouped) e.absolute else e.episode }
+         }
+@@ -280,6 +292,7 @@ fun DetailsScreen(
+             ) { selection.click(x.key) { Playback.play(x) } }
+             is io.github.aeradawn.riptide.EpisodeGuide.Entry -> MissingEpisodeRow(
+                 x, m,
++                skipped = x.key in skipped,
+                 modifier = Modifier.entrance(i),
+                 selecting = selection.active,
+                 selected = x.key in selection,
+@@ -343,7 +356,7 @@ fun DetailsScreen(
+                         Text("“$it”", style = MaterialTheme.typography.titleMedium, fontStyle = FontStyle.Italic, color = Palette.TextDim)
+                     }
+                     m.overview?.let { ExpandableText(it) }
+-                    if (missing.isNotEmpty() && !preview) MissingSummary(missing, m.anime) { findDialog = true }
++                    if (gaps.isNotEmpty() && !preview) MissingSummary(gaps, m.anime) { findDialog = true }
+                 }
+             }
+ 
+@@ -619,7 +632,7 @@ fun DetailsScreen(
+     }
+ 
+     if (findDialog) FindTorrentsDialog(
+-        missing = missing.filter { it.aired },
++        missing = gaps.filter { it.aired },
+         groupLabel = { g -> groupLabel(g) },
+         groupOf = { e -> eGroup(e) },
+         onDismiss = { findDialog = false },
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt
+index 3c4cbf7..48cd8a8 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt
+@@ -39,6 +39,15 @@ import io.github.aeradawn.riptide.formatBytes
+ 
+ // Settings pages for torrents: Streaming, Network (with Proxy), Seeding and Torrent search (split from SettingsSections.kt).
+ 
++/** Torrent options (U10): the torrent settings, each former page a submenu (Network stays its own page). */
++@Composable
++internal fun TorrentSettings(d: SettingsDraft) {
++    val s = d.state.value
++    Sub(d, SUB_STREAMING, SettingsSection.STREAMING.summary(s)) { StreamingSettings(d) }
++    Sub(d, SUB_SEEDING, SettingsSection.SEEDING.summary(s)) { SeedingSettings(d) }
++    Sub(d, SUB_SEARCH, SettingsSection.SEARCH.summary(s)) { SearchSettings(d) }
++}
++
+ @Composable
+ internal fun StreamingSettings(d: SettingsDraft) {
+     var s by d.state
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsControls.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsControls.kt
+index a88bc80..a98b8aa 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsControls.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsControls.kt
+@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.heightIn
+ import androidx.compose.ui.layout.layout
+ 
+ import androidx.compose.foundation.background
++import androidx.compose.foundation.border
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.ExperimentalLayoutApi
+@@ -206,20 +207,23 @@ internal fun <T> Steps(title: String, values: List<T>, current: T, label: (T) ->
+ 
+ @Composable
+ internal fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
++    // Same card as the Settings home rows (gloss, border), without the coloured icon.
+     Row(
+         Modifier
+             .fillMaxWidth()
+-            .clip(RoundedCornerShape(r(14)))
+-            .background(Palette.glass(0.05f))
++            .clip(RoundedCornerShape(r(20)))
++            .background(Palette.Night)
++            .aeroGloss(0.4f)
++            .border(1.dp, Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(20)))
+             .bouncyClickable(pressedScale = 0.97f, onClick = onClick)
+-            .padding(14.dp),
++            .padding(16.dp),
+         verticalAlignment = Alignment.CenterVertically,
+     ) {
+         Column(Modifier.weight(1f)) {
+-            Text(title, style = MaterialTheme.typography.bodyLarge)
+-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
++            Text(title, style = MaterialTheme.typography.titleMedium)
++            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1)
+         }
+-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextDim)
++        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextFaint)
+     }
+ }
+ 
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsScreen.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsScreen.kt
+index ae6e833..6fee0ff 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsScreen.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsScreen.kt
+@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.BugReport
+ import androidx.compose.material.icons.rounded.ClosedCaption
+ import androidx.compose.material.icons.rounded.CloudUpload
+ import androidx.compose.material.icons.rounded.Image
++import androidx.compose.material.icons.rounded.History
++import androidx.compose.material.icons.rounded.Tune
+ import androidx.compose.material.icons.rounded.Palette as PaletteIcon
+ import androidx.compose.material.icons.rounded.PlayCircleFilled
+ import androidx.compose.material.icons.rounded.Security
+@@ -65,11 +67,13 @@ enum class SettingsSection(val key: String, val title: String) {
+     APPEARANCE("appearance", "Appearance"),
+     PLAYER("player", "Player"),
+     SUBTITLES("subtitles", "Subtitles & audio"),
++    TORRENT("torrent", "Torrent options"),
+     STREAMING("streaming", "Streaming & downloads"),
+     NETWORK("network", "Network & privacy"),
+     TRANSFERS("transfers", "Transfers"),
+     SEEDING("seeding", "Seeding"),
+     LIBRARY("library", "Library & artwork"),
++    HISTORY("history", "Watch history"),
+     SYNC("sync", "Sync"),
+     SEARCH("search", "Torrent search"),
+     STORAGE("storage", "Storage"),
+@@ -81,16 +85,27 @@ enum class SettingsSection(val key: String, val title: String) {
+             PLAYER -> Icons.Rounded.PlayCircleFilled
+             SUBTITLES -> Icons.Rounded.ClosedCaption
+             STREAMING -> Icons.Rounded.Speed
++            TORRENT -> Icons.Rounded.Tune
+             NETWORK -> Icons.Rounded.Security
+             TRANSFERS -> Icons.Rounded.SwapVert
+             SEEDING -> Icons.Rounded.CloudUpload
+             LIBRARY -> Icons.Rounded.Image
++            HISTORY -> Icons.Rounded.History
+             SYNC -> Icons.Rounded.Sync
+             SEARCH -> Icons.Rounded.TravelExplore
+             STORAGE -> Icons.Rounded.Storage
+             ADVANCED -> Icons.Rounded.BugReport
+         }
+ 
++    /** The page this one lives on now: Subtitles in Player; Library in Appearance; the torrent pages in Torrent options. */
++    val parent: SettingsSection
++        get() = when (this) { SUBTITLES -> PLAYER; STREAMING, SEEDING, SEARCH -> TORRENT; LIBRARY -> APPEARANCE; else -> this }
++    /** Its submenu title on [parent], when it's one. */
++    val asSub: String?
++        get() = when (this) { SUBTITLES -> SUB_SUBTITLES; STREAMING -> SUB_STREAMING; SEEDING -> SUB_SEEDING; SEARCH -> SUB_SEARCH; LIBRARY -> SUB_LIBRARY; else -> null }
++    /** Listed on the Settings home page. */
++    val home: Boolean get() = parent == this
++
+     fun summary(s: AppSettings): String = when (this) {
+         APPEARANCE -> brightnessLabel(s.brightness) + " · " + when {
+             s.barebones -> "barebones"
+@@ -99,6 +114,7 @@ enum class SettingsSection(val key: String, val title: String) {
+         }
+         PLAYER -> "${s.skipSeconds}s skip · ${speedLabel(s.defaultSpeed)} · subtitles ${if (s.subtitlesOn) "on" else "off"}"
+         SUBTITLES -> if (s.subtitlesOn) "Subtitles on${s.subtitleLanguage.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}" else "Subtitles off by default"
++        TORRENT -> "Streaming, seeding and search"
+         STREAMING -> "${s.readaheadMb} MB read-ahead · ${limitLabel(s.downloadLimitKBps)} down${if (s.wifiOnly && !Platform.isDesktop) " · Wi-Fi only" else ""}"
+         NETWORK -> listOfNotNull(
+             if (s.privateOnlyMode) "Private-only" else null,
+@@ -107,6 +123,7 @@ enum class SettingsSection(val key: String, val title: String) {
+         ).joinToString(" · ")
+         TRANSFERS -> "Downloading and seeding, live"
+         SEEDING -> if (s.pureStream) "Off (pure stream)" else if (s.aggressiveSeeding) "Aggressive" else if (!s.keepSeeding) "Off" else "Until ${if (s.seedRatio > 0) "ratio ${s.seedRatio}" else "stopped"}${if (s.seedHours > 0) " or ${s.seedHours}h" else ""}"
++        HISTORY -> "What you watched and when"
+         LIBRARY -> listOfNotNull(if (s.autoMatch) "Auto-identify" else "Manual", if (s.omdbKey.isNotBlank()) "Rotten Tomatoes on" else null).joinToString(" · ")
+         SEARCH -> io.github.aeradawn.riptide.search.SiteSearch.sites(s.searchSites).count { it.enabled }.let { n -> "$n site${if (n == 1) "" else "s"} on" } +
+             if (s.searchUrl.isNotBlank()) " · + ${if (s.searchBackend == "PROWLARR") "Prowlarr" else "Jackett"}" else ""
+@@ -157,15 +174,15 @@ fun SettingsHome(onBack: (() -> Unit)?, onOpen: (SettingsSection) -> Unit, botto
+                 }
+                 Text("Settings", style = MaterialTheme.typography.displaySmall)
+             }
+-            SettingsSection.entries.filter { it != SettingsSection.SUBTITLES }.forEachIndexed { i, section ->
++            SettingsSection.entries.filter { it.home }.forEachIndexed { i, section ->
+                 Row(
+                     Modifier
+                         .fillMaxWidth()
+                         .entrance(i)
+                         .clip(RoundedCornerShape(r(20)))
+-                        .background(if (section == selected) Palette.Coral.copy(alpha = 0.16f) else Palette.Night)
++                        .background(if (section == selected?.parent) Palette.Coral.copy(alpha = 0.16f) else Palette.Night)
+                         .aeroGloss(0.4f)
+-                        .border(1.dp, if (section == selected) Palette.Coral.copy(alpha = 0.6f) else Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(20)))
++                        .border(1.dp, if (section == selected?.parent) Palette.Coral.copy(alpha = 0.6f) else Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(20)))
+                         .bouncyClickable(pressedScale = 0.97f) { onOpen(section) }
+                         .padding(16.dp),
+                     verticalAlignment = Alignment.CenterVertically,
+@@ -191,9 +208,9 @@ fun SettingsHome(onBack: (() -> Unit)?, onOpen: (SettingsSection) -> Unit, botto
+ 
+ @Composable
+ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () -> Unit) {
+-    // Subtitles now live in Player (U5); old links to the Subtitles page open that submenu.
+-    val page = if (section == SettingsSection.SUBTITLES) SettingsSection.PLAYER else section
+-    val subState = remember { mutableStateOf(if (section == SettingsSection.SUBTITLES) SUB_SUBTITLES else null) }
++    // Pages that became submenus (U5, U10): old links open the submenu on its parent page.
++    val page = section.parent
++    val subState = remember { mutableStateOf(section.asSub) }
+     var sub by subState
+     val original = remember { Settings.current }
+     val sState = remember { mutableStateOf(original) }
+@@ -288,7 +305,7 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () ->
+     }
+     val canUndo = edited || isDirty()
+ 
+-    BackHandler { if (sub != null) sub = null else leave(onBack) }
++    BackHandler { sub?.let { sub = subUp(it) } ?: leave(onBack) }
+     // Lets the two-pane settings (Windows) save before switching section.
+     androidx.compose.runtime.DisposableEffect(Unit) {
+         SettingsGuard.leave = { action -> leave(action) }
+@@ -308,9 +325,9 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () ->
+             verticalArrangement = Arrangement.spacedBy(14.dp),
+         ) {
+             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+-                BackButton { if (sub != null) sub = null else leave(onBack) }
++                BackButton { sub?.let { sub = subUp(it) } ?: leave(onBack) }
+                 Spacer(Modifier.width(12.dp))
+-                Text(sub ?: page.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f), maxLines = 1)
++                Text(sub?.substringAfterLast(SUB_SEP) ?: page.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f), maxLines = 1)
+             }
+ 
+             when (page) {
+@@ -318,9 +335,11 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () ->
+                 SettingsSection.PLAYER, SettingsSection.SUBTITLES -> PlayerSettings(draft)
+                 SettingsSection.STREAMING -> StreamingSettings(draft)
+                 SettingsSection.NETWORK -> NetworkSettings(draft)
++                SettingsSection.TORRENT -> TorrentSettings(draft)
+                 SettingsSection.TRANSFERS -> TransfersPage()
+                 SettingsSection.SEEDING -> SeedingSettings(draft)
+                 SettingsSection.LIBRARY -> LibrarySettings(draft)
++                SettingsSection.HISTORY -> WatchHistoryPage() // H2: every sitting, by show and episode
+                 SettingsSection.STORAGE -> StorageSettings(draft)
+                 SettingsSection.SYNC -> {} // has its own screen
+                 SettingsSection.SEARCH -> SearchSettings(draft)
+@@ -368,6 +387,10 @@ fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () ->
+ 
+ /** The Player page's subtitles submenu (old links to Settings → Subtitles open it). */
+ internal const val SUB_SUBTITLES = "Subtitles"
++internal const val SUB_STREAMING = "Streaming & downloads"
++internal const val SUB_SEEDING = "Seeding"
++internal const val SUB_SEARCH = "Torrent search"
++internal const val SUB_LIBRARY = "Library & artwork"
+ 
+ /** The open settings page's "leave" step (saves what's still waiting to be saved). */
+ object SettingsGuard {
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt
+index 6a96e3a..98eba6e 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsSections.kt
+@@ -59,13 +59,25 @@ internal class SettingsDraft(
+  */
+ @Composable
+ internal fun Sub(d: SettingsDraft, title: String, summary: String, content: @Composable () -> Unit) {
+-    when (d.sub.value) {
+-        null -> NavRow(title, summary) { d.sub.value = title }
+-        title -> content()
++    // Submenus can hold submenus (Appearance → Library & artwork → Watch history): the open one
++    // is a path of titles; each level shows its rows only while nothing below it is open.
++    val parent = LocalSubParent.current
++    val path = subPath(parent, title)
++    val open = d.sub.value
++    when {
++        open == parent -> NavRow(title, summary) { d.sub.value = path }
++        open == path || open?.startsWith(path + SUB_SEP) == true ->
++            androidx.compose.runtime.CompositionLocalProvider(LocalSubParent provides path) { content() }
+         else -> {}
+     }
+ }
+ 
++private val LocalSubParent = androidx.compose.runtime.compositionLocalOf<String?> { null }
++internal const val SUB_SEP = " › "
++internal fun subPath(parent: String?, title: String) = if (parent == null) title else parent + SUB_SEP + title
++/** One level up from submenu [path] (null: the section's own page). */
++internal fun subUp(path: String): String? = path.substringBeforeLast(SUB_SEP, "").ifEmpty { null }
++
+ @Composable
+ internal fun AppearanceSettings(d: SettingsDraft) {
+     var s by d.state
+@@ -161,15 +173,14 @@ internal fun AppearanceSettings(d: SettingsDraft) {
+             Toggle("Japanese titles for anime", "In romaji, in italics under the English title on an anime's page.", s.animeJapaneseTitle) { s = s.copy(animeJapaneseTitle = it) }
+         }
+     }
++    // Library & artwork was a page of its own (U10).
++    Sub(d, SUB_LIBRARY, SettingsSection.LIBRARY.summary(s)) { LibrarySettings(d) }
+ }
+ 
+ @Composable
+ internal fun LibrarySettings(d: SettingsDraft) {
+     var s by d.state
+     fun openUrl(url: String) = Platform.openUrl(url)
+-    // H2: every sitting, by show and episode.
+-    Sub(d, "Watch history", "What you watched and when") { WatchHistoryPage() }
+-    if (d.sub.value != null) return
+     Group("Duplicates") {
+         Hint("When several torrents have the same episode, the library shows one copy. Removing duplicates keeps season packs and the copies you've watched.")
+         Toggle("Remove duplicates automatically", "When a torrent you add has episodes the library already has.", s.autoRemoveDuplicates) { s = s.copy(autoRemoveDuplicates = it) }
+diff --git a/shared/src/test/kotlin/io/github/aeradawn/riptide/AnimeOrderTest.kt b/shared/src/test/kotlin/io/github/aeradawn/riptide/AnimeOrderTest.kt
+new file mode 100644
+index 0000000..cd9a5ea
+--- /dev/null
++++ b/shared/src/test/kotlin/io/github/aeradawn/riptide/AnimeOrderTest.kt
+@@ -0,0 +1,36 @@
++package io.github.aeradawn.riptide
++
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertTrue
++
++class AnimeOrderTest {
++    // Listing of 20 episodes; 8 is a special the pack leaves out and numbers past.
++    private val words = listOf("Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliet",
++        "Kilo", "Lima", "Mike", "November", "Oscar", "Papa", "Quebec", "Romeo", "Sierra", "Tango")
++    private val titles = words.mapIndexed { i, w -> if (i == 7) "Crossover Special Adventure" else "The Grand Voyage of $w" }
++
++    private fun video(n: Int, title: String?) = VideoEntity(
++        infoHash = "pack", fileIndex = n, path = "Show/Show - ${"%03d".format(n)}${title?.let { " - $it" } ?: ""} [1080p].mkv",
++        size = 1, mediaId = 1, episode = n,
++    )
++
++    @Test fun shiftedPackIsMoved() {
++        // Files 1–7 match; from file 8 on, each holds the listing's next episode.
++        val vids = (1..19).map { n -> video(n, titles[if (n < 8) n - 1 else n]) }
++        val steps = AnimeOrder.shifts(vids, titles)["pack"]!!
++        assertEquals(listOf(AnimeOrder.Step(8, 1)), steps)
++        assertEquals(7, AnimeOrder.shifted(steps, vids[6]))
++        assertEquals(9, AnimeOrder.shifted(steps, vids[7]))
++    }
++
++    @Test fun listingOrderPackIsLeftAlone() {
++        val vids = (1..20).filter { it != 8 }.map { n -> video(n, titles[n - 1]) }
++        assertTrue(AnimeOrder.shifts(vids, titles).isEmpty())
++    }
++
++    @Test fun noTitlesNoShift() {
++        val vids = (1..19).map { video(it, null) }
++        assertTrue(AnimeOrder.shifts(vids, titles).isEmpty())
++    }
++}
