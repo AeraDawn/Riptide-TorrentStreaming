@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Pending fix: `docs/ai/wip/lut-memory-fix.patch` (LUT out-of-memory crash, see `CURRENT_TASK.md`). Apply it when the
-owner says "build" (with whatever else is built then). Then fix what the owner reports.
+Waiting for "build": `docs/ai/wip/next-build.patch` (7 fixes, see `CURRENT_TASK.md`). Then fix what the owner reports;
+F1 search upgrade if approved (`tasks/search-network.md`); R3 watch profiles.

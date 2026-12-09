@@ -1,48 +1,25 @@
 # Current task
 
-Updated 2026-12-08. Branch `Riptide-Beta` = R5 + A4/A5/U9/U10 build (see below). `main` = 1.7, build 128.
+Updated 2026-12-09 03:xx. Branch `Riptide-Beta` = d4516ed (d6dd726 code + docs). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
 ## State
-- Groups 1–5 built in one commit (wip patch removed). First CI run failed on Android compile (SkipNext import,
-  private `UNNUMBERED`, missing `sub` in FirstRunSetup); fixed and rebuilt. Desktop not yet compiled by CI.
-  Watch CI; if it fails, the owner pastes the `e:` lines.
-  Likeliest CI errors: libtorrent4j `settings_pack.proxy_type_t` / `proxy_*` names (`Settings.toSettingsPack`), vlcj
-  `TrackDescription` (desktop `keepForShow`), moved code in the D6 splits, `isPrivateHash` (return inside `getOrPut`),
-  `StorageScreen` destructuring in `itemsIndexed`, desktop `BrandFont` (`androidx.compose.ui.text.platform.Font(identity, bytes, weight)`).
-- Owner to test the build: everything "built, test" in `TASKS.md`, plus beta-73 items (A1–A4, H1, U6, D7–D9).
-- Beta 57a4393 (compile fixes) pushed; CI was still running at last check.
-- W1 player preview: later (owner).
+- CI: d6dd726, 348b578, 5b74f4b all passed (both apps compile, R1 included).
+- Owner testing those builds. W1 player preview: later (owner).
 
 ## Waiting on the owner
-Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log.
+Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log. F1 search plan: approve or not.
 
-## Built 2026-12-08 (this push), owner to test
-- R5: nine shader backgrounds. Code map: shaders `shared/ui/shaders/*.kt` (one object per backdrop,
-  source as a string; `PaperShaders.kt` = Mesh Gradient, Storm clouds, Abyss, Tropical); hook
-  `shaders/ShaderLayer.kt` (`BackdropShader`, `ShaderCanvas`, `rememberBackdropShader`); platform
-  `Platform.runtimeShader` → `app/AgslBackdropShader.kt` (API 33+), `desktop/SkslBackdropShader.kt`;
-  scenes `ui/ShaderBackdrops.kt` (`ShaderBackdrop`, called first in `Aurora()`); Canvas skies got
-  `shaderOn` to keep particles/flash/clouds. Test `desktop/src/test/.../BackdropShaderTest.kt`.
-  Never compiled before CI. If CI fails on shaders, the test names the shader and the SkSL error.
-  To check: each look in dark/light, reduced motion (frozen), older phone speed (Aurora heaviest),
-  Android 12 falls back. Vaporwave author link still missing in notices (owner has it).
-- A4 + A5, U9 + U10 (old wip patch, now applied).
-
-- Later builds the same day (owner to test): R5 fixes (Aero bubbles drawn one by one, bigger, rising;
-  Aurora colour via soft curve + jittered steps; Synthwave SPEED 2); A4 regression fix (listing no longer waits
-  for Kitsu: `EpisodeGuide.withAnimePictures` after the page shows); watch history rows like library list
-  (`WatchHistoryPage.kt`, poster kept in `PlayLog` "p"); R mark = app icon (`RiptideMark` in LaunchIntro.kt,
-  `R_OUTLINE` path, positions measured from `ic_launcher_glyph.png`); wordmark gradient over all of RIPTIDE
-  (`Wordmark`, Components.kt); BETA orange text; player stats light (`StreamLight.kt`; controllers'
-  `light`/`lightTracker` set in the stats poll; `StatsPill(stats, light)` in both PlayerControls; `Stats`
-  gained `fileLength`, `indexReady`, `complete`).
-
-## Waiting for "build"
-- Crash 2026-12-09 00:45: OutOfMemoryError (256 MB) resuming a video with a LUT on. `CubeLut.parse` boxed every number
-  (824k `Float`s for a size-65 LUT) and held the whole file as a string. Now reads line by line into a `FloatArray`
-  (`CubeLut.parse(Reader)`); `LutStore.import(name, bytes)`, `load` streams the file. Owner to test: resume with a 65 LUT.
-  **Code is in `docs/ai/wip/lut-memory-fix.patch`** (on top of d6dd726): on "build", `git apply` it, run the checks, commit.
+## Waiting for "build" (applied in the working tree, not committed)
+All listed in `TASKS.md` "Waiting for build": L1 LUT memory, A6 range card (Up next badge removed), A7 lone anime
+episode added as a film, C1 cast connect timer, B3 wordmark, U12 fold-out motion, R6 Aero bubbles.
+**Code: `docs/ai/wip/next-build.patch`** (on top of d4516ed; replaces `lut-memory-fix.patch`). On "build":
+`git apply` it if the tree is clean, run `scripts/check.sh --quick`, one commit.
+Likely CI errors: `BoxWithConstraints` `constraints`/`maxWidth` in `Wordmark`; local
+`@Composable fun Letters` inside `BoxWithConstraints`; `scaleIn(transformOrigin=)` import in MainActivity/Main.kt.
+Owner to test: One Piece page (451–500 card, no Up next badge), add a lone "[SubsPlease] Show - 1117" file (should be a show),
+cast twice within a minute (self-test cast step), app open (fold + shine, after the intro), settings/library cards
+fold out, Aero theme bubbles, LUT 65 resume.
 
 ## Built 2026-12-09, owner to test (shader files, NTSC, settings search)
 - Effects rebuilt on shader files (owner: CRTs were underwhelming). All effects are files in `app/src/main/assets/shaders`

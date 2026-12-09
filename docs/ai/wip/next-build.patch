@@ -1,0 +1,703 @@
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/MainActivity.kt b/app/src/main/java/io/github/aeradawn/riptide/MainActivity.kt
+index b02f4a9..2509def 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/MainActivity.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/MainActivity.kt
+@@ -13,7 +13,6 @@ import androidx.compose.animation.fadeIn
+ import androidx.compose.animation.fadeOut
+ import androidx.compose.animation.scaleIn
+ import androidx.compose.animation.scaleOut
+-import androidx.compose.animation.slideInHorizontally
+ import androidx.compose.animation.slideOutHorizontally
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Box
+@@ -186,7 +185,8 @@ private fun StreamApp() {
+                 NavHost(
+                     navController = nav,
+                     startDestination = "library",
+-                    enterTransition = { fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(220))) + slideInHorizontally(tween(io.github.aeradawn.riptide.ui.motionMs(270))) { it / 6 } },
++                    // A page opens by unfolding from the top (owner: fold-outs, sleek), not sliding in sideways.
++                    enterTransition = { fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(220))) + scaleIn(tween(io.github.aeradawn.riptide.ui.motionMs(280)), initialScale = 0.94f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)) },
+                     exitTransition = { fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(150))) + scaleOut(tween(io.github.aeradawn.riptide.ui.motionMs(210)), targetScale = 0.96f) },
+                     popEnterTransition = { fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(220))) + scaleIn(tween(io.github.aeradawn.riptide.ui.motionMs(220)), initialScale = 0.96f) },
+                     popExitTransition = { fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(150))) + slideOutHorizontally(tween(io.github.aeradawn.riptide.ui.motionMs(210))) { it / 6 } },
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt b/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
+index 60cf4c2..ca1589a 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
+@@ -1057,7 +1057,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+                     } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "LUT"
+                     val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't open the file.")
+                     require(bytes.size <= 20_000_000) { "That file is too big for a LUT." }
+-                    LutStore.import(name, String(bytes))
++                    LutStore.import(name, bytes)
+                 }
+             }
+             result.onSuccess { name ->
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/cast/CastManager.kt b/app/src/main/java/io/github/aeradawn/riptide/cast/CastManager.kt
+index 4fda943..2c47a04 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/cast/CastManager.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/cast/CastManager.kt
+@@ -87,6 +87,9 @@ object CastManager {
+         val ctx = appContext ?: return
+         val stream = media.stream ?: run { _state.value = State.Failed("Nothing to convert."); return }
+         stopTranscoder()
++        // Self-test 2026-12-09: the earlier direct cast's 60 s timer was still running (it only checked
++        // "still connecting?"), and failed this conversion 3 s in with "didn't respond". New attempt, new timer.
++        newAttempt()
+         converting = true
+         offsetMs = fromMs
+         positionMs.value = fromMs
+@@ -186,11 +189,14 @@ object CastManager {
+ 
+     /** Fail if the TV hasn't started playing within [ms]: no more endless spinners. */
+     private var watchdog: Job? = null
++    /** Bumped on every new cast attempt, so an old attempt's timer can't fail the next one. */
++    private var attempt = 0
+     private fun armWatchdog(ms: Long, message: String) {
+         watchdog?.cancel()
++        val mine = attempt
+         watchdog = main.launch {
+             delay(ms)
+-            if (_state.value is State.Connecting) {
++            if (mine == attempt && _state.value is State.Connecting) {
+                 step("Timed out: $message")
+                 stopTranscoder()
+                 _state.value = State.Failed(message)
+@@ -198,6 +204,17 @@ object CastManager {
+         }
+     }
+ 
++    private fun newAttempt() {
++        attempt++
++        watchdog?.cancel()
++        watchdog = null
++    }
++
++    init {
++        // Once the TV plays (or casting fails or stops), the connect timer is done.
++        main.launch { _state.collect { if (it !is State.Connecting) { watchdog?.cancel(); watchdog = null } } }
++    }
++
+     private var pending: Media? = null
+     private var pollJob: Job? = null
+ 
+@@ -359,6 +376,7 @@ object CastManager {
+         converting = false
+         offsetMs = 0
+         stopTranscoder()
++        newAttempt()
+         step("Casting ${media.fileName.ifEmpty { "video" }} directly to ${device.name}")
+         armWatchdog(60_000, "${device.name} didn't respond. Check the TV is on and on the same network, then try again.")
+         // Leave any AirPlay session; a different Chromecast is swapped when its route is selected.
+diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/Main.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/Main.kt
+index 597b000..dca2cdf 100644
+--- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/Main.kt
++++ b/desktop/src/main/kotlin/io/github/aeradawn/riptide/Main.kt
+@@ -6,7 +6,6 @@ import androidx.compose.animation.SharedTransitionLayout
+ import androidx.compose.animation.core.tween
+ import androidx.compose.animation.fadeIn
+ import androidx.compose.animation.fadeOut
+-import androidx.compose.animation.slideInHorizontally
+ import androidx.compose.animation.togetherWith
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Box
+@@ -294,7 +293,7 @@ private fun StreamApp() {
+                                 when {
+                                     toTab -> fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(140))) togetherWith fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(110)))
+                                     targetState is Screen.Media || initialState is Screen.Media -> fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(180))) togetherWith fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(130)))
+-                                    else -> (fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(180))) + slideInHorizontally(tween(io.github.aeradawn.riptide.ui.motionMs(220))) { it / 12 }) togetherWith fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(130)))
++                                    else -> (fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(180))) + androidx.compose.animation.scaleIn(tween(io.github.aeradawn.riptide.ui.motionMs(240)), initialScale = 0.96f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f))) togetherWith fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(130)))
+                                 }
+                             },
+                             contentKey = { it },
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/Library.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/Library.kt
+index 11da5f4..978f7f8 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/Library.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/Library.kt
+@@ -148,7 +148,10 @@ object Library {
+         // Searched for a show's missing episodes: it's that show's, even a single file named
+         // only by its number ("One Piece - 1085.mkv").
+         val intoShow = into?.let { dao.mediaNow(it) }?.takeIf { it.kind == Kind.SHOW }
+-        val isShow = intoShow != null || tp.season != null || parsed.values.any { it.episode != null && (it.season != null || files.size > 1) }
++        // A lone file counts too when its episode is clearly marked ("[SubsPlease] One Piece - 1117" was
++        // matched to the 1999 film "One Piece!"), but not a bare trailing number ("[Grp] Ocean's 11").
++        val isShow = intoShow != null || tp.season != null || tp.marked ||
++            parsed.values.any { it.episode != null && (it.season != null || it.marked || files.size > 1) }
+         val kind = if (isShow) Kind.SHOW else Kind.MOVIE
+         val largest = files.maxBy { it.third }
+         val main = parsed.getValue(largest)
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/NameParser.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/NameParser.kt
+index 1da9757..bd5e936 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/NameParser.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/NameParser.kt
+@@ -8,7 +8,8 @@ package io.github.aeradawn.riptide
+  */
+ object NameParser {
+ 
+-    data class Parsed(val title: String, val year: Int?, val season: Int?, val episode: Int?)
++    /** [marked]: the episode came from a clear mark (S01E02, "Ep 5", " - 1117", 第5話), not a bare trailing number. */
++    data class Parsed(val title: String, val year: Int?, val season: Int?, val episode: Int?, val marked: Boolean = false)
+ 
+     private val videoExtensions = setOf(
+         "mp4", "m4v", "mkv", "webm", "mov", "ts", "m2ts", "avi", "3gp", "flv", "wmv", "mpg", "mpeg",
+@@ -49,12 +50,14 @@ object NameParser {
+ 
+         var season: Int? = null
+         var episode: Int? = null
++        var marked = false
+         val cuts = mutableListOf<Int>()
+ 
+         val se = sxxexx.find(clean) ?: nxnn.find(clean)
+         if (se != null) {
+             season = se.groupValues[1].toIntOrNull()
+             episode = se.groupValues[2].toIntOrNull()
++            marked = true
+             cuts += se.range.first
+         } else {
+             (seasonOnly.find(clean) ?: ordinalSeason.find(clean))?.let { m ->
+@@ -63,17 +66,20 @@ object NameParser {
+             }
+             episodeOnly.find(clean)?.let { m ->
+                 episode = m.groupValues[1].toIntOrNull()
++                marked = episode != null
+                 cuts += m.range.first
+             }
+             // Anime numbering: "Title - 01", "第01話", or a bare number after a fansub tag
+             // ("[Group] Title 01"). A year doesn't count; a resolution always has its "p"
+             // ("1080p", never matched here), so "One Piece - 480" or "- 1080" is an episode.
+             if (episode == null) {
+-                val m = dashEpisode.find(clean) ?: kanjiEpisode.find(clean)
++                val strong = dashEpisode.find(clean) ?: kanjiEpisode.find(clean)
++                val m = strong
+                     ?: if (hadGroup) Regex("""\s(\d{2,4})(?:v\d)?$""").find(clean) else null
+                 val n = m?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toIntOrNull()
+                 if (m != null && n != null && !(n in 1920..2049 && m.groupValues[0].trim().length == 4)) {
+                     episode = n
++                    marked = strong != null
+                     cuts += m.range.first
+                 }
+             }
+@@ -91,7 +97,7 @@ object NameParser {
+             .replace(Regex("""\s+"""), " ")
+             .ifBlank { clean }
+ 
+-        return Parsed(title, yearMatch?.value?.toIntOrNull(), season, episode)
++        return Parsed(title, yearMatch?.value?.toIntOrNull(), season, episode, marked)
+     }
+ 
+     /** For comparing titles: lowercase letters and digits only, "&" as "and". */
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/PictureLooks.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/PictureLooks.kt
+index a7eed9d..caa78e2 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/PictureLooks.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/PictureLooks.kt
+@@ -130,33 +130,45 @@ class CubeLut(val size: Int, val argb: IntArray) {
+         const val MAX_SIZE = 64
+ 
+         /** Parses a .cube file. Throws IllegalArgumentException with a message for the user. */
+-        fun parse(text: String): CubeLut {
++        fun parse(text: String): CubeLut = parse(text.reader())
++
++        /**
++         * Reads line by line into plain arrays: a size-65 LUT is 824k numbers, and boxing them
++         * (plus the whole file as one string) ran the app out of memory on resume (2026-12-09).
++         */
++        fun parse(reader: java.io.Reader): CubeLut {
+             var size = 0
+-            val values = ArrayList<Float>()
+-            for (raw in text.lineSequence()) {
+-                val line = raw.substringBefore('#').trim()
+-                if (line.isEmpty()) continue
+-                val parts = line.split(Regex("\\s+"))
+-                when (parts[0].uppercase()) {
+-                    "TITLE" -> {}
+-                    "LUT_1D_SIZE" -> throw IllegalArgumentException("1D LUTs aren't supported, only 3D ones.")
+-                    "LUT_3D_SIZE" -> size = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 2..256 }
+-                        ?: throw IllegalArgumentException("The LUT size isn't valid.")
+-                    "DOMAIN_MIN" -> require(parts.drop(1).all { it.toFloatOrNull() == 0f }) { "Only LUTs for the usual 0–1 range are supported." }
+-                    "DOMAIN_MAX" -> require(parts.drop(1).all { it.toFloatOrNull() == 1f }) { "Only LUTs for the usual 0–1 range are supported." }
+-                    else -> {
+-                        val nums = parts.mapNotNull { it.toFloatOrNull() }
+-                        // Other keywords some tools write (LUT_3D_INPUT_RANGE…) are skipped.
+-                        if (nums.size == 3 && parts.size == 3) values.addAll(nums)
+-                        else if (parts[0].first().isLetter()) continue
+-                        else throw IllegalArgumentException("This doesn't look like a .cube LUT.")
++            var values: FloatArray? = null
++            var count = 0
++            reader.buffered().useLines { lines ->
++                for (raw in lines) {
++                    val line = raw.substringBefore('#').trim()
++                    if (line.isEmpty()) continue
++                    if (line[0].isLetter()) {
++                        val parts = line.split(' ', '\t').filter { it.isNotEmpty() }
++                        when (parts[0].uppercase()) {
++                            "LUT_1D_SIZE" -> throw IllegalArgumentException("1D LUTs aren't supported, only 3D ones.")
++                            "LUT_3D_SIZE" -> size = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 2..256 }
++                                ?: throw IllegalArgumentException("The LUT size isn't valid.")
++                            "DOMAIN_MIN" -> require(parts.drop(1).all { it.toFloatOrNull() == 0f }) { "Only LUTs for the usual 0–1 range are supported." }
++                            "DOMAIN_MAX" -> require(parts.drop(1).all { it.toFloatOrNull() == 1f }) { "Only LUTs for the usual 0–1 range are supported." }
++                            // TITLE and other keywords some tools write (LUT_3D_INPUT_RANGE…) are skipped.
++                        }
++                        continue
+                     }
++                    require(size > 0) { "This file has no LUT_3D_SIZE line before its colours; is it a .cube LUT?" }
++                    val v = values ?: FloatArray(size * size * size * 3).also { values = it }
++                    val t = java.util.StringTokenizer(line)
++                    require(t.countTokens() == 3) { "This doesn't look like a .cube LUT." }
++                    require(count + 3 <= v.size) { "The file has more colours than a size $size LUT." }
++                    repeat(3) { v[count++] = t.nextToken().toFloatOrNull() ?: throw IllegalArgumentException("This doesn't look like a .cube LUT.") }
+                 }
+             }
+             require(size > 0) { "This file has no LUT_3D_SIZE line; is it a .cube LUT?" }
+-            require(values.size == size * size * size * 3) { "The file has ${values.size / 3} colours; a size $size LUT needs ${size * size * size}." }
++            val v = values
++            require(v != null && count == v.size) { "The file has ${count / 3} colours; a size $size LUT needs ${size * size * size}." }
+             val argb = IntArray(size * size * size) { i ->
+-                fun ch(k: Int) = (values[i * 3 + k].coerceIn(0f, 1f) * 255f + 0.5f).toInt()
++                fun ch(k: Int) = (v[i * 3 + k].coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                 (0xFF shl 24) or (ch(0) shl 16) or (ch(1) shl 8) or ch(2)
+             }
+             var lut = CubeLut(size, argb)
+@@ -184,11 +196,11 @@ object LutStore {
+         dir().listFiles { f -> f.isFile && f.name.endsWith(".cube") }?.map { it.name.removeSuffix(".cube") }?.sortedBy { it.lowercase() }.orEmpty()
+ 
+     /** Checks and saves a LUT; returns its name. Throws IllegalArgumentException when it isn't usable. */
+-    fun import(fileName: String, text: String): String {
+-        val lut = CubeLut.parse(text)
++    fun import(fileName: String, bytes: ByteArray): String {
++        val lut = CubeLut.parse(bytes.inputStream().reader())
+         val name = fileName.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} ._-]"), " ").trim().take(40).ifBlank { "LUT" }
+         val f = File(dir().apply { mkdirs() }, "$name.cube")
+-        SafeFiles.write(f, text)
++        SafeFiles.write(f, bytes)
+         synchronized(cache) { cache[name] = lut }
+         return name
+     }
+@@ -197,7 +209,7 @@ object LutStore {
+     fun load(name: String): CubeLut? {
+         synchronized(cache) { cache[name] }?.let { return it }
+         val f = File(dir(), "$name.cube").takeIf { it.isFile } ?: return null
+-        val lut = runCatching { CubeLut.parse(f.readText()) }.getOrNull() ?: return null
++        val lut = runCatching { f.reader().use { CubeLut.parse(it) } }.getOrNull() ?: return null
+         synchronized(cache) { cache[name] = lut }
+         return lut
+     }
+@@ -207,3 +219,4 @@ object LutStore {
+         File(dir(), "$name.cube").delete()
+     }
+ }
++
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Backdrops.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Backdrops.kt
+index 15f7498..a674bae 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Backdrops.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Backdrops.kt
+@@ -139,12 +139,13 @@ internal fun AeroSky(modifier: Modifier, intensity: Float, shaderOn: Boolean = f
+         if (!shaderOn) seeds.forEachIndexed { i, (sx, phase) ->
+             val r = w * (0.05f + 0.02f * ((i * 37) % 3))
+             val prog = (t + phase) % 1f
+-            val cx = w * sx + w * 0.02f * sin((prog * 4 * PI + i)).toFloat()
+-            val cy = h * (1.05f - prog * 1.1f)
+-            val fade = (1f - kotlin.math.abs(prog - 0.5f) * 2f).coerceIn(0f, 1f) * k
+-            drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.05f * fade), sky.lighter.copy(alpha = 0.35f * fade)), center = Offset(cx, cy), radius = r), radius = r, center = Offset(cx, cy))
+-            drawCircle(Color.White.copy(alpha = 0.7f * fade), radius = r, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = r * 0.08f))
+-            drawCircle(Color.White.copy(alpha = 0.8f * fade), radius = r * 0.22f, center = Offset(cx - r * 0.38f, cy - r * 0.38f))
++            // Straight up, no sideways drift; crisp white outline (owner, 2026-12-09).
++            val cx = w * sx
++            val cy = h * 1.05f + r - prog * (h * 1.1f + 2 * r)
++            val fade = k
++            drawCircle(Brush.radialGradient(listOf(Color.Transparent, sky.lighter.copy(alpha = 0.28f * fade)), center = Offset(cx, cy), radius = r), radius = r, center = Offset(cx, cy))
++            drawCircle(Color.White.copy(alpha = 0.95f * fade), radius = r, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f * density))
++            drawOval(Color.White.copy(alpha = 0.85f * fade), topLeft = Offset(cx - r * 0.5f, cy - r * 0.55f), size = androidx.compose.ui.geometry.Size(r * 0.3f, r * 0.19f))
+         }
+         if (!shaderOn) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.45f, endY = h))
+     }
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Components.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Components.kt
+index 33b9e74..7bd0b07 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Components.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Components.kt
+@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.offset
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.widthIn
+@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+ import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.first
+ 
+ // ---------- Shared element plumbing ----------
+ 
+@@ -151,23 +153,26 @@ private fun Modifier.secondaryClick(action: () -> Unit): Modifier = pointerInput
+     }
+ }
+ 
+-/** Fly-in for list/grid items, staggered by [index]. Skipped when [animate] is false. */
++/**
++ * Entrance for list/grid items and panels, staggered by [index]: each one folds out downward from
++ * its top edge (owner, 2026-12-09: fold-outs, not the old tilted card-flip fly-in; sleek, no bounce).
++ * Skipped when [animate] is false.
++ */
+ fun Modifier.entrance(index: Int, animate: Boolean = true): Modifier = composed {
+     val run = animate && !ThemeState.reduceMotion
+     val progress = remember { Animatable(if (run) 0f else 1f) }
+     LaunchedEffect(Unit) {
+         if (run) {
+-            delay((index % 12) * 28L)
+-            progress.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 288f))
++            delay((index % 12) * 24L)
++            progress.animateTo(1f, tween(motionMs(320), easing = FastOutSlowInEasing))
+         }
+     }
+     graphicsLayer {
+         val p = progress.value
+-        alpha = p.coerceIn(0f, 1f)
+-        translationY = (1f - p) * 48.dp.toPx()
+-        scaleX = 0.92f + 0.08f * p
+-        scaleY = 0.92f + 0.08f * p
+-        rotationX = (1f - p) * 12f
++        alpha = (p * 1.6f).coerceIn(0f, 1f)
++        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
++        scaleY = 0.82f + 0.18f * p
++        translationY = (1f - p) * 10.dp.toPx()
+     }
+ }
+ 
+@@ -209,19 +214,119 @@ fun Modifier.aeroGloss(strength: Float = 1f): Modifier = composed {
+     }
+ }
+ 
++/** The header wordmark folds out once per app run, after the launch intro. */
++private object WordmarkState { var played = false }
++
++/**
++ * Logo + "RIPTIDE" (+ "BETA"). The letters' cap height matches the logo's height; when that's too wide
++ * for the space, logo and letters shrink together so they still match. On the first showing each letter
++ * folds out from its left edge, one after another, then a shine passes over the name.
++ */
+ @Composable
+ fun Wordmark(modifier: Modifier = Modifier) {
+-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+-        RiptideMark(30.dp)
+-        Spacer(Modifier.width(10.dp))
+-        // The name in the brand font (wide, so a little smaller than titleLarge).
+-        val name = MaterialTheme.typography.titleLarge.copy(fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = androidx.compose.ui.unit.TextUnit(18f, androidx.compose.ui.unit.TextUnitType.Sp))
+-        // One gradient across the whole name (it was white "RIP" + gradient "TIDE").
+-        Text("RIPTIDE", style = name.merge(androidx.compose.ui.text.TextStyle(brush = BrandGradientH)))
+-        if (io.github.aeradawn.riptide.BuildChannel.BETA) {
+-            Spacer(Modifier.width(8.dp))
+-            // Orange, in the name's own font; no badge behind it.
+-            Text("BETA", style = name, color = Color(0xFFFFB020))
++    val beta = io.github.aeradawn.riptide.BuildChannel.BETA
++    val animate = remember { !WordmarkState.played && !ThemeState.reduceMotion }
++    val fold = remember { Animatable(if (animate) 0f else 1f) }
++    val shine = remember { Animatable(if (animate) 0f else 1f) }
++    val letters = "RIPTIDE".length + if (beta) "BETA".length else 0
++    val staggerMs = 55
++    val foldMs = 420
++    val totalMs = (letters - 1) * staggerMs + foldMs
++    LaunchedEffect(Unit) {
++        if (!animate) return@LaunchedEffect
++        // Wait for the launch intro (it covers the app) so the fold is actually seen.
++        androidx.compose.runtime.withFrameNanos { }
++        androidx.compose.runtime.snapshotFlow { LaunchIntroState.running }.first { !it }
++        WordmarkState.played = true
++        fold.animateTo(1f, tween(totalMs, easing = LinearEasing))
++        delay(120)
++        shine.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
++    }
++    // Per-letter progress, eased out.
++    fun letter(i: Int): Float {
++        val x = ((fold.value * totalMs - i * staggerMs) / foldMs).coerceIn(0f, 1f)
++        return 1f - (1f - x) * (1f - x) * (1f - x)
++    }
++
++    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
++        // Syncopate Bold: cap height 1374 of 2048 units; advances RIPTIDE 10728, BETA 7139.
++        val cap = 1374f / 2048f
++        val icon = 30f
++        val em = icon / cap
++        val natural = icon + 10f + em * 10728f / 2048f + if (beta) 8f + em * 7139f / 2048f else 0f
++        val room = if (constraints.hasBoundedWidth) maxWidth.value * 0.98f else natural
++        val k = (room / natural).coerceAtMost(1f)
++        val density = androidx.compose.ui.platform.LocalDensity.current
++        // In dp, not sp: the name is a logo and shouldn't grow with the system font size.
++        val name = MaterialTheme.typography.titleLarge.copy(
++            fontFamily = BrandFont, fontWeight = FontWeight.Bold,
++            fontSize = with(density) { (em * k).dp.toSp() },
++            // The font's own ascent/descent (titleLarge's fixed 28sp line would clip a big name).
++            lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
++            letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified,
++        )
++        // Caps sit above the line box's centre: nudge down so they centre on the logo.
++        val nudge = (em * k * (1374f / 2f - (1556f - 426f) / 2f) / 2048f).dp
++
++        @Composable
++        fun Letters(word: String, first: Int, color: Color) {
++            word.forEachIndexed { j, c ->
++                Text(
++                    c.toString(),
++                    style = name,
++                    color = color,
++                    modifier = Modifier.graphicsLayer {
++                        val p = letter(first + j)
++                        rotationY = -90f * (1f - p)
++                        alpha = p
++                        cameraDistance = 14f * this.density
++                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
++                    },
++                )
++            }
++        }
++
++        Row(verticalAlignment = Alignment.CenterVertically) {
++            RiptideMark((icon * k).dp)
++            Spacer(Modifier.width((10f * k).dp))
++            Row(
++                Modifier
++                    .offset(y = nudge)
++                    // Offscreen so the shine only lands on the letters.
++                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
++                    .drawWithContent {
++                        drawContent()
++                        val t = shine.value
++                        if (t > 0f && t < 1f) {
++                            val w = size.width
++                            val band = w * 0.14f
++                            val cx = -band + (w + 2 * band) * t
++                            drawRect(
++                                Brush.linearGradient(
++                                    0f to Color.Transparent, 0.5f to Color.White.copy(alpha = 0.9f), 1f to Color.Transparent,
++                                    start = Offset(cx - band, 0f), end = Offset(cx + band, size.height * 0.6f),
++                                ),
++                                blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop,
++                            )
++                        }
++                    },
++                verticalAlignment = Alignment.CenterVertically,
++            ) {
++                // One gradient across the whole name: letters drawn white, then tinted in one layer.
++                Row(
++                    Modifier
++                        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
++                        .drawWithContent {
++                            drawContent()
++                            drawRect(BrandGradientH, blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn)
++                        }
++                ) { Letters("RIPTIDE", 0, Color.White) }
++                if (beta) {
++                    Spacer(Modifier.width((8f * k).dp))
++                    // Orange, in the name's own font; no badge behind it.
++                    Letters("BETA", "RIPTIDE".length, Color(0xFFFFB020))
++                }
++            }
+         }
+     }
+ }
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsParts.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsParts.kt
+index 2b97b2d..a34ce20 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsParts.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsParts.kt
+@@ -453,7 +453,6 @@ internal fun SeasonCard(
+     missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry> = emptyList(),
+     onFind: () -> Unit = {},
+     media: MediaEntity,
+-    isUpNext: Boolean,
+     modifier: Modifier = Modifier,
+     /** "Season 2", or "Episodes 51–100" for anime in groups. */
+     title: String = "Season $season",
+@@ -499,15 +498,7 @@ internal fun SeasonCard(
+         }
+         Spacer(Modifier.width(14.dp))
+         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+-            Row(verticalAlignment = Alignment.CenterVertically) {
+-                Text(title, style = MaterialTheme.typography.titleMedium)
+-                if (isUpNext && watched < episodes.size) {
+-                    Spacer(Modifier.width(8.dp))
+-                    Box(Modifier.clip(CircleShape).background(BrandGradientH).padding(horizontal = 8.dp, vertical = 2.dp)) {
+-                        Text("Up next", color = Color.White, style = MaterialTheme.typography.labelSmall)
+-                    }
+-                }
+-            }
++            Text(title, style = MaterialTheme.typography.titleMedium)
+             val gone = missing.count { it.aired }
+             val upcoming = missing.size - gone
+             Text(
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt
+index c54a277..9156542 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt
+@@ -392,7 +392,6 @@ fun DetailsScreen(
+                                         missing = missingIn(sn),
+                                         onFind = { findMissing(missingIn(sn)) },
+                                         media = m,
+-                                        isUpNext = upNext?.let { vGroup(it) } == sn,
+                                         title = groupLabel(sn),
+                                         short = groupShort(sn),
+                                         modifier = Modifier.entrance(i),
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/LaunchIntro.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/LaunchIntro.kt
+index 5a57835..c9dedb4 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/LaunchIntro.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/LaunchIntro.kt
+@@ -38,7 +38,11 @@ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ 
+ /** Plays once per launch. */
+-private object LaunchIntroState { var played = false }
++internal object LaunchIntroState {
++    var played = false
++    /** True while the intro covers the app; the header wordmark waits for it before folding out. */
++    var running by mutableStateOf(false)
++}
+ 
+ /** The app's version (e.g. "1.5.72"), set at startup; shown on the launch screen and in reports. */
+ object AppVersion { var name: String = "" }
+@@ -96,6 +100,10 @@ fun RiptideMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier
+ @Composable
+ fun LaunchIntro() {
+     var visible by remember { mutableStateOf(!LaunchIntroState.played && !ThemeState.reduceMotion) }
++    androidx.compose.runtime.DisposableEffect(visible) {
++        LaunchIntroState.running = visible
++        onDispose { LaunchIntroState.running = false }
++    }
+     if (!visible) return
+     var t by remember { mutableFloatStateOf(0f) }
+     LaunchedEffect(Unit) {
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/ShaderBackdrops.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/ShaderBackdrops.kt
+index 9407ec6..4082f33 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/ShaderBackdrops.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/ShaderBackdrops.kt
+@@ -82,7 +82,7 @@ private fun AeroShaderSky(modifier: Modifier, intensity: Float): Boolean {
+     Box(modifier) {
+         AeroSky(Modifier.fillParent(), intensity, shaderOn = true)
+         ShaderCanvas(sh, Modifier.fillParent(), intensity * 0.8f) {
+-            set("uRows", 2.4f); set("uSpeed", 0.3f) // big, slow bubbles (the original had 10 rows)
++            set("uRows", 2.4f); set("uSpeed", 1f) // big bubbles (the original had 10 rows), one screen in ~11–20 s
+             color("uColA", a); color("uColB", b); color("uColC", c)
+         }
+         InkFade(0.45f)
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/shaders/AeroBubblesShader.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/shaders/AeroBubblesShader.kt
+index 56a89ff..ce1f598 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/shaders/AeroBubblesShader.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/shaders/AeroBubblesShader.kt
+@@ -3,8 +3,10 @@ package io.github.aeradawn.riptide.ui.shaders
+ // Frutiger Aero backdrop: floating, colliding bubbles drawn over today's Aero sky (Canvas).
+ // Port of "Floating Bubbles" by PmkExpert (godotshaders.com, MIT; see THIRD_PARTY_NOTICES.md).
+ // Changes: the gradient texture is a looping 3-colour gradient from the theme; bubbles are
+-// round on any screen shape and drawn one by one (no straight cuts where they meet), vary in size,
+-// rise slowly; output has alpha (clear centres, bright rims) so the sky shows through.
++// round on any screen shape and drawn one by one (no straight cuts where they meet), vary in size.
++// Owner, 2026-12-09: cleaner and crisper, white outlines, slide straight up (no sideways drift):
++// each column rises at its own steady speed; thin anti-aliased white rim, faint tinted body,
++// small sharp highlight. Output has alpha so the sky shows through.
+ // Same source runs as AGSL (Android 13+) and SkSL (PC). Uniforms:
+ //   iResolution, iTime (frozen for reduced motion), uIntensity 0..1, uRows (bubbles per screen height),
+ //   uSpeed, uColA/uColB/uColC (gradient stops).
+@@ -19,36 +21,8 @@ uniform float3 uColA;
+ uniform float3 uColB;
+ uniform float3 uColC;
+ 
+-float2 random(float2 uv) {
+-    return float2(fract(sin(dot(uv, float2(12.9898, 78.233))) * 43758.5453123));
+-}
+-
+-// Every bubble near this pixel, drawn on its own: the original took the nearest one only
+-// (Worley), which cut overlapping bubbles along a straight line. Returns (alpha, rim position).
+-float2 bubbles(float2 p) {
+-    float2 idx = floor(p);
+-    float2 f = fract(p);
+-    float2 best = float2(0.0);
+-    for (int y = -1; y <= 1; y++) {
+-        for (int x = -1; x <= 1; x++) {
+-            float2 nb = float2(float(x), float(y));
+-            float2 id = idx + nb;
+-            float2 rnd = random(id);
+-            float h = fract(rnd.x * 17.13);
+-            if (h > 0.5) continue; // half the cells stay empty: fewer bubbles
+-            float r = mix(0.28, 0.44, fract(rnd.x * 7.31));
+-            // Wobble around the cell centre; every bubble moves (speed never near zero).
+-            float sp = uSpeed * (0.5 + rnd.x);
+-            float2 pt = 0.5 + 0.25 * float2(cos(iTime * sp + h * 6.28), sin(iTime * sp * 0.8 + rnd.x * 6.28));
+-            float s = length(nb + pt - f) / r;
+-            if (s < 1.0) {
+-                // Clear centre, bright rim (the original's look), soft outer edge.
+-                float a = s * s * (1.0 - smoothstep(0.9, 1.0, s));
+-                if (a > best.x) best = float2(a, s);
+-            }
+-        }
+-    }
+-    return best;
++float hash(float2 p) {
++    return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453123);
+ }
+ 
+ // Looping gradient A -> B -> C -> A, stands in for the original's gradient texture.
+@@ -60,14 +34,42 @@ float3 gradient(float t) {
+ }
+ 
+ half4 main(float2 fragCoord) {
+-    float2 uv = fragCoord / iResolution;
+     float cell = iResolution.y / uRows;           // square cells, so bubbles stay round
+     float2 p = fragCoord / cell;
+-    p.y += iTime * 0.05;                          // slowly rising
+-    float2 b = bubbles(p);
+-    float3 col = gradient(uv.y * 2.0 + b.y * 0.3) * (0.6 + 0.9 * b.y);
+-    float a = clamp(b.x * 1.6, 0.0, 1.0) * uIntensity;
+-    return half4(half3(clamp(col, 0.0, 1.0) * a), half(a)); // premultiplied
++    float px = 1.0 / cell;                         // one pixel, in cell units
++    float4 acc = float4(0.0);                      // premultiplied
++    for (int x = -1; x <= 1; x++) {
++        // Each column scrolls up at its own steady speed; bubbles never move sideways.
++        float col = floor(p.x) + float(x);
++        float rise = uSpeed * (0.12 + 0.10 * hash(float2(col, 3.7)));
++        float py = p.y + iTime * rise;
++        for (int y = -1; y <= 1; y++) {
++            float row = floor(py) + float(y);
++            float2 id = float2(col, row);
++            float h = hash(id);
++            if (h > 0.45) continue;                // most cells stay empty
++            float r = mix(0.22, 0.42, hash(id + 5.1));
++            float2 c = float2(col + mix(0.3, 0.7, hash(id + 1.3)), row + mix(0.3, 0.7, hash(id + 2.9)));
++            float2 d = float2(p.x, py) - c;
++            float s = length(d) / r;
++            float aa = px / r;                     // one pixel, in bubble-radius units
++            if (s > 1.0 + aa) continue;
++            float edge = 1.0 - smoothstep(1.0 - aa, 1.0, s);
++            float rimW = 1.6 * aa;                 // about a 1.5 px outline at any size
++            float rim = smoothstep(1.0 - rimW - aa, 1.0 - rimW, s) * edge;
++            float bodyA = s * s * s * 0.30 * edge; // clear centre, tint toward the edge
++            float2 hd = (d / r - float2(-0.36, -0.40)) * float2(1.0, 1.6);
++            float hl = (1.0 - smoothstep(0.15 - 1.5 * aa, 0.15, length(hd))) * 0.85;
++            float3 rgb = gradient(c.y * 0.15 + d.y / r * 0.25 + h) * bodyA;
++            float a = bodyA;
++            float w = max(rim * 0.95, hl);         // white outline and highlight over the body
++            rgb = rgb * (1.0 - w) + float3(w);
++            a = a * (1.0 - w) + w;
++            acc = float4(rgb + acc.rgb * (1.0 - a), a + acc.a * (1.0 - a));
++        }
++    }
++    acc *= uIntensity;
++    return half4(half3(clamp(acc.rgb, 0.0, 1.0)), half(clamp(acc.a, 0.0, 1.0)));
+ }
+ """
+ }
+diff --git a/shared/src/test/kotlin/io/github/aeradawn/riptide/NameParserTest.kt b/shared/src/test/kotlin/io/github/aeradawn/riptide/NameParserTest.kt
+index 2e6b4aa..220e3fe 100644
+--- a/shared/src/test/kotlin/io/github/aeradawn/riptide/NameParserTest.kt
++++ b/shared/src/test/kotlin/io/github/aeradawn/riptide/NameParserTest.kt
+@@ -98,4 +98,13 @@ class NameParserTest {
+         assertEquals("death note", p.title)
+         assertEquals(2007, p.year)
+     }
++
++    /** A lone file with a clear episode mark joins a show; a bare trailing number doesn't. */
++    @Test fun episodeMarks() {
++        assertTrue(NameParser.parse("[SubsPlease] One Piece - 1117 (1080p) [F74089F4].mkv").marked)
++        assertTrue(NameParser.parse("Show.S01E02.1080p.mkv").marked)
++        assertTrue(NameParser.parse("Show Ep 5.mkv").marked)
++        assertFalse(NameParser.parse("[Grp] Ocean's 11.mkv").marked)
++        assertFalse(NameParser.parse("Carol 2015 1080p BluRay.mkv").marked)
++    }
+ }

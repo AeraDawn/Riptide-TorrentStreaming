@@ -24,5 +24,7 @@ it says so; otherwise it's the best lead. Mark fixed only after the owner confir
 | T3 | Content queued for download nobody chose; over-limit not deleted | Screenshot | Proven: watched episodes kept downloading; pinned torrents' cache never cleared | Fixed (unbuilt) |
 | U7 | Dropdown opens on the wrong side | Screenshot | — | Open |
 | U9 | Tomatometer / Metacritic misaligned with OMDb key | Screenshot | — | Open |
+| C1 | Cast fails "TV didn't respond" or needs a restart | Self-test log 2026-12-09 (Charade, 02:49:54); owner's own use | Proven: the previous cast's 60 s connect timer fired on the next cast (exactly 60 s after the first began) | Fix waiting for build |
+| A7 | Lone anime episode file added as a film ("One Piece!" 1999) | Screenshot 2026-12-09 | Proven: one-file torrents counted as shows only with a season number | Fix waiting for build |
 
 When investigating: note steps, platform/version, the log link, and the proven cause before fixing.
