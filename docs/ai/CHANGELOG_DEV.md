@@ -3,6 +3,8 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-09 — kick-start beta
+- Kick-start fixes (P21): index reads go straight to disk once it's all here (was 22.7 s); the 16 MB is measured from
+  the play position, not index reads (focus had lifted early); `MkvCuesTest` fixed (CI failure).
 - Kick-start (P19): an MKV's header pointer and index come in first, as exact bytes only (libtorrent4j riptide.6
   `setExactOnly`), everything else asleep; play once the index is here (10 s max); then only the next 16 MB is wanted
   until it's in, again whenever read-ahead drops below 16 MB (seeks too). Spare pieces and whole head pieces gone.

@@ -53,6 +53,16 @@ class TorrentStream(
     val isReleased: Boolean get() = released
     @Volatile var readPosition = 0L
         private set
+    /**
+     * Where the player reads the video (not the index at the end): kick-start measures its 16 MB
+     * from here. From the read position, reading the index looked like "16 MB here" (it's near the
+     * end of the file) and lifted focus, so the whole file downloaded instead (owner log 12-09 09:02).
+     */
+    @Volatile private var playPosition = 0L
+    /** The exact index bytes are all on disk: reads there skip libtorrent (see awaitData). */
+    @Volatile private var indexHere = false
+
+    private fun inIndex(pos: Long) = indexRange?.let { pos in it } == true
 
     /**
      * Pieces covering the first few MB: the header plus the first seconds of video. Counted
@@ -242,6 +252,7 @@ class TorrentStream(
     /** Called when the player opens the stream at a position (start or seek). */
     fun seekTo(position: Long) {
         readPosition = position
+        if (!inIndex(position)) playPosition = position
         TorrentEngine.debug("STREAM") { "seek to $position (piece ${pieceAt(position)}), window $windowStart..$windowEnd" }
         if (complete()) return
         // Already reading from here (the player reopens at the same place, e.g. after reading
@@ -405,7 +416,7 @@ class TorrentStream(
 
     /** Last piece of the [KICK_AHEAD] bytes from [around] (from the read position when it's in that piece). */
     private fun kickEnd(around: Int): Int {
-        val from = if (pieceAt(readPosition) == around) readPosition else max(0L, around.toLong() * pieceLength - fileOffset)
+        val from = if (pieceAt(playPosition) == around) playPosition else max(0L, around.toLong() * pieceLength - fileOffset)
         return min(lastPiece, pieceAt(min(length - 1, from + KICK_AHEAD - 1)))
     }
 
@@ -435,7 +446,7 @@ class TorrentStream(
         val now = System.currentTimeMillis()
         if (now - kickCheckedAt < 1_000) return
         kickCheckedAt = now
-        if (!complete() && !kickCovered(readPosition)) setFocus(true, piece)
+        if (!complete() && !kickCovered(playPosition)) setFocus(true, piece)
     }
 
     /**
@@ -455,14 +466,14 @@ class TorrentStream(
                 val now = System.currentTimeMillis()
                 // Kick-start: awake again once the next 16 MB is in (not during the header/index step).
                 val done = runCatching {
-                    (!kickIndex && kickCovered(readPosition)) || handle.status().isFinished || now - since > 90_000
+                    (!kickIndex && kickCovered(playPosition)) || handle.status().isFinished || now - since > 90_000
                 }.getOrDefault(true)
                 if (done) { setFocus(false, focusAround); break }
                 // Keep asking for the first missing block ahead, so the 16 MB fills in order
                 // from the fastest peers, not in whatever order libtorrent picks inside a piece.
                 if (!kickIndex && now - lastPump >= 1_000) runCatching {
                     lastPump = now
-                    val at = readPosition + readyAhead(readPosition)
+                    val at = playPosition + readyAhead(playPosition)
                     if (at < length) {
                         val p = pieceAt(at)
                         TorrentEngine.requestBlocks(handle, p, ((fileOffset + at - p.toLong() * pieceLength) / (16 * 1024)).toInt())
@@ -486,8 +497,16 @@ class TorrentStream(
     fun awaitData(position: Long, maxLen: Int, isClosed: () -> Boolean): Int {
         readPosition = position
         val piece = pieceAt(position)
-        val inExactIndex = indexRange?.let { position in it } == true
-        if (!inExactIndex) kickIfShort(piece)
+        val range = indexRange
+        val inExactIndex = range != null && position in range
+        if (!inExactIndex) { playPosition = position; kickIfShort(piece) }
+        // The player parses the index a few bytes per read: once its exact bytes are all on disk,
+        // read them straight away. Asking libtorrent on each read (havePiece, block requests) made
+        // 505 KB of index take 22.7 s (owner log 12-09 09:02).
+        if (inExactIndex && (indexHere || indexReady().also { indexHere = it })) {
+            readEarly += piece
+            return min(maxLen.toLong(), range!!.last + 1 - position).toInt()
+        }
         // The player parses an MKV's index a few bytes per read; checking libtorrent on each of
         // those made reading 300 KB of index take 5-7 s. A piece once here stays here.
         if (piece == lastHadPiece) {
@@ -698,10 +717,13 @@ class TorrentStream(
             fetchIndexPieces()
             return
         }
-        indexRange = r
-        fetchExactly(r, "MKV index")
+        // The index usually runs to (near) the end, and the player reads on to the end of the
+        // file after it (tags): fetch and treat that whole tail as the index (asked for above).
+        val whole = if (length - r.first <= 2L * 1024 * 1024) r.first until length else r
+        indexRange = whole
+        fetchExactly(whole, "MKV index")
         // Here while playing (kick-start focus on): its pieces sleep now, like the rest.
-        if (focused && !kickIndex && !released) sleepPieces(pieceAt(r.first)..pieceAt(r.last))
+        if (focused && !kickIndex && !released) sleepPieces(pieceAt(whole.first)..pieceAt(whole.last))
     }
 
     private fun sleepPieces(pieces: IntRange) = synchronized(focusLock) {
@@ -868,6 +890,7 @@ class TorrentStream(
         if (released) return
         setFocus(false, firstPiece)
         readPosition = 0
+        playPosition = 0
         prioritizeHead()
         setFocus(true, firstPiece)
     }

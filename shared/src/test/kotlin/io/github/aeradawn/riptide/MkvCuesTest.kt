@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 
 /** P17: the index pointer is found from the first few KB, not after 256 KB. */
 class MkvCuesTest {
-    private fun size(n: Int) = byteArrayOf(0x08, 0, 0, 0, 0, (n shr 16).toByte(), (n shr 8).toByte(), n.toByte()) // 8-byte vint
+    private fun size(n: Int) = byteArrayOf(0x01, 0, 0, 0, 0, (n shr 16).toByte(), (n shr 8).toByte(), n.toByte()) // 8-byte vint (marker 0x01)
     private fun el(id: ByteArray, body: ByteArray) = id + size(body.size) + body
     private val cuesId = byteArrayOf(0x1C, 0x53, 0xBB.toByte(), 0x6B)
 

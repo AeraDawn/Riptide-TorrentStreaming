@@ -7,7 +7,11 @@ This file is the only handoff: what's in flight and where the next group's code 
 - CI: f271cbe (startup/cast/fold-out build) passed. d6dd726, 348b578, 5b74f4b all passed (both apps compile, R1 included).
 - Owner testing those builds. W1 player preview: later (owner).
 
-## Built 2026-12-09 (kick-start), owner to test
+## Built 2026-12-09 09:1x: P21 kick-start fixes, owner to test (see TASKS.md P21)
+Owner to test: playing within ~4 s, no 20 s index read, "kick-start: pieces" stays on until 16 MB from the play position.
+Owner test of 77d8067 at 09:02: index in 3 s, then 22.7 s reading the index + focus lifted early → 26 s to play.
+
+## Built 2026-12-09 (kick-start, 77d8067), owner tested 09:02 (see P21)
 P17 index pointer from the first 16 KB; P19 kick-start; P20 exact-bytes-only index step (libtorrent4j riptide.6
 `setExactOnly`, fork 08c1034; maven 1718213, pinned in both settings.gradle.kts). Code map in `TASKS.md` P19/P20. Never compiled before CI.
 Likely CI errors: `RiptideExtra.setExactOnly` signature, `IntRange + IntRange` (List) `.distinct()` in `markExactOnly`.

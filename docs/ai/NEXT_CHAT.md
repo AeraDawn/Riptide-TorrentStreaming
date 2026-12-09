@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Check CI for the 2026-12-09 kick-start build (P17, P19, P20 + libtorrent4j riptide.6; see `CURRENT_TASK.md`).
+Check CI for the 2026-12-09 kick-start fix build (P21 on top of P17/P19/P20, libtorrent4j riptide.6; see `CURRENT_TASK.md`).
 Fix what the owner reports from its self-test; F1 search upgrade if approved (`tasks/search-network.md`); R3 watch profiles.
