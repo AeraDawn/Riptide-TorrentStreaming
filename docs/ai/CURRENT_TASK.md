@@ -13,12 +13,20 @@ Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log. F1 searc
 ## Waiting for "build" (applied in the working tree, not committed)
 All listed in `TASKS.md` "Waiting for build": L1 LUT memory, A6 range card (Up next badge removed), A7 lone anime
 episode added as a film, C1 cast connect timer, B3 wordmark, U12 fold-out motion, R6 Aero bubbles.
+Plus P15/P16 (startup, needs libtorrent4j riptide.5).
+**Build order (P15/P16 need the new library first):**
+1. Fork `AeraDawn/Libtorrent4j-block-request`: `git apply docs/ai/wip/libtorrent4j-riptide5.patch` there (adds
+   `requestSpan`, `raceTcp` in `patch/riptide_jni.cpp` + `RiptideExtra.java`, VERSION riptide.5, export checks for all 4),
+   commit, push main, wait for its CI to publish to `maven`. Checked here: compiles against libtorrent 2.1.0.0 headers (g++ -fsyntax-only).
+2. Riptide: put the new `maven` branch commit in `settings.gradle.kts` + `desktop/settings.gradle.kts` (version already riptide.5
+   in both build.gradle.kts, in the patch).
 **Code: `docs/ai/wip/next-build.patch`** (on top of d4516ed; replaces `lut-memory-fix.patch`). On "build":
 `git apply` it if the tree is clean, run `scripts/check.sh --quick`, one commit.
 Likely CI errors: `BoxWithConstraints` `constraints`/`maxWidth` in `Wordmark`; local
 `@Composable fun Letters` inside `BoxWithConstraints`; `scaleIn(transformOrigin=)` import in MainActivity/Main.kt.
 Owner to test: One Piece page (451–500 card, no Up next badge), add a lone "[SubsPlease] Show - 1117" file (should be a show),
-cast twice within a minute (self-test cast step), app open (fold + shine, after the intro), settings/library cards
+cast twice within a minute (self-test cast step), startup times in the self-test (time to first peers,
+"piece N wait over after" lines), app open (fold + shine, after the intro), settings/library cards
 fold out, Aero theme bubbles, LUT 65 resume.
 
 ## Built 2026-12-09, owner to test (shader files, NTSC, settings search)

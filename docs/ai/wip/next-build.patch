@@ -1,3 +1,16 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index be3c159..9c9c928 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -118,7 +118,7 @@ android {
+ }
+ 
+ // Riptide's build of libtorrent4j 2.1.0-39 (see settings.gradle.kts).
+-val libtorrent4j = "2.1.0-39-riptide.4"
++val libtorrent4j = "2.1.0-39-riptide.5"
+ val media3 = "1.9.0"
+ 
+ dependencies {
 diff --git a/app/src/main/java/io/github/aeradawn/riptide/MainActivity.kt b/app/src/main/java/io/github/aeradawn/riptide/MainActivity.kt
 index b02f4a9..2509def 100644
 --- a/app/src/main/java/io/github/aeradawn/riptide/MainActivity.kt
@@ -89,6 +102,19 @@ index 4fda943..2c47a04 100644
          step("Casting ${media.fileName.ifEmpty { "video" }} directly to ${device.name}")
          armWatchdog(60_000, "${device.name} didn't respond. Check the TV is on and on the same network, then try again.")
          // Leave any AirPlay session; a different Chromecast is swapped when its route is selected.
+diff --git a/desktop/build.gradle.kts b/desktop/build.gradle.kts
+index d28d921..093d362 100644
+--- a/desktop/build.gradle.kts
++++ b/desktop/build.gradle.kts
+@@ -80,7 +80,7 @@ tasks.test {
+ }
+ 
+ // Riptide's build of libtorrent4j 2.1.0-39 (see settings.gradle.kts).
+-val libtorrent4j = "2.1.0-39-riptide.4"
++val libtorrent4j = "2.1.0-39-riptide.5"
+ 
+ dependencies {
+     // Community torrent-site definitions (YAML) and the HTML they're read with.
 diff --git a/desktop/src/main/kotlin/io/github/aeradawn/riptide/Main.kt b/desktop/src/main/kotlin/io/github/aeradawn/riptide/Main.kt
 index 597b000..dca2cdf 100644
 --- a/desktop/src/main/kotlin/io/github/aeradawn/riptide/Main.kt
@@ -286,6 +312,91 @@ index a7eed9d..caa78e2 100644
      }
  }
 +
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentEngine.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentEngine.kt
+index 6cb6e45..c5cc819 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentEngine.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentEngine.kt
+@@ -921,6 +921,7 @@ object TorrentEngine {
+                 th = session.find(sha1)
+                 if (th != null && th.isValid && runCatching { th.status().hasMetadata() }.getOrDefault(false)) break
+                 if (System.currentTimeMillis() > deadline) return null
++                if (th != null && th.isValid) raceTcp(th)
+                 delay(200)
+             }
+             th!!.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
+@@ -1200,6 +1201,7 @@ object TorrentEngine {
+         while (!handle.havePiece(piece)) {
+             if (ready != null && ready()) return
+             val now = System.currentTimeMillis()
++            raceTcp(handle)
+             if (now - stallCheck >= 1000) {
+                 stallCheck = now
+                 runCatching { dropStalledPeers(handle, piece) }
+@@ -1248,10 +1250,18 @@ object TorrentEngine {
+         if (key == lastBlockAsk && now - lastBlockAskAt < 1000) return
+         lastBlockAsk = key; lastBlockAskAt = now
+         try {
+-            org.libtorrent4j.swig.RiptideExtra.requestBlocks(session.swig(), handle.swig(), piece, fromBlock, BLOCK_REQUEST_COUNT, BLOCK_REQUEST_PEERS)
++            // riptide.5: the next 1 MB, across pieces, each block from the peer that should deliver it
++            // soonest (the first 4 from two peers). Older library: 16 blocks of this piece from 3 peers.
++            if (spanRequests) try {
++                org.libtorrent4j.swig.RiptideExtra.requestSpan(session.swig(), handle.swig(), piece, fromBlock, SPAN_BLOCKS, SPAN_PEERS, SPAN_DUP)
++            } catch (e: UnsatisfiedLinkError) { spanRequests = false }
++            if (!spanRequests) org.libtorrent4j.swig.RiptideExtra.requestBlocks(session.swig(), handle.swig(), piece, fromBlock, BLOCK_REQUEST_COUNT, BLOCK_REQUEST_PEERS)
+             if (lastBlockRequestLogged != piece) {
+                 lastBlockRequestLogged = piece
+-                debug("STREAM") { "asking the fastest peers for blocks $fromBlock-${fromBlock + BLOCK_REQUEST_COUNT - 1} of piece $piece" }
++                debug("STREAM") {
++                    if (spanRequests) "asking peers for the next $SPAN_BLOCKS blocks from block $fromBlock of piece $piece (spread by speed)"
++                    else "asking the fastest peers for blocks $fromBlock-${fromBlock + BLOCK_REQUEST_COUNT - 1} of piece $piece"
++                }
+             }
+         } catch (e: UnsatisfiedLinkError) {
+             blockRequests = false
+@@ -1261,6 +1271,30 @@ object TorrentEngine {
+         }
+     }
+ 
++    @Volatile private var spanRequests = true
++    @Volatile private var tcpRace = true
++    private val lastRace = java.util.concurrent.ConcurrentHashMap<String, Long>()
++
++    /**
++     * While waiting on a torrent (its file list, or a piece the player needs): uTP connection
++     * attempts with no answer after [TCP_RACE_AFTER_MS] are switched to TCP now, not after
++     * libtorrent's 3 s uTP timeout (riptide.5 `raceTcp`). At most every 300 ms per torrent.
++     */
++    private fun raceTcp(handle: TorrentHandle) {
++        if (!tcpRace || !canRequestBlocks) return
++        val key = runCatching { handle.infoHash().toHex() }.getOrNull() ?: return
++        val now = System.currentTimeMillis()
++        if (now - (lastRace[key] ?: 0L) < 300) return
++        lastRace[key] = now
++        try {
++            org.libtorrent4j.swig.RiptideExtra.raceTcp(session.swig(), handle.swig(), TCP_RACE_AFTER_MS)
++        } catch (e: UnsatisfiedLinkError) {
++            tcpRace = false
++        } catch (e: Exception) {
++            debug("STREAM") { "TCP race failed: $e" }
++        }
++    }
++
+     /** True while Riptide's libtorrent4j block requests are available (not on the stock build). */
+     internal val canRequestBlocks: Boolean get() = blockRequests && Settings.current.blockRequests
+     @Volatile private var rangeRequests = true
+@@ -1308,6 +1342,12 @@ object TorrentEngine {
+     /** 256 KB from where the player reads, from up to 3 peers each (whichever answers first). */
+     private const val BLOCK_REQUEST_COUNT = 16
+     private const val BLOCK_REQUEST_PEERS = 3
++    /** requestSpan: 1 MB ahead, spread over up to 8 peers; the first 4 blocks (64 KB) from two. */
++    private const val SPAN_BLOCKS = 64
++    private const val SPAN_PEERS = 8
++    private const val SPAN_DUP = 4
++    /** Live uTP peers answer within a round trip (well under 0.7 s on most connections). */
++    private const val TCP_RACE_AFTER_MS = 700
+ 
+     /** When each torrent was last re-announced because it had no peers while the player waited. */
+     private val lonelyAnnounce = ConcurrentHashMap<String, Long>()
 diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Backdrops.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Backdrops.kt
 index 15f7498..a674bae 100644
 --- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/Backdrops.kt
