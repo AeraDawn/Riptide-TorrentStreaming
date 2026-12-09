@@ -7,7 +7,14 @@ This file is the only handoff: what's in flight and where the next group's code 
 - CI: f271cbe (startup/cast/fold-out build) passed. d6dd726, 348b578, 5b74f4b all passed (both apps compile, R1 included).
 - Owner testing those builds. W1 player preview: later (owner).
 
-## Built 2026-12-09 10:0x: P24 (block requests with two readers), P25 (don't wait for the header), P26a (play after 1 s)
+## Built 2026-12-09 10:2x: P26c (seek piece by exact bytes), P27 (MP4 index with its header), P28 (focus readers)
+Details/code map in `TASKS.md` P26/P27/P28 (all `TorrentStream.kt`). Never compiled before CI. Likely CI errors: `return` inside
+`synchronized` in `startSeekExact`, `return@runCatching` in `addToFocus`. Owner to test (self-test, verbose): Breaking Bad S03E02
+opens faster ("MP4 index here" sooner after "found"), 50% seek < 4.7 s with a "P26c" line; GoT (32 MB pieces) seeks; NotLD 49% seek:
+focus at the player's piece, not a "second reader" at it, and "second reader" lines once per 16 MB, not per piece.
+CI for 10:0x (f2b5b89): passed. Owner logs 10:02/10:08/10:12: all PASS (BB 5.5/9.5 s to play, NotLD 5.0, Charade 7.5).
+
+## Built 2026-12-09 10:0x (f2b5b89, CI passed): P24 (block requests with two readers), P25 (don't wait for the header), P26a (play after 1 s)
 P25: `headerAndIndex` wait loop. P26a: `PlayerActivity` bufferForPlayback 1 s. Owner to test: One Piece opens ≤ ~6 s, GoT seeks faster,
 no "asking peers" flood during the TV conversion, no stall right after a seek. Seek ideas (P26): (a) player starts after 1 s of video instead of 2.5 s
 (`PlayerActivity` `setBufferDurationsMs` 3rd arg), (b) seek to the keyframe before the target (`SeekParameters.PREVIOUS_SYNC`),

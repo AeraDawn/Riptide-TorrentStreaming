@@ -3,6 +3,8 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-09 — kick-start beta
+- Seeks in big pieces fetch only the bytes ahead of the play position first (P26c); an MP4 index at the end is asked for
+  whole as soon as its place is known (P27); focus no longer moved by the wrong reader or left on the old spot after a jump (P28).
 - Play (and resume after a seek) once 1 s is buffered, not 2.5 s (P26a); playing no longer waits for the whole MKV header (P25,
   it made One Piece take 11 s); block requests asked once a second per spot, so two readers don't flood peers (P24).
 - Kick-start: the whole MKV header (fonts can make it MBs) comes in with the index, as exact bytes (P23); a second
