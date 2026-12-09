@@ -7,6 +7,15 @@ This file is the only handoff: what's in flight and where the next group's code 
 - CI: f271cbe (startup/cast/fold-out build) passed. d6dd726, 348b578, 5b74f4b all passed (both apps compile, R1 included).
 - Owner testing those builds. W1 player preview: later (owner).
 
+## Built 2026-12-09 09:3x: P22 (two readers thrash the kick-start focus) + P23 (whole MKV header with the index)
+P22: TorrentStream `addToFocus`/`focusReadAt`, log dedupe in TorrentStream + TorrentEngine.
+P23: `MkvCues.Hidden.parts`/`elementEnd`, `TorrentStream.HeaderFetch`/`headerBytes`/`HEADER_MAX`, test in `MkvCuesTest`.
+Likely CI errors: `HeaderFetch` inner class use of `bytesReady`/`askFor`; `MkvCues.Hidden.NONE` default.
+Owner to test (P23): One Piece self-test plays ~2.7 s sooner; line "kick-start: header to byte N (… KB more) with the index".
+Owner self-test 09:21 One Piece: opened → index 2.5 s → playing 6.3 s.
+Owner self-test 09:20 of P21: playing 6.8 s after opening (index 3.9 s), all PASS. Owner to test after build: no flood of
+"focus lifted"/"kick-start: pieces" lines during "TV conversion"; one "kick-start: also pieces … (second reader)" line instead.
+
 ## Built 2026-12-09 09:1x: P21 kick-start fixes, owner to test (see TASKS.md P21)
 Owner to test: playing within ~4 s, no 20 s index read, "kick-start: pieces" stays on until 16 MB from the play position.
 Owner test of 77d8067 at 09:02: index in 3 s, then 22.7 s reading the index + focus lifted early → 26 s to play.

@@ -1176,7 +1176,9 @@ object TorrentEngine {
      * Waits until [piece] is downloaded, or until [ready] says enough of it is (blocks already on
      * disk that the reader can use before the whole piece is in).
      */
+    // Last two pieces logged: two readers alternating (TV converter) logged every read.
     @Volatile private var lastWaitLogged = -1
+    @Volatile private var prevWaitLogged = -1
 
     internal fun awaitPiece(handle: TorrentHandle, piece: Int, ready: (() -> Boolean)? = null, fromBlock: Int = 0, isClosed: () -> Boolean) {
         if (handle.havePiece(piece)) return
@@ -1185,7 +1187,7 @@ object TorrentEngine {
         // Reading pieces before they're complete means many short waits on the same piece: log
         // the first wait for each piece, and the end of waits that took a while (these two lines
         // were 14,000 of a 30-minute test's log).
-        if (lastWaitLogged != piece) { lastWaitLogged = piece; debug("STREAM", "waiting for piece $piece on ${Thread.currentThread().name}") }
+        if (lastWaitLogged != piece && prevWaitLogged != piece) { prevWaitLogged = lastWaitLogged; lastWaitLogged = piece; debug("STREAM", "waiting for piece $piece on ${Thread.currentThread().name}") }
         try { awaitPieceLoop(handle, piece, isClosed, since, ready, fromBlock) { now -> if (verbose && now - reported >= 3000) { reported = now; true } else false } }
         finally {
             val took = System.currentTimeMillis() - since

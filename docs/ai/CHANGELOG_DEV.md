@@ -3,6 +3,8 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-09 — kick-start beta
+- Kick-start: the whole MKV header (fonts can make it MBs) comes in with the index, as exact bytes (P23); a second
+  reader (TV converter) is added to the focus instead of moving it back and forth on every read, log lines deduped (P22).
 - Kick-start fixes (P21): index reads go straight to disk once it's all here (was 22.7 s); the 16 MB is measured from
   the play position, not index reads (focus had lifted early); `MkvCuesTest` fixed (CI failure).
 - Kick-start (P19): an MKV's header pointer and index come in first, as exact bytes only (libtorrent4j riptide.6

@@ -47,4 +47,24 @@ class MkvCuesTest {
         assertEquals(false, MkvCues.hideIndex(f).needMore)
         assertNotNull(MkvCues.hideIndex(f).found)
     }
+
+    /** P23: the SeekHead's other entries (here Attachments, fonts) give where the header ends. */
+    @Test fun headerPartsAndTheirEnd() {
+        fun pos(n: Int) = byteArrayOf((n shr 24).toByte(), (n shr 16).toByte(), (n shr 8).toByte(), n.toByte())
+        fun seek(id: ByteArray, at: Int) = el(byteArrayOf(0x4D, 0xBB.toByte()),
+            el(byteArrayOf(0x53, 0xAB.toByte()), id) + el(byteArrayOf(0x53, 0xAC.toByte()), pos(at)))
+        val attachId = byteArrayOf(0x19, 0x41, 0xA4.toByte(), 0x69)
+        val ebml = el(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte()), byteArrayOf(0x42, 0x82.toByte(), 0x84.toByte()) + "webm".toByteArray())
+        val segHead = byteArrayOf(0x18, 0x53, 0x80.toByte(), 0x67, 0x01, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte())
+        // Both Seek entries have the same size, so the SeekHead's size is known before the positions.
+        val headSize = el(byteArrayOf(0x11, 0x4D, 0x9B.toByte(), 0x74), seek(cuesId, 0) + seek(attachId, 0)).size
+        val seekHead = el(byteArrayOf(0x11, 0x4D, 0x9B.toByte(), 0x74), seek(cuesId, 700_000_000) + seek(attachId, headSize))
+        val attachments = el(attachId, ByteArray(100 * 1024))
+        val f = File.createTempFile("cues", ".mkv").apply { deleteOnExit(); writeBytes(ebml + segHead + seekHead + attachments + ByteArray(1024)) }
+        val dataStart = (ebml.size + segHead.size).toLong()
+        val r = MkvCues.hideIndex(f)
+        assertNotNull(r.found)
+        assertEquals(listOf(dataStart + headSize), r.parts)
+        assertEquals(dataStart + headSize + attachments.size, MkvCues.elementEnd(f, r.parts[0]))
+    }
 }

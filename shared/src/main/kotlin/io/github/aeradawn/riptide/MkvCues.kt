@@ -66,6 +66,8 @@ object MkvCues {
             var cuesAt = -1L
             var seekIdDataAt = -1L
             var seekIdLen = 0L
+            // Where the SeekHead says the other header parts are (fonts can make these MBs).
+            val parts = ArrayList<Long>()
             val limit = dataStart + 2 * 1024 * 1024
             while (at < limit) {
                 // Only the first [readable] bytes are on disk; past them it's zeros, not header.
@@ -83,32 +85,37 @@ object MkvCues {
                             if (sk.id == ID_SEEK) {
                                 var d = c + sk.headerLen
                                 val de = d + sk.size
-                                var idAt = -1L; var idLen = 0L; var isCues = false; var pos = -1L
+                                var idAt = -1L; var idLen = 0L; var isCues = false; var pos = -1L; var sid = -1L
                                 while (d < de) {
                                     val e = readHeader(f, d) ?: break
-                                    if (e.id == ID_SEEK_ID) { idAt = d + e.headerLen; idLen = e.size; isCues = readUInt(f, idAt, e.size) == ID_CUES }
+                                    if (e.id == ID_SEEK_ID) { idAt = d + e.headerLen; idLen = e.size; sid = readUInt(f, idAt, e.size); isCues = sid == ID_CUES }
                                     if (e.id == ID_SEEK_POSITION) pos = readUInt(f, d + e.headerLen, e.size)
                                     d += e.headerLen + e.size
                                 }
                                 if (isCues && pos >= 0) { cuesAt = dataStart + pos; seekIdDataAt = idAt; seekIdLen = idLen }
+                                else if (pos >= 0 && sid != ID_CLUSTER) parts += dataStart + pos
                             }
                             c += sk.headerLen + sk.size
                         }
                         // Index far past the header (at the end, as usual): it comes after the
                         // video, so no need to read on to the first Cluster (P17: saves seconds).
-                        if (cuesAt >= limit && seekIdDataAt >= 0 && seekIdLen == 4L) return Hidden(hidePatch(seekIdDataAt) to cuesAt, false)
+                        if (cuesAt >= limit && seekIdDataAt >= 0 && seekIdLen == 4L) return Hidden(hidePatch(seekIdDataAt) to cuesAt, false, parts.filter { it < cuesAt })
                     }
                 }
                 if (h.unknown) break
                 at += h.headerLen + h.size
             }
             if (cuesAt < 0 || seekIdDataAt < 0 || seekIdLen != 4L) return Hidden.NONE
-            Hidden(hidePatch(seekIdDataAt) to cuesAt, false)
+            Hidden(hidePatch(seekIdDataAt) to cuesAt, false, parts.filter { it < cuesAt })
         }
     }.getOrElse { Hidden.NONE }
 
-    /** [hideIndex]'s answer: [found] = the patch and where the Cues start; [needMore] = the bytes on disk so far can't tell yet. */
-    class Hidden(val found: Pair<Patch, Long>?, val needMore: Boolean) {
+    /**
+     * [hideIndex]'s answer: [found] = the patch and where the Cues start; [needMore] = the bytes on
+     * disk so far can't tell yet; [parts] = file positions of the other header parts the SeekHead
+     * lists (Info, Tracks, Attachments, …) before the Cues: the header ends where the last one does.
+     */
+    class Hidden(val found: Pair<Patch, Long>?, val needMore: Boolean, val parts: List<Long> = emptyList()) {
         companion object { val NONE = Hidden(null, false) }
     }
 
@@ -116,6 +123,11 @@ object MkvCues {
     private fun hidePatch(seekIdDataAt: Long) = Patch(Long.MAX_VALUE / 2, ByteArray(0), seekIdDataAt, byteArrayOf(0x15, 0x49, 0xA9.toByte(), 0x66), 0)
 
     private const val ID_SEEK_POSITION = 0x53ACL
+
+    /** End (file position) of the element starting at [at]; null if its header isn't readable or its size is unknown. */
+    fun elementEnd(file: File, at: Long): Long? = runCatching {
+        RandomAccessFile(file, "r").use { f -> readHeader(f, at)?.takeIf { !it.unknown }?.let { at + it.headerLen + it.size } }
+    }.getOrNull()
 
     private class Header(val id: Long, val size: Long, val headerLen: Int, val sizeLen: Int, val unknown: Boolean)
 
