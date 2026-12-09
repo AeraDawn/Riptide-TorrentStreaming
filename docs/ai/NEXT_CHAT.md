@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Check CI for the 2026-12-09 10:2x build (P26c exact seek piece, P27 MP4 index with header, P28 focus readers; see `CURRENT_TASK.md`).
-Fix what the owner reports from its self-test; F1 search upgrade if approved (`tasks/search-network.md`); R3 watch profiles.
+Check CI for the 2026-12-09 14:0x build (P29: focus follows the player after a jump; no flip with two readers; see `CURRENT_TASK.md`).
+Fix what the owner reports from its GoT self-test; F1 search upgrade if approved (`tasks/search-network.md`); R3 watch profiles.

@@ -3,6 +3,8 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-09 — kick-start beta
+- After a jump the player's real spot gets the focus even when the estimate is far off (P29, GoT 49% seek 6.1 s); with two
+  readers (cast + converter) focus no longer flips every 0.2 s (P29).
 - Seeks in big pieces fetch only the bytes ahead of the play position first (P26c); an MP4 index at the end is asked for
   whole as soon as its place is known (P27); focus no longer moved by the wrong reader or left on the old spot after a jump (P28).
 - Play (and resume after a seek) once 1 s is buffered, not 2.5 s (P26a); playing no longer waits for the whole MKV header (P25,

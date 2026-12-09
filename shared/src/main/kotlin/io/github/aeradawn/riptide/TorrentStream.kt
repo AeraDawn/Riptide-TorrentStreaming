@@ -281,6 +281,7 @@ class TorrentStream(
         // Reads at the old spot no longer mean someone plays there (owner log 12-09 10:12: the
         // player's real spot became a "second reader" and focus stayed on the old one).
         focusReadAt = 0L
+        jumpReadPending = true
         jumpAskedAt = System.currentTimeMillis()
         pendingExpect = fraction
         expectRunner.execute {
@@ -292,6 +293,8 @@ class TorrentStream(
     @Volatile private var pendingExpect: Double? = null
     @Volatile private var jumpAskedAt = 0L
     @Volatile private var lastSeekAt = 0L
+    /** P29: the first missing-piece read after a jump is the player's real spot: it moves the focus. */
+    @Volatile private var jumpReadPending = false
 
     fun expect(fraction: Double) {
         if (released || !handle.isValid || complete()) return
@@ -312,7 +315,8 @@ class TorrentStream(
         prioritizeTail()
         // The player may already be reading near the estimate (it often starts ~10 MB earlier):
         // focus there, not on the estimate (owner log 12-09 10:12, piece 1520 vs 1540).
-        val readerHere = lastSeekAt >= jumpAskedAt && kotlin.math.abs(playPosition - estimate) <= 2 * KICK_AHEAD
+        // P29: however far off the estimate is (GoT, 32 MB pieces: 160 MB, owner log 12-09 12:12).
+        val readerHere = lastSeekAt >= jumpAskedAt
         val around = if (readerHere) pieceAt(playPosition) else start
         if (focused && focusAround == around) return
         if (!nearbyReady(around)) { setFocus(false, around); setFocus(true, around) }
@@ -395,6 +399,7 @@ class TorrentStream(
                 // While the player waits (starting, after a seek): more peers for this torrent.
                 TorrentEngine.boostConnections(handle, true)
                 focusAround = around
+                focusPos = if (pieceAt(playPosition) == around) playPosition else max(0L, around.toLong() * pieceLength - fileOffset)
                 watchFocus()
                 // P26c: in a big seek piece, only the bytes from the play position on (libtorrent's
                 // picker leaves the piece alone; Riptide asks for the bytes ahead), not the whole
@@ -430,6 +435,11 @@ class TorrentStream(
     }
 
     @Volatile private var focusAround = 0
+    /**
+     * P29: where the focused reader is. With two readers (cast + converter) [playPosition] follows
+     * whichever read last, so the other spot looked covered and focus flipped every 0.2 s (owner log 12-09 12:13).
+     */
+    @Volatile private var focusPos = 0L
     /** Last piece of the kick-start range (the next [KICK_AHEAD] bytes) while focused. */
     @Volatile private var kickLast = -1
     /** P26c: the seek piece being fetched by exact bytes from the play position, or -1. */
@@ -545,14 +555,14 @@ class TorrentStream(
                 val now = System.currentTimeMillis()
                 // Kick-start: awake again once the next 16 MB is in (not during the header/index step).
                 val done = runCatching {
-                    (!kickIndex && kickCovered(playPosition)) || handle.status().isFinished || now - since > 90_000
+                    (!kickIndex && kickCovered(focusPos)) || handle.status().isFinished || now - since > 90_000
                 }.getOrDefault(true)
                 if (done) { setFocus(false, focusAround); break }
                 // Keep asking for the first missing block ahead, so the 16 MB fills in order
                 // from the fastest peers, not in whatever order libtorrent picks inside a piece.
                 if (!kickIndex && now - lastPump >= 1_000) runCatching {
                     lastPump = now
-                    val at = playPosition + readyAhead(playPosition)
+                    val at = focusPos + readyAhead(focusPos)
                     if (at < length) {
                         val p = pieceAt(at)
                         TorrentEngine.requestBlocks(handle, p, ((fileOffset + at - p.toLong() * pieceLength) / (16 * 1024)).toInt())
@@ -580,7 +590,10 @@ class TorrentStream(
         val range = indexRange
         val inExactIndex = range != null && position in range
         if (!inExactIndex) { playPosition = position; kickIfShort(piece) }
-        if (focused && piece in focusAround..kickLast) focusReadAt = System.currentTimeMillis()
+        if (focused && piece in focusAround..kickLast) {
+            focusReadAt = System.currentTimeMillis()
+            if (!inExactIndex) focusPos = position
+        }
         // The player parses the index a few bytes per read: once its exact bytes are all on disk,
         // read them straight away. Asking libtorrent on each read (havePiece, block requests) made
         // 505 KB of index take 22.7 s (owner log 12-09 09:02).
@@ -610,8 +623,12 @@ class TorrentStream(
                     val now = System.currentTimeMillis()
                     // A read inside a second spot is that reader, not a move (owner log 12-09 10:08:
                     // the player's 2.4 s wait at the MP4 index moved the focus off the start).
+                    // P29: the first read after a jump is the player's real spot, not a second reader
+                    // (GoT 49% seek: focus stayed on the estimate, 6.1 s; owner log 12-09 12:12).
+                    val afterJump = jumpReadPending && now - jumpAskedAt < 5_000
+                    jumpReadPending = false
                     if (focused && piece !in focusAround..kickLast && !inFocusSpot(piece)) {
-                        if (now - focusReadAt < 1_500) addToFocus(piece) else setFocus(false, piece)
+                        if (!afterJump && now - focusReadAt < 1_500) addToFocus(piece) else setFocus(false, piece)
                     }
                     setFocus(true, piece)
                     // Focus may have been set at a jump before the player's exact spot was known.

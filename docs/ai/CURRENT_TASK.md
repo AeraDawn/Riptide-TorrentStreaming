@@ -1,9 +1,16 @@
 # Current task
 
-Updated 2026-12-09. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
+Updated 2026-12-09 14:00. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
 ## State
+- CI for 0ef005b (P26c/P27/P28) passed. Owner self-tests 12:04-12:14: all PASS. BB S04E02 50% seek 2.4 s with P26c; GoT 14% seek 2.2 s.
+
+## Built 2026-12-09 14:0x: P29 (focus to the player's spot after a jump; no flip with two readers)
+`TorrentStream.kt`: `jumpReadPending`, `focusPos`, `expect` readerHere. Details in `TASKS.md` P29. Owner to test: GoT self-test,
+49% seek < 4 s with a P26c line, no "second reader" for the player's piece; during cast no "focus lifted" every 0.2 s.
+Still open: GoT 5.2 s stall right after start (swarm or 16 MB window vs 32 MB pieces).
+
 - CI: f271cbe (startup/cast/fold-out build) passed. d6dd726, 348b578, 5b74f4b all passed (both apps compile, R1 included).
 - Owner testing those builds. W1 player preview: later (owner).
 
