@@ -2,6 +2,15 @@
 
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
+## 2026-12-09 — next beta (startup, cast, One Piece fixes, fold-outs)
+- libtorrent4j riptide.5: `requestSpan` (next 1 MB spread over peers by expected finish) and `raceTcp` (uTP attempts
+  with no answer after 0.7 s switch to TCP) used while waiting on a piece or metadata (P15, P16).
+- Cast: an earlier cast's 60 s connect timer no longer fails the next cast (C1).
+- Lone "[Group] Show - 1117" files are shows, not films (A7); range cards lost the Up next badge (A6).
+- LUT import/load streamed into a FloatArray (L1, out of memory with size-65 LUTs).
+- Wordmark as tall as the logo, folds out after the intro with a shine (B3); fold-out entrances and page opens (U12);
+  Aero bubbles crisp, white-rimmed, rising straight up (R6).
+
 ## 2026-12-09 — next beta (shader files, NTSC, settings search)
 - Effects are shader files (`app/src/main/assets/shaders`), read by `ShaderFiles.kt` (mpv //!HOOK and libretro .glsl)
   and run by `FxChain.kt`; import your own in the Picture panel. CRTs: 480 lines, drawn at screen size (visible

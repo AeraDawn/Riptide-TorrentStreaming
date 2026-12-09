@@ -38,7 +38,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Plays once per launch. */
-private object LaunchIntroState { var played = false }
+internal object LaunchIntroState {
+    var played = false
+    /** True while the intro covers the app; the header wordmark waits for it before folding out. */
+    var running by mutableStateOf(false)
+}
 
 /** The app's version (e.g. "1.5.72"), set at startup; shown on the launch screen and in reports. */
 object AppVersion { var name: String = "" }
@@ -96,6 +100,10 @@ fun RiptideMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier
 @Composable
 fun LaunchIntro() {
     var visible by remember { mutableStateOf(!LaunchIntroState.played && !ThemeState.reduceMotion) }
+    androidx.compose.runtime.DisposableEffect(visible) {
+        LaunchIntroState.running = visible
+        onDispose { LaunchIntroState.running = false }
+    }
     if (!visible) return
     var t by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {

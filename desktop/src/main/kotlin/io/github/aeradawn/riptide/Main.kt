@@ -6,7 +6,6 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -294,7 +293,7 @@ private fun StreamApp() {
                                 when {
                                     toTab -> fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(140))) togetherWith fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(110)))
                                     targetState is Screen.Media || initialState is Screen.Media -> fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(180))) togetherWith fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(130)))
-                                    else -> (fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(180))) + slideInHorizontally(tween(io.github.aeradawn.riptide.ui.motionMs(220))) { it / 12 }) togetherWith fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(130)))
+                                    else -> (fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(180))) + androidx.compose.animation.scaleIn(tween(io.github.aeradawn.riptide.ui.motionMs(240)), initialScale = 0.96f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f))) togetherWith fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(130)))
                                 }
                             },
                             contentKey = { it },

@@ -921,6 +921,7 @@ object TorrentEngine {
                 th = session.find(sha1)
                 if (th != null && th.isValid && runCatching { th.status().hasMetadata() }.getOrDefault(false)) break
                 if (System.currentTimeMillis() > deadline) return null
+                if (th != null && th.isValid) raceTcp(th)
                 delay(200)
             }
             th!!.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
@@ -1200,6 +1201,7 @@ object TorrentEngine {
         while (!handle.havePiece(piece)) {
             if (ready != null && ready()) return
             val now = System.currentTimeMillis()
+            raceTcp(handle)
             if (now - stallCheck >= 1000) {
                 stallCheck = now
                 runCatching { dropStalledPeers(handle, piece) }
@@ -1248,16 +1250,48 @@ object TorrentEngine {
         if (key == lastBlockAsk && now - lastBlockAskAt < 1000) return
         lastBlockAsk = key; lastBlockAskAt = now
         try {
-            org.libtorrent4j.swig.RiptideExtra.requestBlocks(session.swig(), handle.swig(), piece, fromBlock, BLOCK_REQUEST_COUNT, BLOCK_REQUEST_PEERS)
+            // riptide.5: the next 1 MB, across pieces, each block from the peer that should deliver it
+            // soonest (the first 4 from two peers). Older library: 16 blocks of this piece from 3 peers.
+            if (spanRequests) try {
+                org.libtorrent4j.swig.RiptideExtra.requestSpan(session.swig(), handle.swig(), piece, fromBlock, SPAN_BLOCKS, SPAN_PEERS, SPAN_DUP)
+            } catch (e: UnsatisfiedLinkError) { spanRequests = false }
+            if (!spanRequests) org.libtorrent4j.swig.RiptideExtra.requestBlocks(session.swig(), handle.swig(), piece, fromBlock, BLOCK_REQUEST_COUNT, BLOCK_REQUEST_PEERS)
             if (lastBlockRequestLogged != piece) {
                 lastBlockRequestLogged = piece
-                debug("STREAM") { "asking the fastest peers for blocks $fromBlock-${fromBlock + BLOCK_REQUEST_COUNT - 1} of piece $piece" }
+                debug("STREAM") {
+                    if (spanRequests) "asking peers for the next $SPAN_BLOCKS blocks from block $fromBlock of piece $piece (spread by speed)"
+                    else "asking the fastest peers for blocks $fromBlock-${fromBlock + BLOCK_REQUEST_COUNT - 1} of piece $piece"
+                }
             }
         } catch (e: UnsatisfiedLinkError) {
             blockRequests = false
             log("STREAM", "block requests unavailable in this libtorrent build")
         } catch (e: Exception) {
             debug("STREAM") { "block request failed: $e" }
+        }
+    }
+
+    @Volatile private var spanRequests = true
+    @Volatile private var tcpRace = true
+    private val lastRace = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * While waiting on a torrent (its file list, or a piece the player needs): uTP connection
+     * attempts with no answer after [TCP_RACE_AFTER_MS] are switched to TCP now, not after
+     * libtorrent's 3 s uTP timeout (riptide.5 `raceTcp`). At most every 300 ms per torrent.
+     */
+    private fun raceTcp(handle: TorrentHandle) {
+        if (!tcpRace || !canRequestBlocks) return
+        val key = runCatching { handle.infoHash().toHex() }.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        if (now - (lastRace[key] ?: 0L) < 300) return
+        lastRace[key] = now
+        try {
+            org.libtorrent4j.swig.RiptideExtra.raceTcp(session.swig(), handle.swig(), TCP_RACE_AFTER_MS)
+        } catch (e: UnsatisfiedLinkError) {
+            tcpRace = false
+        } catch (e: Exception) {
+            debug("STREAM") { "TCP race failed: $e" }
         }
     }
 
@@ -1308,6 +1342,12 @@ object TorrentEngine {
     /** 256 KB from where the player reads, from up to 3 peers each (whichever answers first). */
     private const val BLOCK_REQUEST_COUNT = 16
     private const val BLOCK_REQUEST_PEERS = 3
+    /** requestSpan: 1 MB ahead, spread over up to 8 peers; the first 4 blocks (64 KB) from two. */
+    private const val SPAN_BLOCKS = 64
+    private const val SPAN_PEERS = 8
+    private const val SPAN_DUP = 4
+    /** Live uTP peers answer within a round trip (well under 0.7 s on most connections). */
+    private const val TCP_RACE_AFTER_MS = 700
 
     /** When each torrent was last re-announced because it had no peers while the player waited. */
     private val lonelyAnnounce = ConcurrentHashMap<String, Long>()

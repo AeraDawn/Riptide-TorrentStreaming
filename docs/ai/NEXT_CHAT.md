@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Waiting for "build": `docs/ai/wip/next-build.patch` (7 fixes, see `CURRENT_TASK.md`). Then fix what the owner reports;
-F1 search upgrade if approved (`tasks/search-network.md`); R3 watch profiles.
+Check CI for the 2026-12-09 build (startup riptide.5, cast timer, One Piece fixes, wordmark, fold-outs, Aero; see
+`CURRENT_TASK.md`). Fix what the owner reports; F1 search upgrade if approved (`tasks/search-network.md`); R3 watch profiles.

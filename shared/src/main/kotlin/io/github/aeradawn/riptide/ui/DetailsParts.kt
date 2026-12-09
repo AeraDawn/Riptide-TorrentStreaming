@@ -453,7 +453,6 @@ internal fun SeasonCard(
     missing: List<io.github.aeradawn.riptide.EpisodeGuide.Entry> = emptyList(),
     onFind: () -> Unit = {},
     media: MediaEntity,
-    isUpNext: Boolean,
     modifier: Modifier = Modifier,
     /** "Season 2", or "Episodes 51–100" for anime in groups. */
     title: String = "Season $season",
@@ -499,15 +498,7 @@ internal fun SeasonCard(
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                if (isUpNext && watched < episodes.size) {
-                    Spacer(Modifier.width(8.dp))
-                    Box(Modifier.clip(CircleShape).background(BrandGradientH).padding(horizontal = 8.dp, vertical = 2.dp)) {
-                        Text("Up next", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
+            Text(title, style = MaterialTheme.typography.titleMedium)
             val gone = missing.count { it.aired }
             val upcoming = missing.size - gone
             Text(

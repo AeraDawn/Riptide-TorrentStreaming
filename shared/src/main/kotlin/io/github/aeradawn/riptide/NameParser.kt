@@ -8,7 +8,8 @@ package io.github.aeradawn.riptide
  */
 object NameParser {
 
-    data class Parsed(val title: String, val year: Int?, val season: Int?, val episode: Int?)
+    /** [marked]: the episode came from a clear mark (S01E02, "Ep 5", " - 1117", 第5話), not a bare trailing number. */
+    data class Parsed(val title: String, val year: Int?, val season: Int?, val episode: Int?, val marked: Boolean = false)
 
     private val videoExtensions = setOf(
         "mp4", "m4v", "mkv", "webm", "mov", "ts", "m2ts", "avi", "3gp", "flv", "wmv", "mpg", "mpeg",
@@ -49,12 +50,14 @@ object NameParser {
 
         var season: Int? = null
         var episode: Int? = null
+        var marked = false
         val cuts = mutableListOf<Int>()
 
         val se = sxxexx.find(clean) ?: nxnn.find(clean)
         if (se != null) {
             season = se.groupValues[1].toIntOrNull()
             episode = se.groupValues[2].toIntOrNull()
+            marked = true
             cuts += se.range.first
         } else {
             (seasonOnly.find(clean) ?: ordinalSeason.find(clean))?.let { m ->
@@ -63,17 +66,20 @@ object NameParser {
             }
             episodeOnly.find(clean)?.let { m ->
                 episode = m.groupValues[1].toIntOrNull()
+                marked = episode != null
                 cuts += m.range.first
             }
             // Anime numbering: "Title - 01", "第01話", or a bare number after a fansub tag
             // ("[Group] Title 01"). A year doesn't count; a resolution always has its "p"
             // ("1080p", never matched here), so "One Piece - 480" or "- 1080" is an episode.
             if (episode == null) {
-                val m = dashEpisode.find(clean) ?: kanjiEpisode.find(clean)
+                val strong = dashEpisode.find(clean) ?: kanjiEpisode.find(clean)
+                val m = strong
                     ?: if (hadGroup) Regex("""\s(\d{2,4})(?:v\d)?$""").find(clean) else null
                 val n = m?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toIntOrNull()
                 if (m != null && n != null && !(n in 1920..2049 && m.groupValues[0].trim().length == 4)) {
                     episode = n
+                    marked = strong != null
                     cuts += m.range.first
                 }
             }
@@ -91,7 +97,7 @@ object NameParser {
             .replace(Regex("""\s+"""), " ")
             .ifBlank { clean }
 
-        return Parsed(title, yearMatch?.value?.toIntOrNull(), season, episode)
+        return Parsed(title, yearMatch?.value?.toIntOrNull(), season, episode, marked)
     }
 
     /** For comparing titles: lowercase letters and digits only, "&" as "and". */

@@ -392,7 +392,6 @@ fun DetailsScreen(
                                         missing = missingIn(sn),
                                         onFind = { findMissing(missingIn(sn)) },
                                         media = m,
-                                        isUpNext = upNext?.let { vGroup(it) } == sn,
                                         title = groupLabel(sn),
                                         short = groupShort(sn),
                                         modifier = Modifier.entrance(i),

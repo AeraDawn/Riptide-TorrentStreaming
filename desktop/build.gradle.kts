@@ -80,7 +80,7 @@ tasks.test {
 }
 
 // Riptide's build of libtorrent4j 2.1.0-39 (see settings.gradle.kts).
-val libtorrent4j = "2.1.0-39-riptide.4"
+val libtorrent4j = "2.1.0-39-riptide.5"
 
 dependencies {
     // Community torrent-site definitions (YAML) and the HTML they're read with.

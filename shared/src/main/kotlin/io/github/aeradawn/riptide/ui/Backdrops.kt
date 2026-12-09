@@ -139,12 +139,13 @@ internal fun AeroSky(modifier: Modifier, intensity: Float, shaderOn: Boolean = f
         if (!shaderOn) seeds.forEachIndexed { i, (sx, phase) ->
             val r = w * (0.05f + 0.02f * ((i * 37) % 3))
             val prog = (t + phase) % 1f
-            val cx = w * sx + w * 0.02f * sin((prog * 4 * PI + i)).toFloat()
-            val cy = h * (1.05f - prog * 1.1f)
-            val fade = (1f - kotlin.math.abs(prog - 0.5f) * 2f).coerceIn(0f, 1f) * k
-            drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.05f * fade), sky.lighter.copy(alpha = 0.35f * fade)), center = Offset(cx, cy), radius = r), radius = r, center = Offset(cx, cy))
-            drawCircle(Color.White.copy(alpha = 0.7f * fade), radius = r, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = r * 0.08f))
-            drawCircle(Color.White.copy(alpha = 0.8f * fade), radius = r * 0.22f, center = Offset(cx - r * 0.38f, cy - r * 0.38f))
+            // Straight up, no sideways drift; crisp white outline (owner, 2026-12-09).
+            val cx = w * sx
+            val cy = h * 1.05f + r - prog * (h * 1.1f + 2 * r)
+            val fade = k
+            drawCircle(Brush.radialGradient(listOf(Color.Transparent, sky.lighter.copy(alpha = 0.28f * fade)), center = Offset(cx, cy), radius = r), radius = r, center = Offset(cx, cy))
+            drawCircle(Color.White.copy(alpha = 0.95f * fade), radius = r, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f * density))
+            drawOval(Color.White.copy(alpha = 0.85f * fade), topLeft = Offset(cx - r * 0.5f, cy - r * 0.55f), size = androidx.compose.ui.geometry.Size(r * 0.3f, r * 0.19f))
         }
         if (!shaderOn) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink), startY = h * 0.45f, endY = h))
     }

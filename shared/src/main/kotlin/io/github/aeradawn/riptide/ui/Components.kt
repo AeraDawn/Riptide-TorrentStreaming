@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 // ---------- Shared element plumbing ----------
 
@@ -151,23 +153,26 @@ private fun Modifier.secondaryClick(action: () -> Unit): Modifier = pointerInput
     }
 }
 
-/** Fly-in for list/grid items, staggered by [index]. Skipped when [animate] is false. */
+/**
+ * Entrance for list/grid items and panels, staggered by [index]: each one folds out downward from
+ * its top edge (owner, 2026-12-09: fold-outs, not the old tilted card-flip fly-in; sleek, no bounce).
+ * Skipped when [animate] is false.
+ */
 fun Modifier.entrance(index: Int, animate: Boolean = true): Modifier = composed {
     val run = animate && !ThemeState.reduceMotion
     val progress = remember { Animatable(if (run) 0f else 1f) }
     LaunchedEffect(Unit) {
         if (run) {
-            delay((index % 12) * 28L)
-            progress.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 288f))
+            delay((index % 12) * 24L)
+            progress.animateTo(1f, tween(motionMs(320), easing = FastOutSlowInEasing))
         }
     }
     graphicsLayer {
         val p = progress.value
-        alpha = p.coerceIn(0f, 1f)
-        translationY = (1f - p) * 48.dp.toPx()
-        scaleX = 0.92f + 0.08f * p
-        scaleY = 0.92f + 0.08f * p
-        rotationX = (1f - p) * 12f
+        alpha = (p * 1.6f).coerceIn(0f, 1f)
+        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+        scaleY = 0.82f + 0.18f * p
+        translationY = (1f - p) * 10.dp.toPx()
     }
 }
 
@@ -209,19 +214,119 @@ fun Modifier.aeroGloss(strength: Float = 1f): Modifier = composed {
     }
 }
 
+/** The header wordmark folds out once per app run, after the launch intro. */
+private object WordmarkState { var played = false }
+
+/**
+ * Logo + "RIPTIDE" (+ "BETA"). The letters' cap height matches the logo's height; when that's too wide
+ * for the space, logo and letters shrink together so they still match. On the first showing each letter
+ * folds out from its left edge, one after another, then a shine passes over the name.
+ */
 @Composable
 fun Wordmark(modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        RiptideMark(30.dp)
-        Spacer(Modifier.width(10.dp))
-        // The name in the brand font (wide, so a little smaller than titleLarge).
-        val name = MaterialTheme.typography.titleLarge.copy(fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = androidx.compose.ui.unit.TextUnit(18f, androidx.compose.ui.unit.TextUnitType.Sp))
-        // One gradient across the whole name (it was white "RIP" + gradient "TIDE").
-        Text("RIPTIDE", style = name.merge(androidx.compose.ui.text.TextStyle(brush = BrandGradientH)))
-        if (io.github.aeradawn.riptide.BuildChannel.BETA) {
-            Spacer(Modifier.width(8.dp))
-            // Orange, in the name's own font; no badge behind it.
-            Text("BETA", style = name, color = Color(0xFFFFB020))
+    val beta = io.github.aeradawn.riptide.BuildChannel.BETA
+    val animate = remember { !WordmarkState.played && !ThemeState.reduceMotion }
+    val fold = remember { Animatable(if (animate) 0f else 1f) }
+    val shine = remember { Animatable(if (animate) 0f else 1f) }
+    val letters = "RIPTIDE".length + if (beta) "BETA".length else 0
+    val staggerMs = 55
+    val foldMs = 420
+    val totalMs = (letters - 1) * staggerMs + foldMs
+    LaunchedEffect(Unit) {
+        if (!animate) return@LaunchedEffect
+        // Wait for the launch intro (it covers the app) so the fold is actually seen.
+        androidx.compose.runtime.withFrameNanos { }
+        androidx.compose.runtime.snapshotFlow { LaunchIntroState.running }.first { !it }
+        WordmarkState.played = true
+        fold.animateTo(1f, tween(totalMs, easing = LinearEasing))
+        delay(120)
+        shine.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
+    }
+    // Per-letter progress, eased out.
+    fun letter(i: Int): Float {
+        val x = ((fold.value * totalMs - i * staggerMs) / foldMs).coerceIn(0f, 1f)
+        return 1f - (1f - x) * (1f - x) * (1f - x)
+    }
+
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        // Syncopate Bold: cap height 1374 of 2048 units; advances RIPTIDE 10728, BETA 7139.
+        val cap = 1374f / 2048f
+        val icon = 30f
+        val em = icon / cap
+        val natural = icon + 10f + em * 10728f / 2048f + if (beta) 8f + em * 7139f / 2048f else 0f
+        val room = if (constraints.hasBoundedWidth) maxWidth.value * 0.98f else natural
+        val k = (room / natural).coerceAtMost(1f)
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        // In dp, not sp: the name is a logo and shouldn't grow with the system font size.
+        val name = MaterialTheme.typography.titleLarge.copy(
+            fontFamily = BrandFont, fontWeight = FontWeight.Bold,
+            fontSize = with(density) { (em * k).dp.toSp() },
+            // The font's own ascent/descent (titleLarge's fixed 28sp line would clip a big name).
+            lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
+            letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified,
+        )
+        // Caps sit above the line box's centre: nudge down so they centre on the logo.
+        val nudge = (em * k * (1374f / 2f - (1556f - 426f) / 2f) / 2048f).dp
+
+        @Composable
+        fun Letters(word: String, first: Int, color: Color) {
+            word.forEachIndexed { j, c ->
+                Text(
+                    c.toString(),
+                    style = name,
+                    color = color,
+                    modifier = Modifier.graphicsLayer {
+                        val p = letter(first + j)
+                        rotationY = -90f * (1f - p)
+                        alpha = p
+                        cameraDistance = 14f * this.density
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                    },
+                )
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RiptideMark((icon * k).dp)
+            Spacer(Modifier.width((10f * k).dp))
+            Row(
+                Modifier
+                    .offset(y = nudge)
+                    // Offscreen so the shine only lands on the letters.
+                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        val t = shine.value
+                        if (t > 0f && t < 1f) {
+                            val w = size.width
+                            val band = w * 0.14f
+                            val cx = -band + (w + 2 * band) * t
+                            drawRect(
+                                Brush.linearGradient(
+                                    0f to Color.Transparent, 0.5f to Color.White.copy(alpha = 0.9f), 1f to Color.Transparent,
+                                    start = Offset(cx - band, 0f), end = Offset(cx + band, size.height * 0.6f),
+                                ),
+                                blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop,
+                            )
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // One gradient across the whole name: letters drawn white, then tinted in one layer.
+                Row(
+                    Modifier
+                        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(BrandGradientH, blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn)
+                        }
+                ) { Letters("RIPTIDE", 0, Color.White) }
+                if (beta) {
+                    Spacer(Modifier.width((8f * k).dp))
+                    // Orange, in the name's own font; no badge behind it.
+                    Letters("BETA", "RIPTIDE".length, Color(0xFFFFB020))
+                }
+            }
         }
     }
 }

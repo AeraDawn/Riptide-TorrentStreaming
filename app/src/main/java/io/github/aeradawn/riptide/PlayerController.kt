@@ -1057,7 +1057,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                     } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "LUT"
                     val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't open the file.")
                     require(bytes.size <= 20_000_000) { "That file is too big for a LUT." }
-                    LutStore.import(name, String(bytes))
+                    LutStore.import(name, bytes)
                 }
             }
             result.onSuccess { name ->

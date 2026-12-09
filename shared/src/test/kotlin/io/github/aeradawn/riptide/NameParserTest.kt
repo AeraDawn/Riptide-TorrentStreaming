@@ -98,4 +98,13 @@ class NameParserTest {
         assertEquals("death note", p.title)
         assertEquals(2007, p.year)
     }
+
+    /** A lone file with a clear episode mark joins a show; a bare trailing number doesn't. */
+    @Test fun episodeMarks() {
+        assertTrue(NameParser.parse("[SubsPlease] One Piece - 1117 (1080p) [F74089F4].mkv").marked)
+        assertTrue(NameParser.parse("Show.S01E02.1080p.mkv").marked)
+        assertTrue(NameParser.parse("Show Ep 5.mkv").marked)
+        assertFalse(NameParser.parse("[Grp] Ocean's 11.mkv").marked)
+        assertFalse(NameParser.parse("Carol 2015 1080p BluRay.mkv").marked)
+    }
 }

@@ -148,7 +148,10 @@ object Library {
         // Searched for a show's missing episodes: it's that show's, even a single file named
         // only by its number ("One Piece - 1085.mkv").
         val intoShow = into?.let { dao.mediaNow(it) }?.takeIf { it.kind == Kind.SHOW }
-        val isShow = intoShow != null || tp.season != null || parsed.values.any { it.episode != null && (it.season != null || files.size > 1) }
+        // A lone file counts too when its episode is clearly marked ("[SubsPlease] One Piece - 1117" was
+        // matched to the 1999 film "One Piece!"), but not a bare trailing number ("[Grp] Ocean's 11").
+        val isShow = intoShow != null || tp.season != null || tp.marked ||
+            parsed.values.any { it.episode != null && (it.season != null || it.marked || files.size > 1) }
         val kind = if (isShow) Kind.SHOW else Kind.MOVIE
         val largest = files.maxBy { it.third }
         val main = parsed.getValue(largest)
