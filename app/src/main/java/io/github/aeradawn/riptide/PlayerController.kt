@@ -91,6 +91,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                if (playing) fetchSkippedFonts()
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -343,9 +344,27 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         scope.launch {
             val fonts = runCatching { ExternalSubtitles.fontsFromTorrent(s, download) }.getOrDefault(emptyList())
             if (stream !== s || fonts.isEmpty()) return@launch
-            torrentFonts = fonts
+            // Kept with an MKV's own fonts fetched after the start (P31).
+            torrentFonts = (torrentFonts + fonts).distinctBy { it.name }
             fontsAdded = false
             addFontsIfNeeded()
+        }
+    }
+
+    /**
+     * P31: an MKV's fonts were skipped to start sooner: fetch them now that it plays, then give them
+     * to libass with the torrent's own font files (so they're added again after a reload).
+     */
+    private fun fetchSkippedFonts() {
+        val s = stream ?: return
+        if (ass == null) return
+        s.fetchSkippedFonts(java.io.File(activity.cacheDir, "mkv-fonts/" + s.infoHash.take(8))) { files ->
+            scope.launch {
+                if (stream !== s) return@launch
+                torrentFonts = (torrentFonts + files).distinctBy { it.name }
+                fontsAdded = false
+                addFontsIfNeeded()
+            }
         }
     }
 

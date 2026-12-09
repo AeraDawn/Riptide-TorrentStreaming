@@ -6,6 +6,13 @@ This file is the only handoff: what's in flight and where the next group's code 
 ## State
 - CI for 0ef005b (P26c/P27/P28) passed. Owner self-tests 12:04-12:14: all PASS. BB S04E02 50% seek 2.4 s with P26c; GoT 14% seek 2.2 s.
 
+## Built 2026-12-09 15:4x: P30 (seek focus follow-ups), P31 (MKV fonts skipped before playing), splash gradient
+Details/code map in `TASKS.md` P30/P31. Never compiled before CI. Likely CI errors: `LongRange.EMPTY`/`skip.isEmpty()` in
+`HeaderFetch`; `'\u0000'` in `MkvCues.readText`. Owner to test: One Piece self-test (verbose): "fonts (… KB) skipped until
+playing", playing well under 17 s, later "fonts here: N added", styled subtitles right; GoT: 49% seek P26c at once, 14% seek no
+"second reader", no 0.2 s "focus lifted" runs while casting; splash "RIPTIDE" one gradient.
+P29 CI passed (de8fc0d); owner logs 15:16-15:21 reviewed (59% jump = self-test cast seek, `SelfTest.kt` 421, not a bug).
+
 ## Built 2026-12-09 14:0x: P29 (focus to the player's spot after a jump; no flip with two readers)
 `TorrentStream.kt`: `jumpReadPending`, `focusPos`, `expect` readerHere. Details in `TASKS.md` P29. Owner to test: GoT self-test,
 49% seek < 4 s with a P26c line, no "second reader" for the player's piece; during cast no "focus lifted" every 0.2 s.

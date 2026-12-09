@@ -3,6 +3,9 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-09 — kick-start beta
+- MKV fonts no longer hold up the start: skipped, fetched once playing, then given to the subtitles (P31). Seek fixes for
+  32 MB pieces: exact bytes from any spot, the player isn't a "second reader" after a jump, no focus flip while casting (P30).
+  Splash screen: the gradient spans the whole name.
 - After a jump the player's real spot gets the focus even when the estimate is far off (P29, GoT 49% seek 6.1 s); with two
   readers (cast + converter) focus no longer flips every 0.2 s (P29).
 - Seeks in big pieces fetch only the bytes ahead of the play position first (P26c); an MP4 index at the end is asked for

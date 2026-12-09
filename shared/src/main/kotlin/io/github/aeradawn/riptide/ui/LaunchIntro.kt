@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -158,7 +159,17 @@ fun LaunchIntro() {
             // Name: two halves hinged at the centre line, swinging open towards the viewer.
             // The brand font is wide: a little smaller than displaySmall so the name fits a phone.
             val style = MaterialTheme.typography.displaySmall.copy(fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = 30.sp)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // One gradient across the whole name (it was only on "TIDE"): both halves drawn white,
+            // then tinted in one offscreen layer, like the Wordmark.
+            Row(
+                Modifier
+                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(BrandGradientH, blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn)
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     "RIP",
                     style = style,
@@ -172,7 +183,8 @@ fun LaunchIntro() {
                 )
                 Text(
                     "TIDE",
-                    style = style.merge(TextStyle(brush = BrandGradientH)),
+                    style = style,
+                    color = Color.White,
                     modifier = Modifier.graphicsLayer {
                         transformOrigin = TransformOrigin(0f, 0.5f)
                         rotationY = if (fold >= 1f) 0f else -90f * (1f - fold)

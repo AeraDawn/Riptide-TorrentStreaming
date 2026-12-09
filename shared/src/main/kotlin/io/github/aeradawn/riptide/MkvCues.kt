@@ -68,6 +68,7 @@ object MkvCues {
             var seekIdLen = 0L
             // Where the SeekHead says the other header parts are (fonts can make these MBs).
             val parts = ArrayList<Long>()
+            var attachAt = -1L
             val limit = dataStart + 2 * 1024 * 1024
             while (at < limit) {
                 // Only the first [readable] bytes are on disk; past them it's zeros, not header.
@@ -93,29 +94,33 @@ object MkvCues {
                                     d += e.headerLen + e.size
                                 }
                                 if (isCues && pos >= 0) { cuesAt = dataStart + pos; seekIdDataAt = idAt; seekIdLen = idLen }
-                                else if (pos >= 0 && sid != ID_CLUSTER) parts += dataStart + pos
+                                else if (pos >= 0 && sid != ID_CLUSTER) {
+                                    parts += dataStart + pos
+                                    if (sid == ID_ATTACHMENTS) attachAt = dataStart + pos
+                                }
                             }
                             c += sk.headerLen + sk.size
                         }
                         // Index far past the header (at the end, as usual): it comes after the
                         // video, so no need to read on to the first Cluster (P17: saves seconds).
-                        if (cuesAt >= limit && seekIdDataAt >= 0 && seekIdLen == 4L) return Hidden(hidePatch(seekIdDataAt) to cuesAt, false, parts.filter { it < cuesAt })
+                        if (cuesAt >= limit && seekIdDataAt >= 0 && seekIdLen == 4L) return Hidden(hidePatch(seekIdDataAt) to cuesAt, false, parts.filter { it < cuesAt }, attachAt.takeIf { it in 0 until cuesAt } ?: -1)
                     }
                 }
                 if (h.unknown) break
                 at += h.headerLen + h.size
             }
             if (cuesAt < 0 || seekIdDataAt < 0 || seekIdLen != 4L) return Hidden.NONE
-            Hidden(hidePatch(seekIdDataAt) to cuesAt, false, parts.filter { it < cuesAt })
+            Hidden(hidePatch(seekIdDataAt) to cuesAt, false, parts.filter { it < cuesAt }, attachAt.takeIf { it in 0 until cuesAt } ?: -1)
         }
     }.getOrElse { Hidden.NONE }
 
     /**
      * [hideIndex]'s answer: [found] = the patch and where the Cues start; [needMore] = the bytes on
      * disk so far can't tell yet; [parts] = file positions of the other header parts the SeekHead
-     * lists (Info, Tracks, Attachments, …) before the Cues: the header ends where the last one does.
+     * lists (Info, Tracks, Attachments, …) before the Cues: the header ends where the last one does;
+     * [attachments] = where the Attachments element (fonts) starts, or -1.
      */
-    class Hidden(val found: Pair<Patch, Long>?, val needMore: Boolean, val parts: List<Long> = emptyList()) {
+    class Hidden(val found: Pair<Patch, Long>?, val needMore: Boolean, val parts: List<Long> = emptyList(), val attachments: Long = -1) {
         companion object { val NONE = Hidden(null, false) }
     }
 
@@ -123,6 +128,60 @@ object MkvCues {
     private fun hidePatch(seekIdDataAt: Long) = Patch(Long.MAX_VALUE / 2, ByteArray(0), seekIdDataAt, byteArrayOf(0x15, 0x49, 0xA9.toByte(), 0x66), 0)
 
     private const val ID_SEEK_POSITION = 0x53ACL
+    private const val ID_ATTACHMENTS = 0x1941A469L
+    private const val ID_ATTACHED_FILE = 0x61A7L
+    private const val ID_FILE_NAME = 0x466EL
+    private const val ID_FILE_MIME = 0x4660L
+    private const val ID_FILE_DATA = 0x465CL
+
+    /**
+     * P31: an ID no Matroska reader knows, written over the Attachments element's own while its
+     * fonts are still downloading: players skip it by its size instead of parsing zeros as fonts.
+     */
+    val SKIPPED_ID = byteArrayOf(0x1B, 0xAD.toByte(), 0xF0.toByte(), 0x0D)
+
+    /** P31: the font files in the Attachments element at [at] (name, bytes); empty if none or unreadable. */
+    fun attachedFonts(file: File, at: Long): List<Pair<String, ByteArray>> = runCatching {
+        RandomAccessFile(file, "r").use { f ->
+            val a = readHeader(f, at)?.takeIf { it.id == ID_ATTACHMENTS && !it.unknown } ?: return@use emptyList()
+            val out = ArrayList<Pair<String, ByteArray>>()
+            var c = at + a.headerLen
+            val end = c + a.size
+            while (c < end) {
+                val af = readHeader(f, c) ?: break
+                if (af.id == ID_ATTACHED_FILE && !af.unknown) {
+                    var name = ""; var mime = ""; var dataAt = -1L; var dataLen = 0L
+                    var d = c + af.headerLen
+                    val de = d + af.size
+                    while (d < de) {
+                        val e = readHeader(f, d) ?: break
+                        val body = d + e.headerLen
+                        when (e.id) {
+                            ID_FILE_NAME -> name = readText(f, body, e.size)
+                            ID_FILE_MIME -> mime = readText(f, body, e.size)
+                            ID_FILE_DATA -> { dataAt = body; dataLen = e.size }
+                        }
+                        d = body + e.size
+                    }
+                    val font = mime.contains("font", true) || mime.contains("truetype", true) ||
+                        name.substringAfterLast('.', "").lowercase() in setOf("ttf", "otf", "ttc", "otc")
+                    if (font && dataAt >= 0 && dataLen in 1..(64L * 1024 * 1024)) {
+                        val bytes = ByteArray(dataLen.toInt())
+                        f.seek(dataAt); f.readFully(bytes)
+                        out += (name.ifBlank { "font${out.size}.ttf" }) to bytes
+                    }
+                }
+                c += af.headerLen + af.size
+            }
+            out
+        }
+    }.getOrDefault(emptyList())
+
+    private fun readText(f: RandomAccessFile, at: Long, len: Long): String {
+        val b = ByteArray(len.toInt().coerceIn(0, 1024))
+        f.seek(at); f.readFully(b)
+        return String(b, Charsets.UTF_8).trimEnd('\u0000')
+    }
 
     /** End (file position) of the element starting at [at]; null if its header isn't readable or its size is unknown. */
     fun elementEnd(file: File, at: Long): Long? = runCatching {

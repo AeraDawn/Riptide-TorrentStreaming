@@ -67,4 +67,19 @@ class MkvCuesTest {
         assertEquals(listOf(dataStart + headSize), r.parts)
         assertEquals(dataStart + headSize + attachments.size, MkvCues.elementEnd(f, r.parts[0]))
     }
+
+    /** P31: fonts are read back out of an Attachments element; other attachments are left. */
+    @Test fun attachedFontsAreRead() {
+        fun file(name: String, mime: String, data: ByteArray) = el(byteArrayOf(0x61, 0xA7.toByte()),
+            el(byteArrayOf(0x46, 0x6E), name.toByteArray()) + el(byteArrayOf(0x46, 0x60), mime.toByteArray()) + el(byteArrayOf(0x46, 0x5C), data))
+        val att = el(byteArrayOf(0x19, 0x41, 0xA4.toByte(), 0x69),
+            file("Font.ttf", "application/x-truetype-font", byteArrayOf(1, 2, 3)) + file("cover.jpg", "image/jpeg", byteArrayOf(9)) +
+                file("Other.otf", "application/octet-stream", byteArrayOf(4, 5)))
+        val pad = ByteArray(10)
+        val f = File.createTempFile("att", ".mkv").apply { deleteOnExit(); writeBytes(pad + att) }
+        val fonts = MkvCues.attachedFonts(f, pad.size.toLong())
+        assertEquals(listOf("Font.ttf", "Other.otf"), fonts.map { it.first })
+        assertEquals(listOf<Byte>(1, 2, 3), fonts[0].second.toList())
+        assertTrue(MkvCues.attachedFonts(f, 0).isEmpty())
+    }
 }
