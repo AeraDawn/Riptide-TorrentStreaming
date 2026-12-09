@@ -3,6 +3,10 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-09 — kick-start beta
+- Subtitles: import your own font (.ttf/.otf) for plain subtitles, also given to ASS ones (S9); forced/Signs/Songs tracks
+  give way to full ones, "Full"/"Dialogue" first, setting "Prefer full subtitles" (S10). A broken part file no longer stops
+  a torrent (ENOENT on play, GoT S02E05); cleanup deletes it and waits for libtorrent (P33). Watch history: remove one
+  sitting or a title (H4); self-test runs aren't recorded (H5).
 - 4K starts don't run dry: the read-ahead kept wanted scales with the file (16-64 MB); moving to the next piece keeps the
   focus (P32). MKV font skip now also works when the fonts start right after the first header bytes (P31).
 - MKV fonts no longer hold up the start: skipped, fetched once playing, then given to the subtitles (P31). Seek fixes for

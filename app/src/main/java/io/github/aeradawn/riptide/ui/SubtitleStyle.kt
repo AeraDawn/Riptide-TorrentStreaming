@@ -30,10 +30,34 @@ fun SubtitleView.applySubtitleSettings(prefs: AppSettings) {
             SubtitleColors.argb(prefs.subtitleEdgeColor, 1f, 0x000000),
             // Bold only when asked: a bold typeface hid the subtitles' own bold (S5). Their
             // italics and bold come through as spans either way (setApplyEmbeddedStyles).
-            if (prefs.subtitleBold) android.graphics.Typeface.DEFAULT_BOLD else null,
+            subtitleTypeface(prefs),
         )
     )
     setEdgeWidth(prefs.subtitleEdgeWidth)
+}
+
+private val fontCache = HashMap<String, android.graphics.Typeface?>()
+
+/**
+ * The imported font picked for subtitles (S9), bold when asked; null = the system's. A font
+ * that's gone or doesn't load falls back to the system's.
+ */
+internal fun subtitleTypeface(prefs: AppSettings): android.graphics.Typeface? {
+    val font = io.github.aeradawn.riptide.FontStore.file(prefs.subtitleFont)?.let { f ->
+        synchronized(fontCache) {
+            fontCache.getOrPut(f.path + ":" + f.length()) {
+                runCatching { android.graphics.Typeface.createFromFile(f) }
+                    .onFailure { io.github.aeradawn.riptide.TorrentEngine.note("PLAYER", "Couldn't load subtitle font ${f.name}: ${it.message}") }
+                    .getOrNull()
+            }
+        }
+    }
+    return when {
+        font != null && prefs.subtitleBold -> android.graphics.Typeface.create(font, android.graphics.Typeface.BOLD)
+        font != null -> font
+        prefs.subtitleBold -> android.graphics.Typeface.DEFAULT_BOLD
+        else -> null
+    }
 }
 
 /**

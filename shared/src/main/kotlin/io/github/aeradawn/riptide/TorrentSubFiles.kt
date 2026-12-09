@@ -84,8 +84,10 @@ object TorrentSubFiles {
     }
 
     /** The best of [subs] for [lang]: same language (else unknown), ASS first when [preferAss]. */
-    fun best(subs: List<SubFile>, lang: String, preferAss: Boolean): SubFile? {
+    fun best(subs: List<SubFile>, lang: String, preferAss: Boolean, preferFull: Boolean = true): SubFile? {
         val same = subs.filter { sameLanguage(it.language, lang) }.ifEmpty { subs.filter { it.language == null } }
+            // S10: "Signs"/"Songs" files only carry the odd line; full ones first.
+            .sortedBy { preferFull && SubtitleChoice.isPartial(it.label) }
         return if (preferAss) same.firstOrNull { isAss(it.file.name) } ?: same.firstOrNull() else same.firstOrNull()
     }
 

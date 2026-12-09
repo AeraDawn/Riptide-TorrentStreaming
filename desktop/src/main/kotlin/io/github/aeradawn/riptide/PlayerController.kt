@@ -402,7 +402,27 @@ class PlayerController {
         scope.launch {
             delay(800) // tracks appear shortly after playback starts
             if (!langs.subtitlesOn && (langs.subtitle.isBlank() || subtitlesForcedOff())) runCatching { mp.subpictures().setTrack(-1) }
+            else if (langs.subtitlesOn) preferFullSubtitles()
             tracksVersion++
+        }
+    }
+
+    /**
+     * S10: VLC picked a Signs/Songs/forced track (only the odd line) while a full one exists, or an
+     * unlabelled one while one says "Full"/"Dialogue": switch. A track you picked stays.
+     */
+    private fun preferFullSubtitles() {
+        if (!Settings.current.preferFullSubtitles || SubtitlePicks.get(openedHash, openedIndex) != null) return
+        vlc("prefer full subtitles") {
+            val list = mp.subpictures().trackDescriptions().filter { it.id() >= 0 }
+            if (list.isEmpty()) return@vlc
+            val now = mp.subpictures().track()
+            val tracks = list.map { SubtitleChoice.Track(vlcLanguage(it.description()), it.description()) }
+            val pickedAt = list.indexOfFirst { it.id() == now }.takeIf { it >= 0 }
+            val (best, why) = SubtitleChoice.better(tracks, pickedAt, langs.subtitle.ifBlank { java.util.Locale.getDefault().language }, true, false) ?: return@vlc
+            mp.subpictures().setTrack(list[best].id())
+            TorrentEngine.note("PLAYER", "Showing subtitles \"${list[best].description()}\" instead of ${pickedAt?.let { "\"${list[it].description()}\"" } ?: "none"}: $why")
+            ui { tracksVersion++ }
         }
     }
 
@@ -473,7 +493,15 @@ class PlayerController {
         )
     }.getOrDefault(emptyList())
 
+    /**
+     * Opened by the self-test: nothing is saved (resume, watched, watch history), not even the
+     * last save as the player closes, which lands after the test has finished.
+     */
+    @Volatile private var underTest = TestHooks.noSave
+
     fun saveProgress(ended: Boolean = false) {
+        if (TestHooks.noSave) underTest = true
+        if (underTest) return
         val v = video ?: return
         val dur = player.duration
         val pos = if (ended) dur else player.currentPosition
@@ -687,7 +715,7 @@ class PlayerController {
             val lang = langs.subtitle.ifBlank { java.util.Locale.getDefault().language }
             val tracks = withContext(Dispatchers.IO) { runCatching { mp.subpictures().trackDescriptions().filter { it.id() >= 0 } }.getOrDefault(emptyList()) }
             val hasFull = tracks.any { TorrentSubFiles.sameLanguage(vlcLanguage(it.description()), lang) }
-            val best = TorrentSubFiles.best(subs, lang, Settings.current.preferAss)
+            val best = TorrentSubFiles.best(subs, lang, Settings.current.preferAss, Settings.current.preferFullSubtitles)
             // Shown when subtitles are on, you haven't picked one for this video, and the video has none in your language.
             torrentSubShown = best?.takeIf { langs.subtitlesOn && !hasFull && SubtitlePicks.get(openedHash, openedIndex) == null }
             torrentSubs = subs

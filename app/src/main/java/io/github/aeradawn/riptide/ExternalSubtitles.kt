@@ -122,6 +122,8 @@ object ExternalSubtitles {
      */
     fun best(subs: List<ExternalSub>, lang: String, preferAss: Boolean): ExternalSub? {
         val same = subs.filter { SubtitleSearch.sameLanguage(it.language, lang) }.ifEmpty { subs.filter { it.language == null } }
+            // S10: "Signs"/"Songs" files only carry the odd line; full ones first.
+            .sortedBy { Settings.current.preferFullSubtitles && SubtitleChoice.isPartial(it.label) }
         return if (preferAss) same.firstOrNull { isAss(it.path) } ?: same.firstOrNull() else same.firstOrNull()
     }
 

@@ -106,6 +106,19 @@ internal fun PermissionsSetup() = Unit
 fun rememberTorrentPicker(): () -> Unit = { pickTorrentFiles().forEach { AddController.addFile(it) } }
 
 
+/** Windows file picker for one file; [onPicked] gets its name and bytes, or the error. */
+@Composable
+fun rememberFilePicker(onPicked: (Result<Pair<String, ByteArray>>) -> Unit): () -> Unit = {
+    val d = java.awt.FileDialog(null as java.awt.Frame?, "Choose a file", java.awt.FileDialog.LOAD)
+    d.isVisible = true
+    d.files.firstOrNull()?.let { f -> onPicked(runCatching { f.name to f.readBytes() }) }
+}
+
+/** A font file as a Compose font family (S9 preview); null when it doesn't load. */
+fun fontFamilyOf(file: java.io.File): androidx.compose.ui.text.font.FontFamily? = runCatching {
+    androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.platform.Font(file))
+}.getOrNull()
+
 /** Windows file picker for .torrent files (several at once). */
 fun pickTorrentFiles(): List<java.io.File> {
     val d = java.awt.FileDialog(null as java.awt.Frame?, "Choose .torrent files", java.awt.FileDialog.LOAD)

@@ -1,16 +1,19 @@
 # Current task
 
-Updated 2026-12-09 14:00. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
+Updated 2026-12-09 17:30. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
 ## State
 - CI for 0ef005b (P26c/P27/P28) passed. Owner self-tests 12:04-12:14: all PASS. BB S04E02 50% seek 2.4 s with P26c; GoT 14% seek 2.2 s.
 
-## Next: S9 custom subtitle fonts, S10 prefer full subtitles (owner approved 12-09 16:53; see `TASKS.md`)
-Code map: `app/PlayerController.kt` `isForced` (~600), `checkSubtitles` (~608), `preferAssTrack`, `setIgnoredTextSelectionFlags` (~709),
-`torrentFonts`/`addFontsIfNeeded` (~335); `app/AssSupport.kt` (`addFont`); subtitle look: `Settings.kt` subtitle* fields (~151-171),
-`PlayerSettingsPanel` (app + desktop PlayerControls.kt); imports pattern: `LutStore` in `shared/PictureLooks.kt`, `ShaderStore`.
-CI for 4df7abc (P31 fix, P32) passed; owner to test it (below).
+## Built 2026-12-09 18:3x: S9 fonts, S10 full subtitles, P33 part file fix, H4 history removal, H5 no test sittings
+Built 2026-12-09 18:3x (details/code map in `TASKS.md` S9/S10/P33/H4/H5). Never compiled before CI.
+P33 owner test: GoT S02E05 resume (failed 17:52 with ENOENT): log "Part file of 5c2f80a9 failed: removing it…" once, then plays.
+Likely CI errors: `androidx.compose.ui.text.font.Typeface(android Typeface)` / desktop `platform.Font(file)` in `fontFamilyOf`;
+`return@vlc` in desktop `preferFullSubtitles`; destructuring `val (best, why) = ... ?: return`.
+Owner to test: Settings → Subtitles "Subtitle font": import a .ttf, preview changes, plain subs use it (and bold); remove → phone's font.
+A video with "Signs & Songs" + full English: log "Showing subtitles … instead of …: … signs/songs only"; turn "Prefer full subtitles" off → file default.
+Still to review: owner's self-test of 4df7abc (P31/P32, below).
 
 ## Built 2026-12-09 16:2x: P31 fix (fonts starting in the bytes already read), P32 (kick-start window by file size)
 1242b09 CI passed. Owner logs 15:46 (One Piece: font skip never on), 15:51 (GoT S01E04: 6.5 s stall at 3.2 s), 15:55 (Shōgun: clean).

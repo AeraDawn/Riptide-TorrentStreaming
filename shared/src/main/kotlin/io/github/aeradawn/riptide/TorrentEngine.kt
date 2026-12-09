@@ -94,6 +94,11 @@ object TorrentEngine {
                     // The player may already have read some of that piece early: it's told to reload.
                     currentStream?.takeIf { it.infoHash == hash }?.onPieceFailed(piece)
                 }
+                // A broken part file (edge pieces of skipped files) stops the torrent for good:
+                // GoT S02E05 never got its file (partfile_write "Try again", then ENOENT on play).
+                if (type == AlertType.FILE_ERROR && "partfile" in runCatching { alert.message() }.getOrDefault("")) runCatching {
+                    recoverPartFile((alert as org.libtorrent4j.alerts.TorrentAlert<*>).handle())
+                }
                 // Block alerts feed early reads and stalled-peer checks, verbose or not.
                 // A block in: wake readers waiting on its piece (early reads use it straight away).
                 if (type == AlertType.BLOCK_FINISHED) pieceLock.withLock { pieceFinished.signalAll() }
@@ -1537,6 +1542,45 @@ object TorrentEngine {
 
     private fun fileGone(hash: String, index: Int) = filePath(hash, index)?.exists() == false
 
+    private val partFileFixedAt = ConcurrentHashMap<String, Long>()
+
+    /** libtorrent's part file in the torrent's folder (".<hash>.parts"). */
+    private fun partFiles(hash: String) = torrentDir(hash).listFiles { f -> f.isFile && f.name.startsWith(".") && f.name.endsWith(".parts") }.orEmpty().toList()
+
+    /**
+     * The part file failed (read or write): take the torrent out of the session, then delete the
+     * part file and the resume data once libtorrent has let go. The player's next try adds it
+     * afresh; the few edge pieces kept there download again. Once a minute per torrent at most.
+     */
+    private fun recoverPartFile(th: TorrentHandle) {
+        val hash = th.infoHash().toHex()
+        val now = System.currentTimeMillis()
+        if (now - (partFileFixedAt[hash] ?: 0L) < 60_000) return
+        partFileFixedAt[hash] = now
+        log("APP", "Part file of ${hash.take(8)} failed: removing it and adding the torrent again")
+        val job = holdScope.launch {
+            if (currentStream?.infoHash == hash) clearCurrentStream()
+            managed.remove(hash)
+            removing[hash] = System.currentTimeMillis()
+            runCatching { session.remove(th) }
+            waitUntilGone(th)
+            forgetResumeData(hash)
+            PieceTrace.forget(hash)
+            val gone = partFiles(hash).count { it.delete() }
+            log("APP", "Part file of ${hash.take(8)}: ${if (gone > 0) "deleted" else "none found"}")
+        }
+        // addOrFind waits for this before adding it back.
+        deletingDirs[hash] = job
+        job.invokeOnCompletion { deletingDirs.remove(hash, job) }
+    }
+
+    /** libtorrent removes a torrent in the background: wait (up to 6 s) until it has let go of its files. */
+    private suspend fun waitUntilGone(th: TorrentHandle) {
+        val t0 = System.currentTimeMillis()
+        while (System.currentTimeMillis() - t0 < 6_000 &&
+            (System.currentTimeMillis() - t0 < 1_000 || runCatching { session.find(th.infoHash())?.isValid == true }.getOrDefault(false))) kotlinx.coroutines.delay(100)
+    }
+
     /**
      * Delete files [drop] of [hash] from disk, keeping the rest: the torrent leaves the session,
      * the files go, and it's added back for your downloads (libtorrent re-checks what's left).
@@ -1546,11 +1590,17 @@ object TorrentEngine {
         val files = drop.mapNotNull { i -> filePath(hash, i)?.takeIf { it.exists() } }
         if (files.isEmpty()) return 0
         if (currentStream?.infoHash == hash) clearCurrentStream()
-        managed.remove(hash)?.takeIf { it.isValid }?.let { removing[hash] = System.currentTimeMillis(); runCatching { session.remove(it) } }
+        val old = managed.remove(hash)?.takeIf { it.isValid }
+        old?.let { removing[hash] = System.currentTimeMillis(); runCatching { session.remove(it) } }
         forgetResumeData(hash)
         PieceTrace.forget(hash)
+        // Deleted only once libtorrent has let go (it still writes the part file as it closes).
+        old?.let { waitUntilGone(it) }
         var freed = 0L
         for (f in files) { val n = f.length(); if (f.delete()) freed += n }
+        // The part file holds edge pieces of the files around these, with no resume data left
+        // to match it: added back, its stale pieces broke the next episode (GoT S02E05). Drop it.
+        partFiles(hash).forEach { it.delete() }
         val pinned = DownloadPins.files(hash)
         if (pinned.isNotEmpty()) runCatching { downloadFiles(hash, pinned) }
         return freed

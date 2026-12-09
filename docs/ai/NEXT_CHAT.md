@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-S9 custom subtitle fonts and S10 prefer full subtitles (approved; plan and code map in `TASKS.md` / `CURRENT_TASK.md`).
-Also: review the owner's self-test of the 4df7abc build (P31 font skip, P32 4K kick-start; checks in `CURRENT_TASK.md`).
+Built 2026-12-09 18:3x: S9, S10, P33, H4, H5 (see `CURRENT_TASK.md`). First: CI result (paste `e:` lines if it failed),
+then owner test results for those, and the 4df7abc self-test (P31/P32).

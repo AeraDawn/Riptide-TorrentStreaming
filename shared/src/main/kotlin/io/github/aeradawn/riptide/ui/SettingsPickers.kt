@@ -82,6 +82,34 @@ internal fun LanguagePicker(value: String, onChange: (String) -> Unit) {
 }
 
 @Composable
+private fun previewFont(name: String) = androidx.compose.runtime.remember(name) {
+    io.github.aeradawn.riptide.FontStore.file(name)?.let { fontFamilyOf(it) }
+}
+
+/**
+ * S9: the font for plain subtitles: the system's or one you imported (.ttf/.otf), plus import and
+ * remove. Imported fonts are also given to styled (ASS) subtitles that ask for them by name.
+ */
+@Composable
+internal fun SubtitleFontSetting(selected: String, onChange: (String) -> Unit) {
+    val store = io.github.aeradawn.riptide.FontStore
+    var names by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(store.names()) }
+    var note by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val pick = rememberFilePicker { r ->
+        r.mapCatching { (name, bytes) -> store.import(name, bytes) }
+            .onSuccess { n -> names = store.names(); note = "Imported ${store.label(n)}."; onChange(n) }
+            .onFailure { e -> note = if (e is IllegalArgumentException) e.message else "Couldn't import that file." }
+    }
+    Label("Subtitle font")
+    Choice(listOf("" to "Phone's font") + names.map { it to store.label(it) }, selected.takeIf { it in names } ?: "") { onChange(it) }
+    NavRow("Import a font…", ".ttf or .otf file") { pick() }
+    if (selected in names) NavRow("Remove ${store.label(selected)}", "Subtitles go back to the phone's font") {
+        store.remove(selected); names = store.names(); onChange("")
+    }
+    Hint(note ?: "Plain subtitles use it; styled (ASS) subtitles keep their own fonts but can use these when they name one.")
+}
+
+@Composable
 internal fun SubtitlePreview(s: AppSettings) {
     Box(
         Modifier
@@ -95,6 +123,7 @@ internal fun SubtitlePreview(s: AppSettings) {
             "This is how subtitles will look.",
             color = Color(0xFF000000 or io.github.aeradawn.riptide.SubtitleColors.rgb(s.subtitleColor).toLong()),
             style = MaterialTheme.typography.bodyLarge.copy(
+                fontFamily = previewFont(s.subtitleFont),
                 fontSize = MaterialTheme.typography.bodyLarge.fontSize * s.subtitleScale,
                 fontWeight = if (s.subtitleBold) androidx.compose.ui.text.font.FontWeight.Bold else null,
                 shadow = if (s.subtitleEdge == "NONE") null else androidx.compose.ui.graphics.Shadow(

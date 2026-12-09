@@ -10,10 +10,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,7 +41,7 @@ import java.util.Locale
 /**
  * H2: Settings → Library → Watch history. Shows (most recently watched first) → episodes →
  * each sitting: the date, the clock times, and from where to where in the video. Each title
- * looks like its library list row (poster, year, genres).
+ * looks like its library list row (poster, year, genres). A sitting (✕) or a whole title can be removed.
  */
 @Composable
 internal fun WatchHistoryPage() {
@@ -45,6 +49,7 @@ internal fun WatchHistoryPage() {
     val all = remember(version) { PlayLog.all() }
     var open by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmTitle by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     if (all.isEmpty()) {
         Group("Watch history") { Hint("Nothing yet. Every time you watch something, when and how far is noted here.") }
@@ -107,15 +112,34 @@ internal fun WatchHistoryPage() {
                         val head = if (se.second >= 0) "S${se.first} · E${se.second}" + (e.label.takeIf { it.isNotBlank() && !it.contains('.') }?.let { " — $it" } ?: "") else e.label
                         Text(head, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         for (s in list) {
-                            Text(
-                                "${day(s.startedAt)}, ${clock(s.startedAt)}–${clock(s.endedAt)} · ${pos(s.fromMs)} → ${pos(s.toMs)} of ${pos(s.durationMs)}",
-                                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "${day(s.startedAt)}, ${clock(s.startedAt)}–${clock(s.endedAt)} · ${pos(s.fromMs)} → ${pos(s.toMs)} of ${pos(s.durationMs)}",
+                                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.weight(1f),
+                                )
+                                // Remove one sitting (a test run, a wrong episode).
+                                Box(
+                                    Modifier.size(32.dp).clip(CircleShape).bouncyClickable { PlayLog.remove(s) },
+                                    contentAlignment = Alignment.Center,
+                                ) { Icon(Icons.Rounded.Close, "Remove this sitting", tint = Palette.TextFaint, modifier = Modifier.size(16.dp)) }
+                            }
                         }
                     }
                 }
+                GhostButton("Remove this title's history", Icons.Rounded.Delete, Modifier.fillMaxWidth().padding(top = 4.dp)) { confirmTitle = key to (media?.title ?: first.title) }
             }
         }
+    }
+
+    confirmTitle?.let { (key, name) ->
+        AlertDialog(
+            onDismissRequest = { confirmTitle = null },
+            containerColor = Palette.Dusk,
+            title = { Text("Remove $name?") },
+            text = { Text("Its sittings are forgotten. Watched marks and where you stopped stay.") },
+            confirmButton = { TextButton(onClick = { confirmTitle = null; open = null; PlayLog.removeTitle(key) }) { Text("Remove", color = Palette.Coral) } },
+            dismissButton = { TextButton(onClick = { confirmTitle = null }) { Text("Cancel") } },
+        )
     }
 
     if (confirmClear) AlertDialog(

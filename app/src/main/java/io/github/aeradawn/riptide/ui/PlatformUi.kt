@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.aeradawn.riptide.AddController
+import kotlinx.coroutines.launch
 import io.github.aeradawn.riptide.addFile
 
 /*
@@ -74,6 +75,36 @@ fun rememberTorrentPicker(): () -> Unit {
     }
     return { pick.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*")) }
 }
+
+/**
+ * Opens the system file picker for one file of any type; [onPicked] gets its name and bytes on the
+ * main thread (read in the background), or the error when it couldn't be read.
+ */
+@Composable
+fun rememberFilePicker(onPicked: (Result<Pair<String, ByteArray>>) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val cr = context.contentResolver
+                    val name = cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "File"
+                    name to (cr.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't open the file."))
+                }
+            }
+            onPicked(r)
+        }
+    }
+    return { runCatching { pick.launch(arrayOf("*/*")) } }
+}
+
+/** A font file as a Compose font family (S9 preview); null when it doesn't load. */
+fun fontFamilyOf(file: java.io.File): androidx.compose.ui.text.font.FontFamily? = runCatching {
+    androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Typeface(android.graphics.Typeface.createFromFile(file)))
+}.getOrNull()
 
 /** Android can show a log-in page in the app and read its cookies (Windows can't). */
 const val LoginBrowserAvailable = true

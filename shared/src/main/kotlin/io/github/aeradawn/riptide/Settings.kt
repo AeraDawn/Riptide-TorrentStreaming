@@ -169,8 +169,12 @@ data class AppSettings(
     val subtitleEdgeWidth: Float = 1f,
     /** All subtitle text bold. Off, so bold and italic in the subtitles themselves show (S5). */
     val subtitleBold: Boolean = false,
+    /** S9: an imported font's file name ([FontStore]) for plain subtitles; "" = the system's (Android). */
+    val subtitleFont: String = "",
     /** Among subtitles in your language, pick styled ASS/SSA ones (anime/fansubs) first (S4). */
     val preferAss: Boolean = true,
+    /** S10: skip forced / Signs / Songs tracks for full ones, and prefer a "Full" label. Off: the file's default wins. */
+    val preferFullSubtitles: Boolean = true,
     /** Anime only (S7): audio and subtitle language ("" = as for other videos); subtitles SAME, ON or OFF. */
     val animeAudioLanguage: String = "",
     val animeSubtitleLanguage: String = "",
@@ -401,7 +405,7 @@ data class AppSettings(
         put("subtitleScale", subtitleScale.toDouble()); put("subtitleBackground", subtitleBackground); put("subtitleColor", subtitleColor)
         put("subtitleBackgroundColor", subtitleBackgroundColor); put("subtitleBackgroundOpacity", subtitleBackgroundOpacity.toDouble())
         put("subtitleEdge", subtitleEdge); put("subtitleEdgeColor", subtitleEdgeColor)
-        put("subtitleEdgeWidth", subtitleEdgeWidth.toDouble()); put("subtitleBold", subtitleBold); put("preferAss", preferAss)
+        put("subtitleEdgeWidth", subtitleEdgeWidth.toDouble()); put("subtitleBold", subtitleBold); put("subtitleFont", subtitleFont); put("preferAss", preferAss); put("preferFullSubtitles", preferFullSubtitles)
         put("animeAudioLanguage", animeAudioLanguage); put("animeSubtitleLanguage", animeSubtitleLanguage); put("animeSubtitles", animeSubtitles); put("animeSkipIntro", animeSkipIntro)
         put("readaheadMb", readaheadMb); put("sequential", sequential); put("prioritizeEdges", prioritizeEdges)
         put("maxConnections", maxConnections); put("maxConnectionsPerTorrent", maxConnectionsPerTorrent)
@@ -519,7 +523,9 @@ data class AppSettings(
                 subtitleEdgeColor = j.optString("subtitleEdgeColor", d.subtitleEdgeColor),
                 subtitleEdgeWidth = j.optDouble("subtitleEdgeWidth", d.subtitleEdgeWidth.toDouble()).toFloat().coerceIn(0.25f, 4f),
                 subtitleBold = j.optBoolean("subtitleBold", d.subtitleBold),
+                subtitleFont = j.optString("subtitleFont", d.subtitleFont),
                 preferAss = j.optBoolean("preferAss", d.preferAss),
+                preferFullSubtitles = j.optBoolean("preferFullSubtitles", d.preferFullSubtitles),
                 animeAudioLanguage = j.optString("animeAudioLanguage", d.animeAudioLanguage),
                 animeSubtitleLanguage = j.optString("animeSubtitleLanguage", d.animeSubtitleLanguage),
                 animeSubtitles = j.optString("animeSubtitles", d.animeSubtitles).takeIf { it in setOf("SAME", "ON", "OFF") } ?: d.animeSubtitles,

@@ -85,6 +85,27 @@ object PlayLog {
     /** All sittings, newest first. */
     fun all(): List<Session> = synchronized(lock) { sessions.toList() }.asReversed()
 
+    /** Forget one sitting (the history page's ✕). */
+    fun remove(session: Session) {
+        synchronized(lock) {
+            val i = sessions.lastIndexOf(session)
+            if (i < 0) return
+            // The open sitting: the next save starts a new one instead of reviving it.
+            if (i == sessions.lastIndex) openKey = null
+            sessions.removeAt(i)
+        }
+        save(force = true)
+    }
+
+    /** Forget every sitting of one title. */
+    fun removeTitle(titleKey: String) {
+        synchronized(lock) {
+            if (sessions.lastOrNull()?.titleKey == titleKey) openKey = null
+            if (!sessions.removeAll { it.titleKey == titleKey }) return
+        }
+        save(force = true)
+    }
+
     /** Forget the whole log. */
     fun clear() {
         synchronized(lock) { sessions.clear(); openKey = null }

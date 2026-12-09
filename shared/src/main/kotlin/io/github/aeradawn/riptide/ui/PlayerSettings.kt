@@ -138,6 +138,7 @@ internal fun SubtitlesSettings(d: SettingsDraft) {
             Label("Subtitle language")
             LanguagePicker(s.subtitleLanguage) { s = s.copy(subtitleLanguage = it) }
             Steps("Text size", listOf(0.75f, 0.9f, 1f, 1.2f, 1.4f, 1.7f), s.subtitleScale, { "${(it * 100).toInt()}%" }) { s = s.copy(subtitleScale = it) }
+            if (!Platform.isDesktop) SubtitleFontSetting(s.subtitleFont) { s = s.copy(subtitleFont = it) }
             SubtitlePreview(s)
             if (!Platform.isDesktop) Toggle(
                 "Styled ASS subtitles",
@@ -149,6 +150,11 @@ internal fun SubtitlesSettings(d: SettingsDraft) {
                 "When a video has several subtitles in your language, pick ASS/SSA ones first (anime and fansubs), including ones that come as files with the torrent. Fonts in the torrent are used too.",
                 s.preferAss,
             ) { s = s.copy(preferAss = it) }
+            Toggle(
+                "Prefer full subtitles",
+                "Skip forced, Signs and Songs tracks (only the odd line) for full ones, and pick a track labelled Full or Dialogue first. Off: the video's own default track.",
+                s.preferFullSubtitles,
+            ) { s = s.copy(preferFullSubtitles = it) }
         }
         Group("Subtitle colours") {
             Label("Text colour")

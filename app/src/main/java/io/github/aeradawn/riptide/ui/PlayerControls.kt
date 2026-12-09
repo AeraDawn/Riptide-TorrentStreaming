@@ -823,6 +823,7 @@ private fun PlayerSettingsPanel(c: PlayerController) {
         Label("Text colour")
         ColorPicker(s.subtitleColor) { v -> set { it.copy(subtitleColor = v) } }
         Toggle("Bold text", null, s.subtitleBold) { on -> set { it.copy(subtitleBold = on) } }
+        SubtitleFontSetting(s.subtitleFont) { v -> set { it.copy(subtitleFont = v) } }
         Label("Edge")
         Choice(listOf("OUTLINE" to "Outline", "SHADOW" to "Shadow", "RAISED" to "Raised", "DEPRESSED" to "Depressed", "NONE" to "None"), s.subtitleEdge) { v -> set { it.copy(subtitleEdge = v) } }
         if (s.subtitleEdge != "NONE") Steps("Edge thickness", listOf(0.5f, 1f, 1.5f, 2f, 3f), s.subtitleEdgeWidth, { when (it) { 0.5f -> "Thin"; 1f -> "Normal"; 1.5f -> "Thick"; 2f -> "Heavy"; else -> "Extra heavy" } }) { v -> set { it.copy(subtitleEdgeWidth = v) } }
