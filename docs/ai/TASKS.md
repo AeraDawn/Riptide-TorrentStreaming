@@ -62,6 +62,8 @@ Last reviewed: 2026-12-09, Riptide-Beta at d4516ed. Older finished items: `TASKS
 |---|---|---|---|
 | S2 | Auto-find subtitles | partly | Android: torrent files, then online. Windows: now attaches the torrent's subtitle files (S3); no online search yet. |
 | S8 | Subtitle settings moved into player settings | todo | Part of the settings reorganisation. |
+| S9 | Custom subtitle fonts | todo (approved 12-09) | Settings → Subtitles "Subtitle font": import .ttf/.otf (store like `LutStore`/`ShaderStore`, `dataDir/fonts`), list, remove. Plain subtitles: `CaptionStyleCompat` typeface (Android, PlayerUi subtitle look + `PlayerSettingsPanel`). ASS: imported fonts added to libass (`AssSupport.addFont`, `PlayerController.torrentFonts`/`addFontsIfNeeded`); check if libass-android can set a default/fallback font. Windows later (VLC needs installed fonts). New setting field needs a default (`Settings.kt`); regenerate `SettingsIndex.kt`. |
+| S10 | Prefer full subtitles | todo (approved 12-09) | Today: `PlayerController.isForced` = forced flag or label "forced"; `checkSubtitles` swaps a picked forced track for a full one. Add: labels Signs / Songs / S&S / "Signs & Songs" count as partial; among full tracks prefer label "Full"/"Dialogue"; setting "Prefer full subtitles" (default on; off = file's default wins); log why. Content-based (line count) not possible at start (subtitle blocks spread through the file). Windows: same rule in desktop PlayerController (VLC track choice). |
 
 ## Watch history and profiles
 | # | Item | Status | Notes |

@@ -6,6 +6,12 @@ This file is the only handoff: what's in flight and where the next group's code 
 ## State
 - CI for 0ef005b (P26c/P27/P28) passed. Owner self-tests 12:04-12:14: all PASS. BB S04E02 50% seek 2.4 s with P26c; GoT 14% seek 2.2 s.
 
+## Next: S9 custom subtitle fonts, S10 prefer full subtitles (owner approved 12-09 16:53; see `TASKS.md`)
+Code map: `app/PlayerController.kt` `isForced` (~600), `checkSubtitles` (~608), `preferAssTrack`, `setIgnoredTextSelectionFlags` (~709),
+`torrentFonts`/`addFontsIfNeeded` (~335); `app/AssSupport.kt` (`addFont`); subtitle look: `Settings.kt` subtitle* fields (~151-171),
+`PlayerSettingsPanel` (app + desktop PlayerControls.kt); imports pattern: `LutStore` in `shared/PictureLooks.kt`, `ShaderStore`.
+CI for 4df7abc (P31 fix, P32) passed; owner to test it (below).
+
 ## Built 2026-12-09 16:2x: P31 fix (fonts starting in the bytes already read), P32 (kick-start window by file size)
 1242b09 CI passed. Owner logs 15:46 (One Piece: font skip never on), 15:51 (GoT S01E04: 6.5 s stall at 3.2 s), 15:55 (Shōgun: clean).
 Owner to test: One Piece self-test "fonts (… KB) skipped until playing", plays well under 21 s, "fonts here: N added";

@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Check CI for the 2026-12-09 16:2x build (P31 font-skip fix, P32 kick-start window by file size; see `CURRENT_TASK.md`).
-Fix what the owner reports from its self-tests; F1 search upgrade if approved (`tasks/search-network.md`); R3 watch profiles.
+S9 custom subtitle fonts and S10 prefer full subtitles (approved; plan and code map in `TASKS.md` / `CURRENT_TASK.md`).
+Also: review the owner's self-test of the 4df7abc build (P31 font skip, P32 4K kick-start; checks in `CURRENT_TASK.md`).
