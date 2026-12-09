@@ -70,6 +70,10 @@ done)
 # Shared code is compiled for both apps: no Android or desktop-only APIs in it.
 plat=$(grep -nE '^import (android\.|androidx\.(activity|core|media3|lifecycle\.viewmodel|work)\.|java\.awt\.|javax\.swing\.|uk\.co\.caprica\.)' shared/src/main/kotlin shared/src/beta/kotlin shared/src/stable/kotlin -r 2>/dev/null || true)
 [ -n "$plat" ] && { fail "platform-only imports in shared code:"; echo "$plat" | sed "s/^/      /"; } || ok "shared code uses no platform-only APIs"
+# The Settings search's list of settings (made from the settings pages).
+if command -v python3 >/dev/null; then
+  python3 scripts/settings-index.py --check && ok "settings search index up to date" || warn "settings search index is stale: run scripts/settings-index.py"
+fi
 # Things that crash or hang at run time.
 todo=$(echo "$KT" | xargs -r grep -nE '\bTODO\(' 2>/dev/null || true)
 [ -n "$todo" ] && { fail "TODO() calls (they throw when reached):"; echo "$todo" | sed "s/^/      /"; } || ok "no TODO() calls"

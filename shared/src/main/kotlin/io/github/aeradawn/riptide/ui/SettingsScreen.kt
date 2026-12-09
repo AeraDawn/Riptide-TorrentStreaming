@@ -174,6 +174,14 @@ fun SettingsHome(onBack: (() -> Unit)?, onOpen: (SettingsSection) -> Unit, botto
                 }
                 Text("Settings", style = MaterialTheme.typography.displaySmall)
             }
+            var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+            val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+            SearchField(query, focus, "Search settings") { query = it }
+            if (query.isNotBlank()) {
+                SettingsResults(query, onOpen)
+                Spacer(Modifier.height(24.dp + bottomInset))
+                return@Column
+            }
             SettingsSection.entries.filter { it.home }.forEachIndexed { i, section ->
                 Row(
                     Modifier
@@ -204,14 +212,69 @@ fun SettingsHome(onBack: (() -> Unit)?, onOpen: (SettingsSection) -> Unit, botto
     }
 }
 
+/**
+ * Settings search: every titled setting ([SettingsIndex], made by scripts/settings-index.py) whose
+ * title or description has all the typed words, best (title starts with it) first. Tapping one opens
+ * its page at the submenu it's in.
+ */
+@Composable
+private fun SettingsResults(query: String, onOpen: (SettingsSection) -> Unit) {
+    val words = query.lowercase().split(' ').filter { it.isNotBlank() }
+    val q = query.trim().lowercase()
+    val hits = SettingsIndex.ALL
+        .filter { e -> val text = (e.title + " " + e.detail + " " + (e.sub ?: "")).lowercase(); words.all { it in text } }
+        .sortedBy { e -> val t = e.title.lowercase(); if (t.startsWith(q)) 0 else if (q in t) 1 else 2 }
+        .distinctBy { it.title to it.sub }
+        .take(60)
+    if (hits.isEmpty()) {
+        Text("No settings match “${query.trim()}”.", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.padding(8.dp))
+        return
+    }
+    hits.forEach { e ->
+        val section = SettingsSection.of(e.page)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(r(16)))
+                .background(Palette.Night)
+                .border(1.dp, Palette.Text.copy(alpha = 0.06f), RoundedCornerShape(r(16)))
+                .bouncyClickable(pressedScale = 0.98f) {
+                    SettingsJump.target = section to e.sub
+                    onOpen(section)
+                }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(section.icon, null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(e.title, style = MaterialTheme.typography.titleSmall)
+                Text(listOfNotNull(section.title, e.sub).joinToString(SUB_SEP), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1)
+                if (e.detail.isNotBlank()) Text(e.detail, style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint, maxLines = 2)
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextFaint)
+        }
+    }
+}
+
+/** A search result to open: its page, and the submenu path on it (null: the page itself). */
+object SettingsJump {
+    var target by mutableStateOf<Pair<SettingsSection, String?>?>(null)
+}
+
 // ---------------- Section pages ----------------
 
 @Composable
 fun SettingsPage(section: SettingsSection, onBack: () -> Unit, onStorage: () -> Unit, onDiagnostics: () -> Unit) {
     // Pages that became submenus (U5, U10): old links open the submenu on its parent page.
     val page = section.parent
-    val subState = remember { mutableStateOf(section.asSub) }
+    val subState = remember { mutableStateOf(SettingsJump.target?.takeIf { it.first.parent == page }?.second ?: section.asSub) }
     var sub by subState
+    // A search result for this page (also when it's already open, as on Windows): go to its submenu.
+    val jump = SettingsJump.target
+    LaunchedEffect(jump) {
+        if (jump != null && jump.first.parent == page) { sub = jump.second; SettingsJump.target = null }
+    }
     val original = remember { Settings.current }
     val sState = remember { mutableStateOf(original) }
     var s by sState

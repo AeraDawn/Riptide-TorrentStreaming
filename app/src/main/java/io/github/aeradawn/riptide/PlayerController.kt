@@ -998,7 +998,12 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     private val anyEffect get() = look != PictureLooks.OFF || effect != PictureEffects.OFF
 
     /** Look first, then the shader effect. */
-    private fun videoEffects(): List<androidx.media3.common.Effect> = lookEffects(look) + VideoFx.effects(effect)
+    private fun videoEffects(): List<androidx.media3.common.Effect> {
+        VideoFx.assets = activity.assets
+        val m = activity.resources.displayMetrics
+        VideoFx.display = maxOf(m.widthPixels, m.heightPixels) to minOf(m.widthPixels, m.heightPixels)
+        return lookEffects(look) + VideoFx.effects(effect)
+    }
 
     /** Before prepare(): the pipeline only starts with the player, so set it up now when a look or effect is on. */
     private fun prepareLook(id: String, fx: String) {
@@ -1064,6 +1069,37 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                 TorrentEngine.note("PLAYER", "LUT import failed: ${e.message}")
             }
         }
+    }
+
+    /** An mpv (//!HOOK) or libretro .glsl shader, checked, saved and turned on. */
+    fun importShader(uri: Uri) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cr = activity.contentResolver
+                    val name = cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Shader"
+                    val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't open the file.")
+                    require(bytes.size <= 2_000_000) { "That file is too big for a shader." }
+                    ShaderStore.import(name, String(bytes))
+                }
+            }
+            result.onSuccess { name ->
+                lookNote = "Imported $name."
+                TorrentEngine.note("PLAYER", "Imported shader $name")
+                chooseEffect(PictureEffects.shaderId(name))
+            }.onFailure { e ->
+                lookNote = if (e is IllegalArgumentException) e.message else "Couldn't import that file."
+                TorrentEngine.note("PLAYER", "Shader import failed: ${e.message}")
+            }
+        }
+    }
+
+    fun removeShader(name: String) {
+        if (effect == PictureEffects.shaderId(name)) chooseEffect(PictureEffects.OFF)
+        ShaderStore.remove(name)
+        lookNote = "Removed $name."
     }
 
     fun removeLut(name: String) {

@@ -84,6 +84,7 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 | U9 | Submenu buttons in Settings didn't match the other buttons | built, test | `NavRow` (`SettingsControls.kt`) now uses the Settings home card (Night, `aeroGloss(0.4f)`, border, r20), without the coloured icon. |
 | U10 | Fewer Settings pages: new "Torrent options" (`TORRENT`, `TorrentSettings` in NetworkSettings.kt) holds Streaming & downloads, Seeding and Torrent search (Network & privacy stays a main page); Library & artwork is a submenu of Appearance; Watch history is its own main button | built, test | `SettingsSection.parent`/`asSub`/`home` (SettingsScreen.kt): old links (`settings:streaming`, `seeding`, `search`, `library`, desktop's Library/Search links) open the submenu on its parent page; the home list highlights the parent. `Sub` nests (open submenu is a path joined by `SUB_SEP`; Back goes up one level), used by Torrent search's submenus. Transfers and Storage stay on the main list. |
 | U9 | Tomatometer / Metacritic misaligned with an OMDb key (screenshot) | built, test | Badges had different heights (emoji, score box). Fixed 36 dp height. |
+| U11 | Search bar in Settings | built, test (2026-12-09) | `SettingsResults` in SettingsScreen.kt over generated `SettingsIndex.kt` (`scripts/settings-index.py`); opens the submenu via `SettingsJump`. |
 
 ## Branding and docs
 | # | Item | Status | Notes |
@@ -106,7 +107,7 @@ Last reviewed: 2026-12-08, Riptide-Beta at e8d681e (beta-73).
 | D9 | "performance warning: max outstanding…" fills Diagnostics twice a second (finished torrent) | built, test | Same warning logged at most every 30 s. The setting it complains about is already tuned for streaming (`Settings.kt`). |
 
 ## Research only (write-up, no code)
-- R1 Full shader + LUT support — Android **built, test** (2026-12-08). Shader effects (CRT ×2, VHS, film grain, CAS sharpen ×2, Anime4K) **built, test** (2026-12-09) (`app/VideoFx.kt`, More → Picture → Effect). colour presets (one RgbMatrix pass) + .cube LUT import, More → Picture panel, per show + Settings default. See `CURRENT_TASK.md`. Not yet: custom GLSL shaders (sharpen, Anime4K). Windows stays research.
+- R1 Full shader + LUT support — Android **built, test** (2026-12-08). Shader effects (CRT ×2, VHS, film grain, CAS sharpen ×2, Anime4K) **built, test** (2026-12-09). Rebuilt on shader files + import, NTSC effect, 480-line CRTs **built, test** (`app/VideoFx.kt`, More → Picture → Effect). colour presets (one RgbMatrix pass) + .cube LUT import, More → Picture panel, per show + Settings default. See `CURRENT_TASK.md`. Not yet: custom GLSL shaders (sharpen, Anime4K). Windows stays research.
 - R2 Frame generation to a preferred frame rate (60 fps) — what it would take.
 - R3 Watch profiles (H3) — **approved** (2026-12-08): build per `tasks/storage-history.md` "Watch profiles".
 - R4 Suggested free proxies sorted by ping (U2).

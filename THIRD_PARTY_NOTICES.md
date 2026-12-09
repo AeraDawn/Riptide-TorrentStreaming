@@ -42,15 +42,16 @@ The animated backgrounds on Android 13+ and Windows are ported from these shader
 
 ### Video effect shaders
 
-The player's effects on Android (More → Picture → Effect) are ported from these shaders (code in
-`app/…/VideoFx.kt`, `Anime4KShaders.kt`; comments there say what was changed). VHS tape and Film grain are Riptide's own.
+The player's effects on Android (More → Picture → Effect) use these shaders. They are files in
+`app/src/main/assets/shaders/`, kept as their authors wrote them with their licence headers (CAS was ported
+to that format); Riptide sets parameters at run time. VHS tape, Film grain and NTSC are Riptide's own.
 
 | Effect | Shader, author | Licence | Source |
 |---|---|---|---|
 | CRT · arcade | crt-lottes, Timothy Lottes | Public domain | https://github.com/libretro/glsl-shaders (crt/shaders/crt-lottes.glsl) |
-| CRT · TV (light) | zfast_crt, Greg Hogan (SoltanGris42) | GPL-2.0-or-later (used under GPL-3.0) | https://github.com/libretro/glsl-shaders (crt/shaders/zfast_crt.glsl) |
-| Sharpen, Sharpen more | FidelityFX CAS, AMD | MIT (below) | https://github.com/GPUOpen-Effects/FidelityFX-CAS |
-| Anime4K | Anime4K Restore CNN (S) and Upscale CNN x2 (S), bloc97 | MIT (licence text kept at the top of `Anime4KShaders.kt`) | https://github.com/bloc97/Anime4K |
+| CRT · TV | zfast_crt, Greg Hogan (SoltanGris42) | GPL-2.0-or-later (used under GPL-3.0) | https://github.com/libretro/glsl-shaders (crt/shaders/zfast_crt.glsl) |
+| Sharpen, Sharpen more | FidelityFX CAS, AMD (ported to `cas.glsl`) | MIT (below) | https://github.com/GPUOpen-Effects/FidelityFX-CAS |
+| Anime4K | Anime4K Restore CNN (S) and Upscale CNN x2 (S), bloc97 | MIT (licence text at the top of each file) | https://github.com/bloc97/Anime4K |
 
 FidelityFX CAS licence:
 

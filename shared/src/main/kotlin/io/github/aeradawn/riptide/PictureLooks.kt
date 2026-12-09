@@ -91,28 +91,34 @@ object PictureLooks {
 }
 
 /**
- * Shader effects that run after the colour look (Android, `app/VideoFx.kt`). [credit] is shown in
- * the Picture panel and the licence notices; ported shaders keep their authors' terms.
+ * Shader effects that run after the colour look (Android, `app/VideoFx.kt` + `app/FxChain.kt`; the
+ * shader files are in `app/src/main/assets/shaders`). [credit] is shown in the Picture panel and the
+ * licence notices; ported shaders keep their authors' terms. Imported shaders: "SHADER:<name>".
  */
 data class PictureEffect(val id: String, val label: String, val credit: String? = null, val heavy: Boolean = false, val note: String? = null)
 
 object PictureEffects {
     const val OFF = "OFF"
+    private const val SHADER = "SHADER:"
+    private const val RETRO = "Scaled to 480 lines with NTSC colour bleed, dot crawl and colour fringing."
 
     val ALL = listOf(
         PictureEffect(OFF, "None"),
-        PictureEffect("CRT", "CRT · arcade", "crt-lottes by Timothy Lottes (public domain)", heavy = true),
-        PictureEffect("CRT_TV", "CRT · TV (light)", "zfast_crt by Greg Hogan (GPL v2 or later)"),
+        PictureEffect("CRT", "CRT · arcade", "crt-lottes by Timothy Lottes (public domain)", heavy = true, note = "$RETRO Shadow mask and glow."),
+        PictureEffect("CRT_TV", "CRT · TV", "zfast_crt by Greg Hogan (GPL v2 or later)", note = "$RETRO Light aperture mask."),
+        PictureEffect("NTSC", "NTSC", note = "$RETRO No tube: the signal only."),
         PictureEffect("VHS", "VHS tape"),
         PictureEffect("GRAIN", "Film grain"),
         PictureEffect("SHARPEN", "Sharpen", "FidelityFX CAS by AMD (MIT)"),
         PictureEffect("SHARPEN_MORE", "Sharpen more", "FidelityFX CAS by AMD (MIT)"),
         PictureEffect("ANIME4K", "Anime4K", "Anime4K CNN S by bloc97 (MIT)", heavy = true,
-            note = "For anime: restores line art; 720p and lower is also upscaled ×2."),
+            note = "For anime: restores line art, and upscales ×2 when the video is much smaller than the screen."),
     )
 
     fun get(id: String): PictureEffect? = ALL.firstOrNull { it.id == id }
-    fun label(id: String): String = get(id)?.label ?: "None"
+    fun shaderId(name: String) = SHADER + name
+    fun shaderName(id: String): String? = id.takeIf { it.startsWith(SHADER) }?.removePrefix(SHADER)
+    fun label(id: String): String = get(id)?.label ?: shaderName(id) ?: "None"
 }
 
 /** A parsed 3D LUT:[argb] in .cube order (red changes fastest, then green, then blue). */

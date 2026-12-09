@@ -537,7 +537,12 @@ private fun CatalogueTile(hit: io.github.aeradawn.riptide.Metadata.SearchResult,
 }
 
 @Composable
-private fun SearchField(value: String, focus: androidx.compose.ui.focus.FocusRequester, onChange: (String) -> Unit) {
+internal fun SearchField(
+    value: String,
+    focus: androidx.compose.ui.focus.FocusRequester,
+    placeholder: String = "Search titles, genres, years…",
+    onChange: (String) -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -551,7 +556,7 @@ private fun SearchField(value: String, focus: androidx.compose.ui.focus.FocusReq
         Icon(Icons.Rounded.Search, null, tint = Palette.TextDim)
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text("Search titles, genres, years…", color = Palette.TextFaint)
+            if (value.isEmpty()) Text(placeholder, color = Palette.TextFaint)
             BasicTextField(
                 value = value,
                 onValueChange = onChange,

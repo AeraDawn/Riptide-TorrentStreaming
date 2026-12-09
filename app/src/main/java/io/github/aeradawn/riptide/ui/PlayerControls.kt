@@ -747,8 +747,15 @@ private fun PicturePanel(c: PlayerController) {
     val pick = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) c.importLut(uri) }
-    // A finished import (or removal) shows up as a note: refresh the list then.
-    androidx.compose.runtime.LaunchedEffect(c.lookNote) { luts = io.github.aeradawn.riptide.LutStore.names() }
+    var shaders by remember { mutableStateOf(io.github.aeradawn.riptide.ShaderStore.names()) }
+    val pickShader = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) c.importShader(uri) }
+    // A finished import (or removal) shows up as a note: refresh the lists then.
+    androidx.compose.runtime.LaunchedEffect(c.lookNote) {
+        luts = io.github.aeradawn.riptide.LutStore.names()
+        shaders = io.github.aeradawn.riptide.ShaderStore.names()
+    }
     SectionCaption("Size", Modifier.padding(vertical = 6.dp))
     listOf("FIT" to "Fit", "ZOOM" to "Zoom to fill", "STRETCH" to "Stretch").forEach { (k, l) ->
         OptionRow(l, c.resizeName == k) { c.resizeTo(k) }
@@ -768,6 +775,14 @@ private fun PicturePanel(c: PlayerController) {
     SectionCaption("Effect", Modifier.padding(vertical = 6.dp))
     val effects = io.github.aeradawn.riptide.PictureEffects
     effects.ALL.forEach { e -> OptionRow(e.label, c.effect == e.id) { c.chooseEffect(e.id) } }
+    if (shaders.isNotEmpty()) {
+        SectionCaption("Your shaders", Modifier.padding(vertical = 6.dp))
+        shaders.forEach { n -> OptionRow(n, c.effect == effects.shaderId(n)) { c.chooseEffect(effects.shaderId(n)) } }
+    }
+    ActionRow(Icons.Rounded.FolderOpen, "Import a shader (.glsl, mpv or libretro)…") {
+        runCatching { pickShader.launch(arrayOf("*/*")) }
+    }
+    effects.shaderName(c.effect)?.let { n -> ActionRow(androidx.compose.material.icons.Icons.Rounded.Delete, "Remove $n") { c.removeShader(n) } }
     val fx = effects.get(c.effect)
     val notes = listOfNotNull(
         c.lookNote,

@@ -2,6 +2,12 @@
 
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
+## 2026-12-09 — next beta (shader files, NTSC, settings search)
+- Effects are shader files (`app/src/main/assets/shaders`), read by `ShaderFiles.kt` (mpv //!HOOK and libretro .glsl)
+  and run by `FxChain.kt`; import your own in the Picture panel. CRTs: 480 lines, drawn at screen size (visible
+  scanlines), NTSC composite stage with colour fringing, no curvature. New NTSC effect. Anime4K ×2 by mpv's rule.
+- Settings search bar (generated index `SettingsIndex.kt`, `scripts/settings-index.py`).
+
 ## 2026-12-09 — next beta (R1 shader effects)
 - R1 Android shader effects, More → Picture → Effect (per show + Settings default): CRT arcade (crt-lottes, PD),
   CRT TV (zfast_crt, GPL-2.0+), VHS and film grain (own), Sharpen ×2 (AMD CAS, MIT), Anime4K Restore S + Upscale x2 S
