@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Check CI for the 2026-12-08 19:0x build (R1 colour looks, player settings panel, TVmaze anime art, self-test delete race, Aero; see
-`CURRENT_TASK.md`). Fix what the owner reports, then R3 watch profiles.
+Pending fix: `docs/ai/wip/lut-memory-fix.patch` (LUT out-of-memory crash, see `CURRENT_TASK.md`). Apply it when the
+owner says "build" (with whatever else is built then). Then fix what the owner reports.

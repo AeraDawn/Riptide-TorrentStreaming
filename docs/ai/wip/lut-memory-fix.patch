@@ -1,0 +1,113 @@
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt b/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
+index 60cf4c2..ca1589a 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
+@@ -1057,7 +1057,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+                     } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "LUT"
+                     val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't open the file.")
+                     require(bytes.size <= 20_000_000) { "That file is too big for a LUT." }
+-                    LutStore.import(name, String(bytes))
++                    LutStore.import(name, bytes)
+                 }
+             }
+             result.onSuccess { name ->
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/PictureLooks.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/PictureLooks.kt
+index a7eed9d..caa78e2 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/PictureLooks.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/PictureLooks.kt
+@@ -130,33 +130,45 @@ class CubeLut(val size: Int, val argb: IntArray) {
+         const val MAX_SIZE = 64
+ 
+         /** Parses a .cube file. Throws IllegalArgumentException with a message for the user. */
+-        fun parse(text: String): CubeLut {
++        fun parse(text: String): CubeLut = parse(text.reader())
++
++        /**
++         * Reads line by line into plain arrays: a size-65 LUT is 824k numbers, and boxing them
++         * (plus the whole file as one string) ran the app out of memory on resume (2026-12-09).
++         */
++        fun parse(reader: java.io.Reader): CubeLut {
+             var size = 0
+-            val values = ArrayList<Float>()
+-            for (raw in text.lineSequence()) {
+-                val line = raw.substringBefore('#').trim()
+-                if (line.isEmpty()) continue
+-                val parts = line.split(Regex("\\s+"))
+-                when (parts[0].uppercase()) {
+-                    "TITLE" -> {}
+-                    "LUT_1D_SIZE" -> throw IllegalArgumentException("1D LUTs aren't supported, only 3D ones.")
+-                    "LUT_3D_SIZE" -> size = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 2..256 }
+-                        ?: throw IllegalArgumentException("The LUT size isn't valid.")
+-                    "DOMAIN_MIN" -> require(parts.drop(1).all { it.toFloatOrNull() == 0f }) { "Only LUTs for the usual 0–1 range are supported." }
+-                    "DOMAIN_MAX" -> require(parts.drop(1).all { it.toFloatOrNull() == 1f }) { "Only LUTs for the usual 0–1 range are supported." }
+-                    else -> {
+-                        val nums = parts.mapNotNull { it.toFloatOrNull() }
+-                        // Other keywords some tools write (LUT_3D_INPUT_RANGE…) are skipped.
+-                        if (nums.size == 3 && parts.size == 3) values.addAll(nums)
+-                        else if (parts[0].first().isLetter()) continue
+-                        else throw IllegalArgumentException("This doesn't look like a .cube LUT.")
++            var values: FloatArray? = null
++            var count = 0
++            reader.buffered().useLines { lines ->
++                for (raw in lines) {
++                    val line = raw.substringBefore('#').trim()
++                    if (line.isEmpty()) continue
++                    if (line[0].isLetter()) {
++                        val parts = line.split(' ', '\t').filter { it.isNotEmpty() }
++                        when (parts[0].uppercase()) {
++                            "LUT_1D_SIZE" -> throw IllegalArgumentException("1D LUTs aren't supported, only 3D ones.")
++                            "LUT_3D_SIZE" -> size = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 2..256 }
++                                ?: throw IllegalArgumentException("The LUT size isn't valid.")
++                            "DOMAIN_MIN" -> require(parts.drop(1).all { it.toFloatOrNull() == 0f }) { "Only LUTs for the usual 0–1 range are supported." }
++                            "DOMAIN_MAX" -> require(parts.drop(1).all { it.toFloatOrNull() == 1f }) { "Only LUTs for the usual 0–1 range are supported." }
++                            // TITLE and other keywords some tools write (LUT_3D_INPUT_RANGE…) are skipped.
++                        }
++                        continue
+                     }
++                    require(size > 0) { "This file has no LUT_3D_SIZE line before its colours; is it a .cube LUT?" }
++                    val v = values ?: FloatArray(size * size * size * 3).also { values = it }
++                    val t = java.util.StringTokenizer(line)
++                    require(t.countTokens() == 3) { "This doesn't look like a .cube LUT." }
++                    require(count + 3 <= v.size) { "The file has more colours than a size $size LUT." }
++                    repeat(3) { v[count++] = t.nextToken().toFloatOrNull() ?: throw IllegalArgumentException("This doesn't look like a .cube LUT.") }
+                 }
+             }
+             require(size > 0) { "This file has no LUT_3D_SIZE line; is it a .cube LUT?" }
+-            require(values.size == size * size * size * 3) { "The file has ${values.size / 3} colours; a size $size LUT needs ${size * size * size}." }
++            val v = values
++            require(v != null && count == v.size) { "The file has ${count / 3} colours; a size $size LUT needs ${size * size * size}." }
+             val argb = IntArray(size * size * size) { i ->
+-                fun ch(k: Int) = (values[i * 3 + k].coerceIn(0f, 1f) * 255f + 0.5f).toInt()
++                fun ch(k: Int) = (v[i * 3 + k].coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                 (0xFF shl 24) or (ch(0) shl 16) or (ch(1) shl 8) or ch(2)
+             }
+             var lut = CubeLut(size, argb)
+@@ -184,11 +196,11 @@ object LutStore {
+         dir().listFiles { f -> f.isFile && f.name.endsWith(".cube") }?.map { it.name.removeSuffix(".cube") }?.sortedBy { it.lowercase() }.orEmpty()
+ 
+     /** Checks and saves a LUT; returns its name. Throws IllegalArgumentException when it isn't usable. */
+-    fun import(fileName: String, text: String): String {
+-        val lut = CubeLut.parse(text)
++    fun import(fileName: String, bytes: ByteArray): String {
++        val lut = CubeLut.parse(bytes.inputStream().reader())
+         val name = fileName.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} ._-]"), " ").trim().take(40).ifBlank { "LUT" }
+         val f = File(dir().apply { mkdirs() }, "$name.cube")
+-        SafeFiles.write(f, text)
++        SafeFiles.write(f, bytes)
+         synchronized(cache) { cache[name] = lut }
+         return name
+     }
+@@ -197,7 +209,7 @@ object LutStore {
+     fun load(name: String): CubeLut? {
+         synchronized(cache) { cache[name] }?.let { return it }
+         val f = File(dir(), "$name.cube").takeIf { it.isFile } ?: return null
+-        val lut = runCatching { CubeLut.parse(f.readText()) }.getOrNull() ?: return null
++        val lut = runCatching { f.reader().use { CubeLut.parse(it) } }.getOrNull() ?: return null
+         synchronized(cache) { cache[name] = lut }
+         return lut
+     }
+@@ -207,3 +219,4 @@ object LutStore {
+         File(dir(), "$name.cube").delete()
+     }
+ }
++

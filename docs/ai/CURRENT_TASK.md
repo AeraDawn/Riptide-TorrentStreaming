@@ -38,6 +38,12 @@ Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log.
   `light`/`lightTracker` set in the stats poll; `StatsPill(stats, light)` in both PlayerControls; `Stats`
   gained `fileLength`, `indexReady`, `complete`).
 
+## Waiting for "build"
+- Crash 2026-12-09 00:45: OutOfMemoryError (256 MB) resuming a video with a LUT on. `CubeLut.parse` boxed every number
+  (824k `Float`s for a size-65 LUT) and held the whole file as a string. Now reads line by line into a `FloatArray`
+  (`CubeLut.parse(Reader)`); `LutStore.import(name, bytes)`, `load` streams the file. Owner to test: resume with a 65 LUT.
+  **Code is in `docs/ai/wip/lut-memory-fix.patch`** (on top of d6dd726): on "build", `git apply` it, run the checks, commit.
+
 ## Built 2026-12-09, owner to test (shader files, NTSC, settings search)
 - Effects rebuilt on shader files (owner: CRTs were underwhelming). All effects are files in `app/src/main/assets/shaders`
   (originals: crt-lottes, zfast_crt, Anime4K; own: riptide-ntsc/vhs/grain, cas port). `shared/ShaderFiles.kt` reads mpv
