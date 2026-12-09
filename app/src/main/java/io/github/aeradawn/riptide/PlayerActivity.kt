@@ -32,8 +32,11 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val stream = TorrentEngine.currentStream ?: run { finish(); return }
-        val hash = intent.getStringExtra(EXTRA_HASH) ?: stream.infoHash
-        val index = intent.getIntExtra(EXTRA_INDEX, stream.fileIndex)
+        // After Next episode the intent still names the first video: a screen rebuilt in the background
+        // (app switch, low memory) must reopen the one that was playing, not go back to that.
+        val saved = savedInstanceState?.getString(EXTRA_HASH)
+        val hash = saved ?: intent.getStringExtra(EXTRA_HASH) ?: stream.infoHash
+        val index = if (saved != null) savedInstanceState.getInt(EXTRA_INDEX, stream.fileIndex) else intent.getIntExtra(EXTRA_INDEX, stream.fileIndex)
 
         val prefs = Settings.current
         requestedOrientation = playerOrientation(prefs.orientation)
@@ -65,6 +68,9 @@ class PlayerActivity : ComponentActivity() {
         assSupport = ass
         val exo = ExoPlayer.Builder(this, ass?.renderers(renderers) ?: renderers)
             .setLoadControl(loadControl)
+            // A colour look's GL pipeline can take over the default 2 s to let go of the surface
+            // when the app is left (ERROR_CODE_TIMEOUT). Give it longer.
+            .setDetachSurfaceTimeoutMs(6_000)
             // Audio focus: pauses music/podcast apps when a video starts, and pauses the video
             // for calls. Also pause if headphones are unplugged or Bluetooth disconnects.
             .setAudioAttributes(
@@ -87,6 +93,14 @@ class PlayerActivity : ComponentActivity() {
     }
 
 
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        controller?.takeIf { it.openedHash.isNotEmpty() }?.let {
+            outState.putString(EXTRA_HASH, it.openedHash)
+            outState.putInt(EXTRA_INDEX, it.openedIndex)
+        }
+    }
 
     override fun onStop() {
         super.onStop()

@@ -40,6 +40,42 @@ The animated backgrounds on Android 13+ and Windows are ported from these shader
 | Deep space | Star Nest, Pablo Roman Andrioli (Kali) | MIT | https://www.shadertoy.com/view/XlfGRj |
 | Lava lamp | Own code, after the idea of 2d Lava Lamp by Dan3008 | CC0 (idea only) | https://godotshaders.com/shader/2d-lava-lamp/ |
 
+### Video effect shaders
+
+The player's effects on Android (More → Picture → Effect) are ported from these shaders (code in
+`app/…/VideoFx.kt`, `Anime4KShaders.kt`; comments there say what was changed). VHS tape and Film grain are Riptide's own.
+
+| Effect | Shader, author | Licence | Source |
+|---|---|---|---|
+| CRT · arcade | crt-lottes, Timothy Lottes | Public domain | https://github.com/libretro/glsl-shaders (crt/shaders/crt-lottes.glsl) |
+| CRT · TV (light) | zfast_crt, Greg Hogan (SoltanGris42) | GPL-2.0-or-later (used under GPL-3.0) | https://github.com/libretro/glsl-shaders (crt/shaders/zfast_crt.glsl) |
+| Sharpen, Sharpen more | FidelityFX CAS, AMD | MIT (below) | https://github.com/GPUOpen-Effects/FidelityFX-CAS |
+| Anime4K | Anime4K Restore CNN (S) and Upscale CNN x2 (S), bloc97 | MIT (licence text kept at the top of `Anime4KShaders.kt`) | https://github.com/bloc97/Anime4K |
+
+FidelityFX CAS licence:
+
+```
+Copyright (c) 2020 Advanced Micro Devices, Inc. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 The Windows release ships VLC's own `COPYING.txt` and notices in its `vlc` folder. VLC's source
 code is available from VideoLAN at the address above (version 3.0.21 is the one bundled).
 

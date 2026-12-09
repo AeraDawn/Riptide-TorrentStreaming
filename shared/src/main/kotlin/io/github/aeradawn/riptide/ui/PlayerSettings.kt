@@ -66,7 +66,9 @@ internal fun PlayerSettings(d: SettingsDraft) {
             if (!Platform.isDesktop) {
                 Label("Default colour look")
                 Choice(io.github.aeradawn.riptide.PictureLooks.PRESETS.map { it.id to it.label }, s.defaultLook) { s = s.copy(defaultLook = it) }
-                Hint("The player's More → Picture can change it per video, import .cube LUTs, and keep a look for one show.")
+                Label("Default effect")
+                Choice(io.github.aeradawn.riptide.PictureEffects.ALL.map { it.id to it.label }, s.defaultEffect) { s = s.copy(defaultEffect = it) }
+                Hint("The player's More → Picture can change it per video, import .cube LUTs, and keep a look or effect for one show.")
             }
             if (Platform.isDesktop) {
                 Toggle("Open videos full screen", "Start playback filling the whole screen (F or double-click toggles).", s.orientation == "LANDSCAPE") { s = s.copy(orientation = if (it) "LANDSCAPE" else "AUTO") }

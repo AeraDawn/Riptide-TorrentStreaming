@@ -38,6 +38,26 @@ Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log.
   `light`/`lightTracker` set in the stats poll; `StatsPill(stats, light)` in both PlayerControls; `Stats`
   gained `fileLength`, `indexReady`, `complete`).
 
+## Built 2026-12-09, owner to test (shader effects, timeout fix, app-switch episode fix)
+- Player timeout fix: switching apps with a colour look on gave ERROR_CODE_TIMEOUT "Detaching surface timed out".
+  `PlayerActivity` `setDetachSurfaceTimeoutMs(6_000)`; `PlayerController.onPlayerError` re-prepares on a timeout (max 3, `timeoutRetries`).
+- R1 shader effects (Android). Code map: ids/labels/credits `PictureEffects` in `shared/PictureLooks.kt`; GLSL + Media3 pass in
+  `app/VideoFx.kt` (`ShaderFx` GlEffect → `ShaderPass` BaseGlShaderProgram, raw GLES20, uniforms skipped when unused;
+  CRTs output 1080 lines with a virtual 360/480-line source). `PlayerController` `effect`, `chooseEffect`, `applyEffects`,
+  `videoEffects()` = look + effect. `ShowPrefs.effect` ("fx"), `AppSettings.defaultEffect`; UI: Picture panel "Effect",
+  show Video settings "Effect", Settings → Player "Default effect". Credits: THIRD_PARTY_NOTICES "Video effect shaders", Licenses.kt.
+  Sources: crt-lottes (public domain), zfast_crt (GPL-2.0+), FidelityFX CAS (MIT); VHS + grain are own code (Shadertoy ones were
+  CC BY-NC-SA or unlicensed, so not used). All five compile with glslangValidator (ES 1.00) and were test-rendered.
+  Likely CI errors: `BaseGlShaderProgram` ctor/overrides, `androidx.media3.common.util.Size` import.
+  Owner to test: each effect, with and without a look, switching mid-video, 4K speed (CRT arcade is heaviest).
+- Anime4K effect: `app/Anime4KEffect.kt` (`Anime4KProgram`: runs the passes in order into RGBA16F textures, last into Media3's FBO;
+  Restore CNN S always, + Upscale CNN x2 S when input ≤ 720p; needs ES 3 + half-float targets, else plays unchanged and sets
+  `VideoFx.problem`). Passes generated into `app/Anime4KShaders.kt` by `scripts/anime4k-port.py <Anime4K checkout>` (bloc97/Anime4K
+  7684e95). Test-rendered (desktop GL): smooth lines, 480×270 → 960×540.
+- App switch went back to the start of the previous episode: the rebuilt screen used the intent's first episode, not the one
+  after Next. `PlayerActivity.onSaveInstanceState` saves `PlayerController.openedHash/openedIndex` (now public get); onCreate reads it first.
+  Later: Windows effects (VLC has no custom shaders).
+
 ## Built 2026-12-08 19:0x, owner to test
 - CI fix: build bc05dde failed (`look` setter clashed with `setLook`): renamed `PlayerController.chooseLook`.
 - Player More → "Player settings" (Android): `SidePanel.SETTINGS`, `PlayerSettingsPanel` in PlayerControls.kt (playback,

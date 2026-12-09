@@ -90,7 +90,32 @@ object PictureLooks {
     fun label(id: String): String = preset(id)?.label ?: lutName(id) ?: "Original"
 }
 
-/** A parsed 3D LUT: [argb] in .cube order (red changes fastest, then green, then blue). */
+/**
+ * Shader effects that run after the colour look (Android, `app/VideoFx.kt`). [credit] is shown in
+ * the Picture panel and the licence notices; ported shaders keep their authors' terms.
+ */
+data class PictureEffect(val id: String, val label: String, val credit: String? = null, val heavy: Boolean = false, val note: String? = null)
+
+object PictureEffects {
+    const val OFF = "OFF"
+
+    val ALL = listOf(
+        PictureEffect(OFF, "None"),
+        PictureEffect("CRT", "CRT · arcade", "crt-lottes by Timothy Lottes (public domain)", heavy = true),
+        PictureEffect("CRT_TV", "CRT · TV (light)", "zfast_crt by Greg Hogan (GPL v2 or later)"),
+        PictureEffect("VHS", "VHS tape"),
+        PictureEffect("GRAIN", "Film grain"),
+        PictureEffect("SHARPEN", "Sharpen", "FidelityFX CAS by AMD (MIT)"),
+        PictureEffect("SHARPEN_MORE", "Sharpen more", "FidelityFX CAS by AMD (MIT)"),
+        PictureEffect("ANIME4K", "Anime4K", "Anime4K CNN S by bloc97 (MIT)", heavy = true,
+            note = "For anime: restores line art; 720p and lower is also upscaled ×2."),
+    )
+
+    fun get(id: String): PictureEffect? = ALL.firstOrNull { it.id == id }
+    fun label(id: String): String = get(id)?.label ?: "None"
+}
+
+/** A parsed 3D LUT:[argb] in .cube order (red changes fastest, then green, then blue). */
 class CubeLut(val size: Int, val argb: IntArray) {
     fun at(r: Int, g: Int, b: Int) = argb[r + size * (g + size * b)]
 

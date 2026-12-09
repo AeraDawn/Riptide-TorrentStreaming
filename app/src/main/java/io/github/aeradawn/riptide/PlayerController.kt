@@ -79,6 +79,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     private var videoDecoder: String? = null
     private var audioDecoder: String? = null
     private var droppedFrames = 0
+    private var timeoutRetries = 0
 
     init {
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
@@ -98,6 +99,14 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             }
 
             override fun onPlayerError(e: PlaybackException) {
+                // Leaving the app can time out the surface detach (slow decoder or look pipeline). The video
+                // itself is fine: prepare again where it was instead of showing an error. Capped to avoid a loop.
+                if (e.errorCode == PlaybackException.ERROR_CODE_TIMEOUT && timeoutRetries < 3) {
+                    timeoutRetries++
+                    TorrentEngine.note("PLAYER", "Player timed out (${e.cause?.message}); preparing again")
+                    player.prepare()
+                    return
+                }
                 val causes = generateSequence(e as Throwable) { it.cause }.mapNotNull { it.message }.distinct().take(2)
                 error = "Can't play this video (${e.errorCodeName}).\n${causes.joinToString("\n")}"
             }
@@ -133,6 +142,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         onlineHits = null
         subtitleStatus = null
         error = null
+        timeoutRetries = 0
         stats = null
         lightTracker = StreamLight()
         light = StreamLight.State.GATHERING
@@ -169,7 +179,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             val resume = v?.takeIf { it.positionMs > 10_000 && !it.watched && Settings.current.resumeMode != "NEVER" }?.positionMs
             if (stream !== s) return@launch // another video was opened meanwhile
             applyLanguages(m)
-            prepareLook(showPrefs.look ?: Settings.current.defaultLook)
+            prepareLook(showPrefs.look ?: Settings.current.defaultLook, showPrefs.effect ?: Settings.current.defaultEffect)
             // Starting part-way in (or for the TV) needs the MKV's seek index straight away.
             if (forCast || (resume ?: 0L) > 0L) withContext(Dispatchers.IO) { s.revealIndex() }
             player.setMediaSource(ExternalSubtitles.mediaSource(s, Uri.parse("torrent://stream/" + Uri.encode(s.fileName)), externalSubs, ass), if (forCast) 0L else resume ?: 0L)
@@ -315,8 +325,11 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             TorrentEngine.note("PLAYER", "Getting the start of the next episode ready")
         }
     }
-    private var openedHash = ""
-    private var openedIndex = 0
+    /** The video playing now (Next episode changes it), so a recreated player screen reopens this one. */
+    var openedHash = ""
+        private set
+    var openedIndex = 0
+        private set
     private var firstCueLogged = false
 
     /** Font files from the torrent for ASS subtitles (S4), added to libass after each reload. */
@@ -934,6 +947,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             subtitleLanguage = lang(text) ?: old.subtitleLanguage,
             subtitles = if (text != null) "ON" else "OFF",
             look = look,
+            effect = effect,
         )
         ShowPrefsStore.set(key, next)
         showPrefs = next
@@ -966,6 +980,9 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     /** The look playing ([PictureLooks] id). */
     var look by mutableStateOf(PictureLooks.OFF)
         private set
+    /** The shader effect playing ([PictureEffects] id), after the look. */
+    var effect by mutableStateOf(PictureEffects.OFF)
+        private set
     /** Last import/look message for the Picture panel. */
     var lookNote by mutableStateOf<String?>(null)
         private set
@@ -978,15 +995,21 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     private fun lookEffects(id: String): List<androidx.media3.common.Effect> =
         VideoLooks.effects(id) ?: emptyList<androidx.media3.common.Effect>().also { lookNote = "That LUT file is missing; playing the original colours." }
 
-    /** Before prepare(): the pipeline only starts with the player, so set it up now when a look is on. */
-    private fun prepareLook(id: String) {
+    private val anyEffect get() = look != PictureLooks.OFF || effect != PictureEffects.OFF
+
+    /** Look first, then the shader effect. */
+    private fun videoEffects(): List<androidx.media3.common.Effect> = lookEffects(look) + VideoFx.effects(effect)
+
+    /** Before prepare(): the pipeline only starts with the player, so set it up now when a look or effect is on. */
+    private fun prepareLook(id: String, fx: String) {
         look = id
-        if (id == PictureLooks.OFF && !effectsReady) return
+        effect = PictureEffects.get(fx)?.id ?: PictureEffects.OFF
+        if (!anyEffect && !effectsReady) return
         // The video renderer takes a new pipeline only after a reset; stop() resets it.
         if (!effectsReady && loadedStream != null) player.stop()
-        player.setVideoEffects(lookEffects(id))
+        player.setVideoEffects(videoEffects())
         effectsReady = true
-        TorrentEngine.debug("PLAYER", "Look: ${PictureLooks.label(id)}")
+        TorrentEngine.debug("PLAYER", "Look: ${PictureLooks.label(look)}, effect: ${PictureEffects.label(effect)}")
     }
 
     fun chooseLook(id: String) {
@@ -994,12 +1017,23 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         look = id
         lookNote = null
         TorrentEngine.debug("PLAYER", "Look: ${PictureLooks.label(id)}")
-        if (effectsReady) { player.setVideoEffects(lookEffects(id)); return }
-        if (id == PictureLooks.OFF) return
-        // First look this video: restart the player where it is, so the pipeline starts.
+        applyEffects()
+    }
+
+    fun chooseEffect(id: String) {
+        if (id == effect) return
+        effect = id
+        TorrentEngine.debug("PLAYER", "Effect: ${PictureEffects.label(id)}")
+        applyEffects()
+    }
+
+    private fun applyEffects() {
+        if (effectsReady) { player.setVideoEffects(videoEffects()); return }
+        if (!anyEffect) return
+        // First look/effect this video: restart the player where it is, so the pipeline starts.
         val pos = player.currentPosition
         val play = player.playWhenReady
-        player.setVideoEffects(lookEffects(id))
+        player.setVideoEffects(videoEffects())
         effectsReady = true
         player.stop()
         player.prepare()

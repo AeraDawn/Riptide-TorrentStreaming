@@ -310,7 +310,7 @@ internal fun PlayerMenu(c: PlayerController, onSpeed: () -> Unit, onPicture: () 
             )
             // R1: size, colour looks and LUTs.
             androidx.compose.material3.DropdownMenuItem(
-                text = { Text("Picture · " + io.github.aeradawn.riptide.PictureLooks.label(c.look)) },
+                text = { Text("Picture · " + io.github.aeradawn.riptide.PictureLooks.label(c.look) + (if (c.effect != io.github.aeradawn.riptide.PictureEffects.OFF) " + " + io.github.aeradawn.riptide.PictureEffects.label(c.effect) else "")) },
                 leadingIcon = { Icon(androidx.compose.material.icons.Icons.Rounded.Palette, null) },
                 onClick = { open = false; onPicture() },
             )
@@ -737,7 +737,7 @@ internal fun videoFg(): Color = if (LocalOverVideo.current) Color.White else Pal
 @Composable
 internal fun videoChip(): Color = if (LocalOverVideo.current) Color.Black.copy(alpha = 0.45f) else Palette.Night
 
-/** R1: picture size, colour looks (presets and imported .cube LUTs). */
+/** R1: picture size, colour looks (presets and imported .cube LUTs), shader effects. */
 @OptIn(UnstableApi::class)
 @Composable
 private fun PicturePanel(c: PlayerController) {
@@ -764,9 +764,18 @@ private fun PicturePanel(c: PlayerController) {
         runCatching { pick.launch(arrayOf("*/*")) }
     }
     looks.lutName(c.look)?.let { n -> ActionRow(androidx.compose.material.icons.Icons.Rounded.Delete, "Remove $n") { c.removeLut(n) } }
+    Spacer(Modifier.height(10.dp))
+    SectionCaption("Effect", Modifier.padding(vertical = 6.dp))
+    val effects = io.github.aeradawn.riptide.PictureEffects
+    effects.ALL.forEach { e -> OptionRow(e.label, c.effect == e.id) { c.chooseEffect(e.id) } }
+    val fx = effects.get(c.effect)
     val notes = listOfNotNull(
         c.lookNote,
-        "This video is HDR: colour looks only change regular (SDR) video.".takeIf { c.isHdr && c.look != looks.OFF },
+        "This video is HDR: colour looks and effects only change regular (SDR) video.".takeIf { c.isHdr && (c.look != looks.OFF || c.effect != effects.OFF) },
+        fx?.note,
+        io.github.aeradawn.riptide.VideoFx.problem.takeIf { c.effect != effects.OFF },
+        fx?.credit?.let { "Shader: $it." },
+        "This effect is heavy; an older phone may drop frames.".takeIf { fx?.heavy == true },
         "Looks use the phone's graphics chip; on 4K video an older phone may drop frames. More → Keep these for this show saves the look for the show.",
     )
     notes.forEach { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) }

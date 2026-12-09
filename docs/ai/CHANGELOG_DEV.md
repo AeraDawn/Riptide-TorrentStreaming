@@ -2,6 +2,13 @@
 
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
+## 2026-12-09 — next beta (R1 shader effects)
+- R1 Android shader effects, More → Picture → Effect (per show + Settings default): CRT arcade (crt-lottes, PD),
+  CRT TV (zfast_crt, GPL-2.0+), VHS and film grain (own), Sharpen ×2 (AMD CAS, MIT), Anime4K Restore S + Upscale x2 S
+  (MIT; ES 3 half-float passes, ×2 only ≤ 720p). `VideoFx.kt`, `Anime4KEffect.kt`, generated `Anime4KShaders.kt`.
+- Switching apps with a colour look on: "Detaching surface timed out" error. Longer detach timeout + re-prepare on timeout.
+- Switching apps after Next episode reopened the previous episode from 0:00: saved state now names the playing episode.
+
 ## 2026-12-08 — next beta (R5 backgrounds, A4, A5, U9, U10)
 - Player More → "Player settings" (both apps): playback, subtitle look, gestures/controls, saved like Settings.
   Android applies subtitle look and rotation live; Windows' subtitle look shows from the next video.

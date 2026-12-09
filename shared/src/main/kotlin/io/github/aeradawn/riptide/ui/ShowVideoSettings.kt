@@ -58,6 +58,12 @@ internal fun ShowVideoSettingsDialog(m: MediaEntity, onDismiss: () -> Unit) {
                         listOf("" to "Default (${looks.label(s.defaultLook)})") + (looks.PRESETS.map { it.id } + lutIds).map { it to looks.label(it) },
                         p.look ?: "",
                     ) { p = p.copy(look = it.ifEmpty { null }) }
+                    Label("Effect")
+                    val fx = io.github.aeradawn.riptide.PictureEffects
+                    Choice(
+                        listOf("" to "Default (${fx.label(s.defaultEffect)})") + fx.ALL.map { it.id to it.label },
+                        p.effect ?: "",
+                    ) { p = p.copy(effect = it.ifEmpty { null }) }
                 }
                 Label("Subtitles")
                 Choice(listOf("" to "Default (${if (langs.subtitlesOn) "on" else "off"})", "ON" to "On", "OFF" to "Off"), p.subtitles ?: "") { p = p.copy(subtitles = it.ifEmpty { null }) }

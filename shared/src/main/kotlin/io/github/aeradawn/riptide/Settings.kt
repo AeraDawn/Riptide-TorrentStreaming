@@ -126,6 +126,8 @@ data class AppSettings(
     val defaultResize: String = "FIT",
     /** R1: colour look for every video (PictureLooks preset id), Android only. */
     val defaultLook: String = "OFF",
+    /** Shader effect for every video (PictureEffects id), Android only. */
+    val defaultEffect: String = "OFF",
     /** LANDSCAPE, AUTO (any rotation), DEVICE (follow the phone's rotation lock). */
     val orientation: String = if (Platform.isDesktop) "AUTO" else "LANDSCAPE",
     val gestureBrightness: Boolean = false,
@@ -388,7 +390,7 @@ data class AppSettings(
         put("combinedLibrary", combinedLibrary)
         put("animeCategory", animeCategory); put("animeJapaneseTitle", animeJapaneseTitle)
         put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("upNextAtCredits", upNextAtCredits); put("skipIntro", skipIntro); put("resumeMode", resumeMode)
-        put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize); put("defaultLook", defaultLook)
+        put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize); put("defaultLook", defaultLook); put("defaultEffect", defaultEffect)
         put("orientation", orientation); put("gestureBrightness", gestureBrightness); put("gestureVolume", gestureVolume)
         put("doubleTapSeek", doubleTapSeek); put("controlsTimeoutSec", controlsTimeoutSec)
         put("showPlayerStats", showPlayerStats); put("preferFfmpegAudio", preferFfmpegAudio); put("bufferSeconds", bufferSeconds)
@@ -488,6 +490,7 @@ data class AppSettings(
                 defaultSpeed = j.optDouble("defaultSpeed", d.defaultSpeed.toDouble()).toFloat(),
                 defaultResize = j.optString("defaultResize", d.defaultResize),
                 defaultLook = j.optString("defaultLook", d.defaultLook),
+                defaultEffect = j.optString("defaultEffect", d.defaultEffect),
                 orientation = j.optString("orientation", d.orientation),
                 gestureBrightness = j.optBoolean("gestureBrightness", d.gestureBrightness),
                 gestureVolume = j.optBoolean("gestureVolume", d.gestureVolume),
