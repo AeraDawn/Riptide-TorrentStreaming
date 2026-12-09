@@ -1,11 +1,19 @@
 # Current task
 
-Updated 2026-12-09. Branch `Riptide-Beta` = the 2026-12-09 startup/cast/fold-out build (see below). `main` = 1.7, build 128.
+Updated 2026-12-09. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
 ## State
-- CI: d6dd726, 348b578, 5b74f4b all passed (both apps compile, R1 included).
+- CI: f271cbe (startup/cast/fold-out build) passed. d6dd726, 348b578, 5b74f4b all passed (both apps compile, R1 included).
 - Owner testing those builds. W1 player preview: later (owner).
+
+## Built 2026-12-09 (kick-start), owner to test
+P17 index pointer from the first 16 KB; P19 kick-start; P20 exact-bytes-only index step (libtorrent4j riptide.6
+`setExactOnly`, fork 08c1034; maven 1718213, pinned in both settings.gradle.kts). Code map in `TASKS.md` P19/P20. Never compiled before CI.
+Likely CI errors: `RiptideExtra.setExactOnly` signature, `IntRange + IntRange` (List) `.distinct()` in `markExactOnly`.
+Owner to test (self-test, verbose): "kick-start: only the header and index", "pieces [..] exact bytes only",
+"seek index fetched before playing", "kick-start: pieces a..b (next 16 MB)"; no freeze at 0:02, no "reloading at" line;
+seeks; peers stay connected through the index step; season packs (first/last piece shared).
 
 ## Waiting on the owner
 Crash bundle (P4), frame-rate log (P3). Stutter (P1) needs its own log. F1 search plan: approve or not.

@@ -52,12 +52,15 @@ object MkvCues {
      * where the Cues start, or null when there's nothing to hide (the index comes first, or no
      * SeekHead points to it).
      */
-    fun hideIndex(file: File): Pair<Patch, Long>? = runCatching {
+    fun hideIndex(file: File, readable: Long = Long.MAX_VALUE): Hidden = runCatching {
         RandomAccessFile(file, "r").use { f ->
-            val ebml = readHeader(f, 0) ?: return null
+            val more = Hidden(null, needMore = readable != Long.MAX_VALUE)
+            if (readable < 64) return more
+            val ebml = readHeader(f, 0) ?: return more
             val segAt = ebml.headerLen + ebml.size
-            val seg = readHeader(f, segAt) ?: return null
-            if (seg.id != ID_SEGMENT) return null
+            if (segAt + 12 > readable) return more
+            val seg = readHeader(f, segAt) ?: return Hidden.NONE
+            if (seg.id != ID_SEGMENT) return Hidden.NONE
             val dataStart = segAt + seg.headerLen
             var at = dataStart
             var cuesAt = -1L
@@ -65,11 +68,14 @@ object MkvCues {
             var seekIdLen = 0L
             val limit = dataStart + 2 * 1024 * 1024
             while (at < limit) {
+                // Only the first [readable] bytes are on disk; past them it's zeros, not header.
+                if (at + 12 > readable) return more
                 val h = readHeader(f, at) ?: break
                 when (h.id) {
-                    ID_CUES -> return null // the index comes before the video: nothing to wait for
+                    ID_CUES -> return Hidden.NONE // the index comes before the video: nothing to wait for
                     ID_CLUSTER -> break
                     ID_SEEKHEAD -> {
+                        if (at + h.headerLen + h.size > readable) return more
                         var c = at + h.headerLen
                         val ce = c + h.size
                         while (c < ce) {
@@ -88,17 +94,26 @@ object MkvCues {
                             }
                             c += sk.headerLen + sk.size
                         }
+                        // Index far past the header (at the end, as usual): it comes after the
+                        // video, so no need to read on to the first Cluster (P17: saves seconds).
+                        if (cuesAt >= limit && seekIdDataAt >= 0 && seekIdLen == 4L) return Hidden(hidePatch(seekIdDataAt) to cuesAt, false)
                     }
                 }
                 if (h.unknown) break
                 at += h.headerLen + h.size
             }
-            if (cuesAt < 0 || seekIdDataAt < 0 || seekIdLen != 4L) return null
-            // The Seek entry now names the segment Info instead: players look only for Cues.
-            val patch = Patch(Long.MAX_VALUE / 2, ByteArray(0), seekIdDataAt, byteArrayOf(0x15, 0x49, 0xA9.toByte(), 0x66), 0)
-            patch to cuesAt
+            if (cuesAt < 0 || seekIdDataAt < 0 || seekIdLen != 4L) return Hidden.NONE
+            Hidden(hidePatch(seekIdDataAt) to cuesAt, false)
         }
-    }.getOrNull()
+    }.getOrElse { Hidden.NONE }
+
+    /** [hideIndex]'s answer: [found] = the patch and where the Cues start; [needMore] = the bytes on disk so far can't tell yet. */
+    class Hidden(val found: Pair<Patch, Long>?, val needMore: Boolean) {
+        companion object { val NONE = Hidden(null, false) }
+    }
+
+    // The Seek entry now names the segment Info instead: players look only for Cues.
+    private fun hidePatch(seekIdDataAt: Long) = Patch(Long.MAX_VALUE / 2, ByteArray(0), seekIdDataAt, byteArrayOf(0x15, 0x49, 0xA9.toByte(), 0x66), 0)
 
     private const val ID_SEEK_POSITION = 0x53ACL
 

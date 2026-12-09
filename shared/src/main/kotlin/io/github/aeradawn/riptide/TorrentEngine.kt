@@ -1240,7 +1240,7 @@ object TorrentEngine {
     @Volatile private var lastBlockAsk = -1L
     @Volatile private var lastBlockAskAt = 0L
 
-    private fun requestBlocks(handle: TorrentHandle, piece: Int, fromBlock: Int) {
+    internal fun requestBlocks(handle: TorrentHandle, piece: Int, fromBlock: Int) {
         if (!blockRequests || !Settings.current.blockRequests) return
         // Reading a piece early means many short waits on it (one per small read): ask once a
         // second at most, not on every read. Asking on every read flooded peers with the same
@@ -1272,6 +1272,23 @@ object TorrentEngine {
     }
 
     @Volatile private var spanRequests = true
+    @Volatile private var exactOnlyOk = true
+
+    /**
+     * riptide.6: pieces libtorrent's own picker leaves alone, so only blocks asked for above come
+     * in (kick-start's header and index step, P19). They stay wanted, so peers stay. Empty clears.
+     */
+    internal fun setExactOnly(handle: TorrentHandle, pieces: IntArray) {
+        if (!exactOnlyOk) return
+        try {
+            org.libtorrent4j.swig.RiptideExtra.setExactOnly(session.swig(), handle.swig(), pieces)
+        } catch (e: UnsatisfiedLinkError) {
+            exactOnlyOk = false
+            debug("STREAM") { "exact-only pieces unavailable in this libtorrent build" }
+        } catch (e: Exception) {
+            debug("STREAM") { "exact-only failed: $e" }
+        }
+    }
     @Volatile private var tcpRace = true
     private val lastRace = java.util.concurrent.ConcurrentHashMap<String, Long>()
 

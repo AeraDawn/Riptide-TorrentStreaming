@@ -97,6 +97,13 @@ class TorrentStream(
     /** The index's exact bytes in the file (MP4 moov or MKV Cues), once known. */
     @Volatile private var indexRange: LongRange? = null
 
+    /**
+     * Kick-start (P19), first half: an MKV whose index is fetched by its exact bytes gets only
+     * the header bytes that point to the index, then the index, with everything else asleep.
+     * Then playing starts and focus keeps just the next [KICK_AHEAD] bytes wanted.
+     */
+    @Volatile private var kickIndex = false
+
 
     /** Fetch the index now (once playing is steady, or straight away when it's needed). */
     fun fetchIndex() {
@@ -145,7 +152,9 @@ class TorrentStream(
         // Fast start: fetch the very start of the file before anything else, in order, with
         // tight deadlines so libtorrent asks several peers for them at once.
         if (!complete()) {
-            prioritizeHead()
+            kickIndex = indexHidden && exactRanges
+            // Kick-start: the header comes by its exact blocks (hiddenIndexPatch), not as whole pieces.
+            if (!kickIndex) prioritizeHead()
             prioritizeTail() // held back for an MP4 while its index is looked for
             if (mp4Tail == Mp4Tail.LOOKING) Thread({ locateMp4Index() }, "mp4-index").apply { isDaemon = true }.start()
         }
@@ -275,7 +284,8 @@ class TorrentStream(
         leaveWindow()
         val end = min(lastPiece, start + windowPieces - 1)
         val centre = pieceAt(estimate)
-        for (piece in start..end) {
+        // Only the kick-start range: pieces past it stay asleep until the 16 MB is in.
+        for (piece in start..min(end, kickEnd(start))) {
             // Pieces nearest the estimate first, then outwards.
             if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, 50 + kotlin.math.abs(piece - centre) * 80)
         }
@@ -294,9 +304,10 @@ class TorrentStream(
         val from = if (sliding) maxOf(start, windowEnd + 1) else start
         windowStart = start
         windowEnd = end
-        if (sliding) for (piece in start..min(end, start + 2)) if (!handle.havePiece(piece)) handle.setPieceDeadline(piece, 150 + (piece - start) * 120)
+        if (sliding) for (piece in start..min(end, start + 2)) if (!handle.havePiece(piece) && (!focused || piece <= kickLast)) handle.setPieceDeadline(piece, 150 + (piece - start) * 120)
         for (piece in from..end) {
-            if (!handle.havePiece(piece)) {
+            // Focused (kick-start): pieces past the next 16 MB stay asleep, no deadline either.
+            if (!handle.havePiece(piece) && (!focused || piece <= kickLast)) {
                 if (focused) runCatching {
                     handle.piecePriority(piece, org.libtorrent4j.Priority.TOP_PRIORITY)
                     focusApplied?.let { if (piece < it.size) it[piece] = org.libtorrent4j.Priority.TOP_PRIORITY }
@@ -325,24 +336,27 @@ class TorrentStream(
             val prios = handle.piecePriorities()
             if (on) {
                 unfocused = prios.copyOf()
-                val keepHead = firstPiece..min(lastPiece, firstPiece + headPieces - 1)
+                // Kick-start (P19): wanted is only what the player needs next. Whole head pieces
+                // only when blocks can't be read early (then the header needs its whole piece).
+                val keepHead = if (exactRanges) IntRange.EMPTY else firstPiece..min(lastPiece, firstPiece + headPieces - 1)
                 val keepTail = if ((indexHidden && !indexFetching) || mp4Tail != Mp4Tail.PIECES) IntRange.EMPTY else max(firstPiece, lastPiece - 1)..lastPiece
                 // Pieces holding an index being fetched by exact bytes: wanted (libtorrent
                 // won't take block requests for a piece it isn't downloading), but at low
-                // priority, so libtorrent doesn't go after the rest of them first.
-                val indexPieces = indexRange?.let { pieceAt(it.first)..pieceAt(it.last) } ?: IntRange.EMPTY
-                val keepNear = around..min(lastPiece, around + windowPieces - 1)
-                // A few missing pieces elsewhere in the file keep downloading slowly: with
-                // nothing at all left to download, libtorrent counts the torrent finished, tells
-                // peers it's upload-only and the seeds hang up (self-test log: 38 peers to 0 in
-                // 3 s). (Before, the rest stayed at low priority whenever the focus was near the
-                // end of the file, which is where an MKV reads first: its index piece then took
-                // 31 s while the rest of the episode downloaded.)
+                // priority, so libtorrent doesn't go after the rest of them first. Once the
+                // index is here they sleep like the rest.
+                val indexPieces = indexRange?.takeIf { !indexReady() }?.let { pieceAt(it.first)..pieceAt(it.last) } ?: IntRange.EMPTY
+                // While the header and index come in, the header's piece the same way.
+                val headerPieces = if (kickIndex) firstPiece..pieceAt(min(length, 256L * 1024) - 1) else IntRange.EMPTY
+                // The next 16 MB from the play position (not whole windows, no spare pieces: 7
+                // pieces, 112-234 MB, were wanted while the player needed a few MB, owner logs
+                // 12-09). The torrent can't count as finished meanwhile: some of these are missing,
+                // and focus lifts once they're in.
+                kickLast = kickEnd(around)
+                val keepNear = if (kickIndex) IntRange.EMPTY else around..kickLast
                 val kept = { p: Int -> p in keepHead || p in keepTail || p in keepNear }
-                val spare = ((keepNear.last + 1 until lastPiece) + ((firstPiece + 1) until around))
-                    .asSequence().filter { !kept(it) && !handle.havePiece(it) && prios[it] != org.libtorrent4j.Priority.IGNORE }.take(4).toSet()
-                // Leave the first and last piece alone: they may be shared with neighbouring files.
-                for (p in (firstPiece + 1) until lastPiece) {
+                // First and last piece too: if shared with a neighbouring file, lifting focus
+                // gives it back its priority.
+                for (p in firstPiece..lastPiece) {
                     if (kept(p)) prios[p] = org.libtorrent4j.Priority.TOP_PRIORITY
                     // Paused outright: at low priority peers' request queues still filled with
                     // the rest of the film, and the piece the player needed waited behind them
@@ -350,7 +364,7 @@ class TorrentStream(
                     // while 34 MB of other pieces came in). With only needed pieces wanted,
                     // libtorrent also enters end-game and asks a second peer for a slow block.
                     else if (prios[p] != org.libtorrent4j.Priority.IGNORE && !handle.havePiece(p))
-                        prios[p] = if (p in spare || p in indexPieces) org.libtorrent4j.Priority.LOW else org.libtorrent4j.Priority.IGNORE
+                        prios[p] = if (p in indexPieces || p in headerPieces) org.libtorrent4j.Priority.LOW else org.libtorrent4j.Priority.IGNORE
                 }
                 handle.prioritizePieces(prios)
                 focusApplied = prios.copyOf()
@@ -359,11 +373,15 @@ class TorrentStream(
                 TorrentEngine.boostConnections(handle, true)
                 focusAround = around
                 watchFocus()
-                TorrentEngine.debug("STREAM") { "focus on pieces $around..${keepNear.last} (rest of $fileName paused)" }
+                for (p in keepNear) if (!handle.havePiece(p)) handle.setPieceDeadline(p, (p - around) * 120)
+                TorrentEngine.debug("STREAM") {
+                    if (kickIndex) "kick-start: only the header and index of $fileName, the rest asleep"
+                    else "kick-start: pieces $around..$kickLast (next ${KICK_AHEAD / 1048576} MB), rest of $fileName asleep"
+                }
             } else {
                 unfocused?.let { saved ->
                     val applied = focusApplied
-                    for (p in (firstPiece + 1) until lastPiece) {
+                    for (p in firstPiece..lastPiece) {
                         if (p >= saved.size) continue
                         // Changed by something else while focused: leave that change in place.
                         if (applied != null && p < applied.size && prios[p] != applied[p]) continue
@@ -382,6 +400,43 @@ class TorrentStream(
     }
 
     @Volatile private var focusAround = 0
+    /** Last piece of the kick-start range (the next [KICK_AHEAD] bytes) while focused. */
+    @Volatile private var kickLast = -1
+
+    /** Last piece of the [KICK_AHEAD] bytes from [around] (from the read position when it's in that piece). */
+    private fun kickEnd(around: Int): Int {
+        val from = if (pieceAt(readPosition) == around) readPosition else max(0L, around.toLong() * pieceLength - fileOffset)
+        return min(lastPiece, pieceAt(min(length - 1, from + KICK_AHEAD - 1)))
+    }
+
+    /** Bytes readable in order from [pos] (whole pieces, then blocks already written), up to [cap]. */
+    private fun readyAhead(pos: Long, cap: Long = KICK_AHEAD): Long {
+        val stop = min(length, pos + cap)
+        if (complete()) return stop - pos
+        var at = pos
+        while (at < stop) {
+            val p = pieceAt(at)
+            if (handle.havePiece(p)) { at = (p + 1L) * pieceLength - fileOffset; continue }
+            at += readyInPiece(p, fileOffset + at - p.toLong() * pieceLength)
+            break
+        }
+        return min(at, stop) - pos
+    }
+
+    /** The next [KICK_AHEAD] bytes (or up to the end of the file) are all readable. */
+    private fun kickCovered(pos: Long): Boolean = runCatching { readyAhead(pos) >= min(length, pos + KICK_AHEAD) - pos }.getOrDefault(true)
+
+    @Volatile private var kickCheckedAt = 0L
+    @Volatile private var lastPump = 0L
+
+    /** Read-ahead fell below 16 MB (playing on, or a seek): sleep the rest again (P19). Once a second at most. */
+    private fun kickIfShort(piece: Int) {
+        if (focused || kickIndex || released) return
+        val now = System.currentTimeMillis()
+        if (now - kickCheckedAt < 1_000) return
+        kickCheckedAt = now
+        if (!complete() && !kickCovered(readPosition)) setFocus(true, piece)
+    }
 
     /**
      * Lifts focus without waiting for the player's next read: once the pieces around the play
@@ -397,11 +452,22 @@ class TorrentStream(
             while (focused && !released && gen == focusGen) {
                 runCatching { Thread.sleep(200) }
                 if (!focused || released || gen != focusGen) break
+                val now = System.currentTimeMillis()
+                // Kick-start: awake again once the next 16 MB is in (not during the header/index step).
                 val done = runCatching {
-                    nearbyReady(focusAround, 8) || handle.status().isFinished ||
-                        System.currentTimeMillis() - since > 90_000
+                    (!kickIndex && kickCovered(readPosition)) || handle.status().isFinished || now - since > 90_000
                 }.getOrDefault(true)
                 if (done) { setFocus(false, focusAround); break }
+                // Keep asking for the first missing block ahead, so the 16 MB fills in order
+                // from the fastest peers, not in whatever order libtorrent picks inside a piece.
+                if (!kickIndex && now - lastPump >= 1_000) runCatching {
+                    lastPump = now
+                    val at = readPosition + readyAhead(readPosition)
+                    if (at < length) {
+                        val p = pieceAt(at)
+                        TorrentEngine.requestBlocks(handle, p, ((fileOffset + at - p.toLong() * pieceLength) / (16 * 1024)).toInt())
+                    }
+                }
             }
         }, "stream-focus").apply { isDaemon = true }.start()
     }
@@ -420,6 +486,8 @@ class TorrentStream(
     fun awaitData(position: Long, maxLen: Int, isClosed: () -> Boolean): Int {
         readPosition = position
         val piece = pieceAt(position)
+        val inExactIndex = indexRange?.let { position in it } == true
+        if (!inExactIndex) kickIfShort(piece)
         // The player parses an MKV's index a few bytes per read; checking libtorrent on each of
         // those made reading 300 KB of index take 5-7 s. A piece once here stays here.
         if (piece == lastHadPiece) {
@@ -429,14 +497,14 @@ class TorrentStream(
         if (!complete()) {
             // Reading inside an index being fetched by its exact bytes: no window or deadlines
             // there (those would make libtorrent fetch the whole 16 MB pieces around it).
-            val inExactIndex = indexRange?.let { position in it } == true
-            if (!inExactIndex) moveWindow(piece)
+            // Kick-start header/index step: just the blocks asked for, no window or focus.
+            if (!inExactIndex && !kickIndex) moveWindow(piece)
             // The player is waiting on this exact piece right now: make it the most urgent.
             if (!handle.havePiece(piece)) {
                 // After a jump focus is set around the estimated spot; if the player reads from
                 // outside it (it often starts a little earlier), move it to where the player is.
-                if (!inExactIndex) {
-                    if (focused && piece !in focusAround..min(lastPiece, focusAround + windowPieces - 1)) setFocus(false, piece)
+                if (!inExactIndex && !kickIndex) {
+                    if (focused && piece !in focusAround..kickLast) setFocus(false, piece)
                     setFocus(true, piece)
                     handle.setPieceDeadline(piece, 0)
                 }
@@ -463,7 +531,7 @@ class TorrentStream(
                     }
                 }
             }
-            if (focused && nearbyReady(piece, 8)) setFocus(false, piece)
+            // Focus lifts in watchFocus once the next 16 MB is in.
         }
         if (complete() || handle.havePiece(piece)) lastHadPiece = piece
         val pieceEndInFile = (piece + 1) * pieceLength - fileOffset
@@ -620,6 +688,9 @@ class TorrentStream(
     /** The MKV index (Cues): its exact size from its own header at [indexAt], then just those bytes. */
     private fun fetchMkvIndexExactly() {
         val at = indexAt
+        // Usually the index runs to (near) the end: ask for all of it with its header, rather
+        // than waiting ~1 s for the 12-byte header first (P17).
+        if (length - at <= 2L * 1024 * 1024) askFor(at, length)
         val h = awaitBytes(at, min(12L, length - at).toInt(), 10_000)
         val r = h?.let { cuesRange(it, at) }
         if (r == null) {
@@ -629,6 +700,18 @@ class TorrentStream(
         }
         indexRange = r
         fetchExactly(r, "MKV index")
+        // Here while playing (kick-start focus on): its pieces sleep now, like the rest.
+        if (focused && !kickIndex && !released) sleepPieces(pieceAt(r.first)..pieceAt(r.last))
+    }
+
+    private fun sleepPieces(pieces: IntRange) = synchronized(focusLock) {
+        if (!focused) return@synchronized
+        runCatching {
+            for (p in pieces) if (p !in focusAround..kickLast && !handle.havePiece(p)) {
+                handle.piecePriority(p, org.libtorrent4j.Priority.IGNORE)
+                focusApplied?.let { if (p < it.size) it[p] = org.libtorrent4j.Priority.IGNORE }
+            }
+        }
     }
 
     /** From the bytes at [at]: the Cues element's range (ID 0x1C53BB6B, then its size). */
@@ -721,8 +804,14 @@ class TorrentStream(
         private val expectRunner = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "stream-expect").apply { isDaemon = true } }
         private const val HEAD_BYTES = 6L * 1024 * 1024
         private const val TAIL_BYTES = 2L * 1024 * 1024
-        /** How long the first read waits for an MKV's index before playing without it (P5). */
-        private const val INDEX_FIRST_WAIT_MS = 3_000L
+        /**
+         * How long the first read waits for an MKV's index before playing without it (P5). With
+         * kick-start nothing else competes, so it normally arrives in a second or two; playing
+         * without it means a reload later (8.6 s freeze, owner log 12-09 08:20).
+         */
+        private const val INDEX_FIRST_WAIT_MS = 10_000L
+        /** Kick-start: read-ahead kept wanted while everything else sleeps (P19). */
+        private const val KICK_AHEAD = 16L * 1024 * 1024
     }
 
     private var cuesDecided = false
@@ -750,12 +839,54 @@ class TorrentStream(
         cuesPatch
     }
 
-    /** The header patch hiding the index; reads the header first (waiting for it if needed). */
+    /**
+     * Kick-start (P19): while the header and index come in, nothing else downloads; then
+     * playing starts with only the next 16 MB wanted.
+     */
     private fun hiddenIndexPatch(): MkvCues.Patch? {
+        if (kickIndex) { setFocus(true, firstPiece); markExactOnly() }
+        try { return headerAndIndex() } finally { endKickIndex() }
+    }
+
+    /**
+     * Header and index step: their pieces are wanted (so block requests are taken and peers stay)
+     * but libtorrent's own picker skips them (riptide.6), so only the exact bytes asked for come in,
+     * not the other 16-32 MB of each piece.
+     */
+    private fun markExactOnly() {
+        if (!kickIndex || released) return
+        val header = firstPiece..pieceAt(min(length, 256L * 1024) - 1)
+        val index = if (indexAt >= 0) pieceAt(indexAt)..lastPiece else IntRange.EMPTY
+        TorrentEngine.setExactOnly(handle, (header + index).distinct().toIntArray())
+        TorrentEngine.debug("STREAM") { "kick-start: pieces ${(header + index).distinct()} exact bytes only" }
+    }
+
+    private fun endKickIndex() {
+        if (!kickIndex) return
+        TorrentEngine.setExactOnly(handle, IntArray(0))
+        kickIndex = false
+        if (released) return
+        setFocus(false, firstPiece)
+        readPosition = 0
+        prioritizeHead()
+        setFocus(true, firstPiece)
+    }
+
+    /** The header patch hiding the index; reads the header first (waiting for it if needed). */
+    private fun headerAndIndex(): MkvCues.Patch? {
         var got = 0L
         val want = min(length, 256L * 1024)
-        while (got < want && !released) got += awaitData(got, (want - got).toInt()) { released }.coerceAtLeast(0)
-        val found = MkvCues.hideIndex(file)
+        // The index's pointer is in the first few KB: look as each step arrives (16, 64, 256 KB)
+        // instead of after all 256 KB, which took ~4 s on a slow start (P17).
+        var step = min(want, 16L * 1024)
+        var found: Pair<MkvCues.Patch, Long>?
+        while (true) {
+            while (got < step && !released) got += awaitData(got, (step - got).toInt()) { released }.coerceAtLeast(0)
+            if (released) return null
+            val r = MkvCues.hideIndex(file, if (got >= want) Long.MAX_VALUE else got)
+            if (!r.needMore || got >= want) { found = r.found; break }
+            step = min(want, step * 4)
+        }
         if (found == null) {
             // Nothing to hide (the index comes first, or isn't pointed to): fetch the end as before.
             indexHidden = false
@@ -763,6 +894,7 @@ class TorrentStream(
             return null
         }
         indexAt = found.second
+        markExactOnly()
         // Index first (P5): its exact bytes are small, so ask for them now and give them a
         // moment. Arrived → the player gets the real index from the start, and a later seek or
         // cast doesn't need a reload (which stuttered). Not yet → play without it, as before;
@@ -819,6 +951,7 @@ class TorrentStream(
     }
 
     fun release() {
+        if (kickIndex && handle.isValid) TorrentEngine.setExactOnly(handle, IntArray(0))
         if (focused) { released = false; setFocus(false, 0) }
         released = true
         // Only this file's deadlines: the next episode's prefetch (same torrent) keeps its own.

@@ -2,7 +2,13 @@
 
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
-## 2026-12-09 — next beta (startup, cast, One Piece fixes, fold-outs)
+## 2026-12-09 — kick-start beta
+- Kick-start (P19): an MKV's header pointer and index come in first, as exact bytes only (libtorrent4j riptide.6
+  `setExactOnly`), everything else asleep; play once the index is here (10 s max); then only the next 16 MB is wanted
+  until it's in, again whenever read-ahead drops below 16 MB (seeks too). Spare pieces and whole head pieces gone.
+- MKV index pointer read from the first 16 KB instead of 256 KB (P17).
+
+## 2026-12-09 — startup, cast, One Piece fixes, fold-outs
 - libtorrent4j riptide.5: `requestSpan` (next 1 MB spread over peers by expected finish) and `raceTcp` (uTP attempts
   with no answer after 0.7 s switch to TCP) used while waiting on a piece or metadata (P15, P16).
 - Cast: an earlier cast's 60 s connect timer no longer fails the next cast (C1).
