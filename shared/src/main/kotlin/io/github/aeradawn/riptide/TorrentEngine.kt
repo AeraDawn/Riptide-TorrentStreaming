@@ -1239,8 +1239,9 @@ object TorrentEngine {
      */
     @Volatile private var blockRequests = true
     @Volatile private var lastBlockRequestLogged = -1
-    @Volatile private var lastBlockAsk = -1L
-    @Volatile private var lastBlockAskAt = 0L
+    @Volatile private var prevBlockRequestLogged = -1
+    /** Recent asks (piece + block → when): two readers taking turns (TV converter) beat a one-entry memory (owner log 12-09 09:46). */
+    private val recentBlockAsks = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
     internal fun requestBlocks(handle: TorrentHandle, piece: Int, fromBlock: Int) {
         if (!blockRequests || !Settings.current.blockRequests) return
@@ -1249,8 +1250,10 @@ object TorrentEngine {
         // 16 blocks (one was "asked" 5,600 times) and slowed everything else, the seek index too.
         val key = piece.toLong() shl 32 or fromBlock.toLong()
         val now = System.currentTimeMillis()
-        if (key == lastBlockAsk && now - lastBlockAskAt < 1000) return
-        lastBlockAsk = key; lastBlockAskAt = now
+        val askedAt = recentBlockAsks[key]
+        if (askedAt != null && now - askedAt < 1000) return
+        if (recentBlockAsks.size > 32) recentBlockAsks.entries.removeIf { now - it.value >= 1000 }
+        recentBlockAsks[key] = now
         try {
             // riptide.5: the next 1 MB, across pieces, each block from the peer that should deliver it
             // soonest (the first 4 from two peers). Older library: 16 blocks of this piece from 3 peers.
@@ -1258,7 +1261,8 @@ object TorrentEngine {
                 org.libtorrent4j.swig.RiptideExtra.requestSpan(session.swig(), handle.swig(), piece, fromBlock, SPAN_BLOCKS, SPAN_PEERS, SPAN_DUP)
             } catch (e: UnsatisfiedLinkError) { spanRequests = false }
             if (!spanRequests) org.libtorrent4j.swig.RiptideExtra.requestBlocks(session.swig(), handle.swig(), piece, fromBlock, BLOCK_REQUEST_COUNT, BLOCK_REQUEST_PEERS)
-            if (lastBlockRequestLogged != piece) {
+            if (lastBlockRequestLogged != piece && prevBlockRequestLogged != piece) {
+                prevBlockRequestLogged = lastBlockRequestLogged
                 lastBlockRequestLogged = piece
                 debug("STREAM") {
                     if (spanRequests) "asking peers for the next $SPAN_BLOCKS blocks from block $fromBlock of piece $piece (spread by speed)"

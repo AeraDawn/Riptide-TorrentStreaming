@@ -988,10 +988,12 @@ class TorrentStream(
         // the fetch carries on, so revealing it later is quick.
         if (exactRanges) {
             fetchIndex()
-            // The rest of the header at the same time: the player reads it all before playing.
+            // The rest of the header asked for at the same time, but not waited for: by exact
+            // bytes alone 3.6 MB took 10 s (owner log 12-09 09:52, One Piece: 11 s to open). What
+            // has come in by the time the index is here saves the player that much.
             val header = HeaderFetch(parts, got)
             val until = System.currentTimeMillis() + INDEX_FIRST_WAIT_MS
-            while (!released && System.currentTimeMillis() < until && !(header.ready() && indexRange != null && indexReady())) Thread.sleep(50)
+            while (!released && System.currentTimeMillis() < until && !(indexRange != null && indexReady())) { header.ready(); Thread.sleep(50) }
             if (!released && indexRange != null && indexReady()) {
                 indexHidden = false
                 TorrentEngine.debug("STREAM") { "$fileName: seek index fetched before playing (byte $indexAt)" }

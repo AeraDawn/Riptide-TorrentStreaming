@@ -52,9 +52,11 @@ class PlayerActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
-        // Torrent throughput is bursty, so buffer more than the default.
+        // Torrent throughput is bursty, so buffer more than the default. Start (and resume after a
+        // seek) once 1 s is in, not 2.5 s: with 32 MB pieces seeks took 7-8 s (owner, 12-09).
+        // A stall mid-play still waits for 5 s.
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(prefs.bufferSeconds * 1000, maxOf(prefs.bufferSeconds * 4, 120) * 1000, 2_500, 5_000)
+            .setBufferDurationsMs(prefs.bufferSeconds * 1000, maxOf(prefs.bufferSeconds * 4, 120) * 1000, 1_000, 5_000)
             .build()
         // Hardware decoders first; FFmpeg for audio the phone can't decode (E-AC3, AC3, DTS, TrueHD).
         val renderers = DefaultRenderersFactory(this)

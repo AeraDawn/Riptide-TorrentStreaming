@@ -3,6 +3,8 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-09 — kick-start beta
+- Play (and resume after a seek) once 1 s is buffered, not 2.5 s (P26a); playing no longer waits for the whole MKV header (P25,
+  it made One Piece take 11 s); block requests asked once a second per spot, so two readers don't flood peers (P24).
 - Kick-start: the whole MKV header (fonts can make it MBs) comes in with the index, as exact bytes (P23); a second
   reader (TV converter) is added to the focus instead of moving it back and forth on every read, log lines deduped (P22).
 - Kick-start fixes (P21): index reads go straight to disk once it's all here (was 22.7 s); the 16 MB is measured from

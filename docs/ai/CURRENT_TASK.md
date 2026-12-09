@@ -7,7 +7,14 @@ This file is the only handoff: what's in flight and where the next group's code 
 - CI: f271cbe (startup/cast/fold-out build) passed. d6dd726, 348b578, 5b74f4b all passed (both apps compile, R1 included).
 - Owner testing those builds. W1 player preview: later (owner).
 
-## Built 2026-12-09 09:3x: P22 (two readers thrash the kick-start focus) + P23 (whole MKV header with the index)
+## Built 2026-12-09 10:0x: P24 (block requests with two readers), P25 (don't wait for the header), P26a (play after 1 s)
+P25: `headerAndIndex` wait loop. P26a: `PlayerActivity` bufferForPlayback 1 s. Owner to test: One Piece opens ≤ ~6 s, GoT seeks faster,
+no "asking peers" flood during the TV conversion, no stall right after a seek. Seek ideas (P26): (a) player starts after 1 s of video instead of 2.5 s
+(`PlayerActivity` `setBufferDurationsMs` 3rd arg), (b) seek to the keyframe before the target (`SeekParameters.PREVIOUS_SYNC`),
+(c) block-level kick-start for big pieces (only the bytes ahead, not whole 32 MB pieces).
+`TorrentEngine.requestBlocks`: `recentBlockAsks` replaces `lastBlockAsk`/`lastBlockAskAt`. Owner self-test 09:46 of ab5ba45 (GoT S01E04): playing 5 s, all PASS.
+
+## Built 2026-12-09 09:3x (ab5ba45, CI passed?): P22 (two readers thrash the kick-start focus) + P23 (whole MKV header with the index)
 P22: TorrentStream `addToFocus`/`focusReadAt`, log dedupe in TorrentStream + TorrentEngine.
 P23: `MkvCues.Hidden.parts`/`elementEnd`, `TorrentStream.HeaderFetch`/`headerBytes`/`HEADER_MAX`, test in `MkvCuesTest`.
 Likely CI errors: `HeaderFetch` inner class use of `bytesReady`/`askFor`; `MkvCues.Hidden.NONE` default.

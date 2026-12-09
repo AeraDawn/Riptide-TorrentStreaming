@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Check CI for the 2026-12-09 09:3x build (P22 two readers, P23 whole MKV header; see `CURRENT_TASK.md`).
+Check CI for the 2026-12-09 10:0x build (P24 block requests, P25 header wait, P26a 1 s start buffer; see `CURRENT_TASK.md`). P26c write-up if wanted.
 Fix what the owner reports from its self-test; F1 search upgrade if approved (`tasks/search-network.md`); R3 watch profiles.
