@@ -408,7 +408,7 @@ class TorrentStream(
                 for (p in keepNear) if (!handle.havePiece(p) && p != seekExactPiece) handle.setPieceDeadline(p, (p - around) * 120)
                 TorrentEngine.debug("STREAM") {
                     if (kickIndex) "kick-start: only the header and index of $fileName, the rest asleep"
-                    else "kick-start: pieces $around..$kickLast (next ${KICK_AHEAD / 1048576} MB), rest of $fileName asleep"
+                    else "kick-start: pieces $around..$kickLast (next ${kickAhead / 1048576} MB), rest of $fileName asleep"
                 }
             } else {
                 // P26c: the rest of the seek piece fills in now (needed for its check and for seeding).
@@ -442,7 +442,12 @@ class TorrentStream(
     @Volatile private var focusPos = 0L
     /** P30: readers waiting on a piece inside the focus right now (focus isn't lifted under them). */
     private val waitingInFocus = java.util.concurrent.atomic.AtomicInteger()
-    /** Last piece of the kick-start range (the next [KICK_AHEAD] bytes) while focused. */
+    /**
+     * P32: bytes kept wanted ahead of the player: 0.5% of the file, 16-64 MB (about 15 s of an
+     * episode). 16 MB was 2.5 s of a 4K GoT episode: it ran dry at 3.2 s, 6.5 s stall (owner log 12-09 15:51).
+     */
+    private val kickAhead get() = (length / 200).coerceIn(KICK_AHEAD, KICK_AHEAD_MAX)
+    /** Last piece of the kick-start range (the next [kickAhead] bytes) while focused. */
     @Volatile private var kickLast = -1
     /** P26c: the seek piece being fetched by exact bytes from the play position, or -1. */
     @Volatile private var seekExactPiece = -1
@@ -508,11 +513,11 @@ class TorrentStream(
     /** Last piece of the [KICK_AHEAD] bytes from [around] (from the read position when it's in that piece). */
     private fun kickEnd(around: Int): Int {
         val from = if (pieceAt(playPosition) == around) playPosition else max(0L, around.toLong() * pieceLength - fileOffset)
-        return min(lastPiece, pieceAt(min(length - 1, from + KICK_AHEAD - 1)))
+        return min(lastPiece, pieceAt(min(length - 1, from + kickAhead - 1)))
     }
 
     /** Bytes readable in order from [pos] (whole pieces, then blocks already written), up to [cap]. */
-    private fun readyAhead(pos: Long, cap: Long = KICK_AHEAD): Long {
+    private fun readyAhead(pos: Long, cap: Long = kickAhead): Long {
         val stop = min(length, pos + cap)
         if (complete()) return stop - pos
         var at = pos
@@ -526,7 +531,7 @@ class TorrentStream(
     }
 
     /** The next [KICK_AHEAD] bytes (or up to the end of the file) are all readable. */
-    private fun kickCovered(pos: Long): Boolean = runCatching { readyAhead(pos) >= min(length, pos + KICK_AHEAD) - pos }.getOrDefault(true)
+    private fun kickCovered(pos: Long): Boolean = runCatching { readyAhead(pos) >= min(length, pos + kickAhead) - pos }.getOrDefault(true)
 
     @Volatile private var kickCheckedAt = 0L
     @Volatile private var lastPump = 0L
@@ -635,7 +640,10 @@ class TorrentStream(
                         // old spot took it, and the player became a "second reader" (GoT 14%, owner log 12-09 15:20).
                         val afterJump = jumpReadPending && now - jumpAskedAt < 5_000
                         jumpReadPending = false
-                        if (!afterJump && now - focusReadAt < 1_500) addToFocus(piece) else setFocus(false, piece)
+                        // P32: the piece right after the focus is the player moving on, not a second
+                        // reader (GoT: piece 974 after 973 was "also pieces 974 (second reader)").
+                        val movingOn = piece == kickLast + 1
+                        if (!afterJump && !movingOn && now - focusReadAt < 1_500) addToFocus(piece) else setFocus(false, piece)
                     }
                     setFocus(true, piece)
                     // Focus may have been set at a jump before the player's exact spot was known.
@@ -962,6 +970,7 @@ class TorrentStream(
         private const val INDEX_FIRST_WAIT_MS = 10_000L
         /** Kick-start: read-ahead kept wanted while everything else sleeps (P19). */
         private const val KICK_AHEAD = 16L * 1024 * 1024
+        private const val KICK_AHEAD_MAX = 64L * 1024 * 1024
         /** An MP4 index found this close to the end is asked for whole with its header (P27). */
         private const val MP4_TAIL_GUESS = 8L * 1024 * 1024
         /** Pieces this big get the seek piece by exact bytes from the play position (P26c). */
@@ -1098,26 +1107,29 @@ class TorrentStream(
                 end = min(min(length, HEADER_MAX), starts.maxOfOrNull { MkvCues.elementEnd(file, it) ?: (it + 12) } ?: 0L)
                 // P31: fonts (One Piece: 3.6 MB, 11 s to open on a slow swarm, owner log 12-09 15:17)
                 // come after playing starts; the player skips them meanwhile (see [fontSkip]).
-                val attachEnd = if (skipFonts && attachAt >= from) MkvCues.elementEnd(file, attachAt) ?: -1L else -1L
+                // Its start may be in the bytes already read (One Piece: a few KB in, owner log 12-09 15:46):
+                // only its ID and size are needed (fetched in step 1).
+                val attachEnd = if (skipFonts && attachAt >= 0) MkvCues.elementEnd(file, attachAt) ?: -1L else -1L
                 if (attachEnd - attachAt >= FONT_SKIP_MIN && attachEnd <= end) {
                     skip = (attachAt + 12) until attachEnd
                     attachments = attachAt until attachEnd
                     TorrentEngine.debug("STREAM") { "kick-start: fonts (${(attachEnd - attachAt) / 1024} KB) skipped until playing" }
                 }
                 if (end > from) {
-                    TorrentEngine.debug("STREAM") { "kick-start: header to byte $end (${(end - from - (if (skip.isEmpty()) 0 else skip.last + 1 - skip.first)) / 1024} KB more) with the index" }
+                    TorrentEngine.debug("STREAM") { "kick-start: header to byte $end (${(end - from - (if (skip.isEmpty()) 0L else max(0L, min(end, skip.last + 1) - max(from, skip.first)))) / 1024} KB more) with the index" }
                     headerBytes = max(headerBytes, end)
                     markExactOnly()
                     if (skip.isEmpty()) askFor(from, end)
                     else {
                         if (skip.first > from) askFor(from, skip.first)
-                        if (end > skip.last + 1) askFor(skip.last + 1, end)
+                        if (end > max(from, skip.last + 1)) askFor(max(from, skip.last + 1), end)
                     }
                 }
             }
             if (end <= from) return true
             if (skip.isEmpty()) return bytesReady(from, end - from)
-            return (skip.first <= from || bytesReady(from, skip.first - from)) && (end <= skip.last + 1 || bytesReady(skip.last + 1, end - skip.last - 1))
+            val after = max(from, skip.last + 1)
+            return (skip.first <= from || bytesReady(from, skip.first - from)) && (end <= after || bytesReady(after, end - after))
         }
     }
 

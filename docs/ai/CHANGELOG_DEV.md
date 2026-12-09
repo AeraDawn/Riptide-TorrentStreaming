@@ -3,6 +3,8 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-09 — kick-start beta
+- 4K starts don't run dry: the read-ahead kept wanted scales with the file (16-64 MB); moving to the next piece keeps the
+  focus (P32). MKV font skip now also works when the fonts start right after the first header bytes (P31).
 - MKV fonts no longer hold up the start: skipped, fetched once playing, then given to the subtitles (P31). Seek fixes for
   32 MB pieces: exact bytes from any spot, the player isn't a "second reader" after a jump, no focus flip while casting (P30).
   Splash screen: the gradient spans the whole name.

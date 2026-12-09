@@ -6,6 +6,11 @@ This file is the only handoff: what's in flight and where the next group's code 
 ## State
 - CI for 0ef005b (P26c/P27/P28) passed. Owner self-tests 12:04-12:14: all PASS. BB S04E02 50% seek 2.4 s with P26c; GoT 14% seek 2.2 s.
 
+## Built 2026-12-09 16:2x: P31 fix (fonts starting in the bytes already read), P32 (kick-start window by file size)
+1242b09 CI passed. Owner logs 15:46 (One Piece: font skip never on), 15:51 (GoT S01E04: 6.5 s stall at 3.2 s), 15:55 (Shōgun: clean).
+Owner to test: One Piece self-test "fonts (… KB) skipped until playing", plays well under 21 s, "fonts here: N added";
+GoT S01E04: no stall at ~3 s, "kick-start: pieces 973..974 (next 49 MB)", no "second reader" for 974.
+
 ## Built 2026-12-09 15:4x: P30 (seek focus follow-ups), P31 (MKV fonts skipped before playing), splash gradient
 Details/code map in `TASKS.md` P30/P31. Never compiled before CI. Likely CI errors: `LongRange.EMPTY`/`skip.isEmpty()` in
 `HeaderFetch`; `'\u0000'` in `MkvCues.readText`. Owner to test: One Piece self-test (verbose): "fonts (… KB) skipped until
