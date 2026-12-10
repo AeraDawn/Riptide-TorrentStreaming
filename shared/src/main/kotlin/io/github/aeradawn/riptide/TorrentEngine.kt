@@ -1552,8 +1552,13 @@ object TorrentEngine {
      * part file and the resume data once libtorrent has let go. The player's next try adds it
      * afresh; the few edge pieces kept there download again. Once a minute per torrent at most.
      */
-    private fun recoverPartFile(th: TorrentHandle) {
-        val hash = th.infoHash().toHex()
+    private fun recoverPartFile(alertHandle: TorrentHandle) {
+        // The alert's handle lives only as long as the alert: used from the coroutine below it
+        // crashed in info_hash() (SIGSEGV, owner 12-09 23:35). Read the hash now, use our own handle.
+        val hash = alertHandle.infoHash().toHex()
+        val th = managed[hash]?.takeIf { it.isValid }
+            ?: runCatching { session.find(org.libtorrent4j.Sha1Hash.parseHex(hash))?.takeIf { it.isValid } }.getOrNull()
+            ?: return
         val now = System.currentTimeMillis()
         if (now - (partFileFixedAt[hash] ?: 0L) < 60_000) return
         partFileFixedAt[hash] = now

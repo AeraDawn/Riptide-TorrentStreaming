@@ -3,6 +3,9 @@
 Updated 2026-12-09 17:30. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
+## Built 2026-12-09 23:4x: P35 (crash in part file recovery)
+`TorrentEngine.recoverPartFile`, details in `TASKS.md` P35.
+
 ## Built 2026-12-09 22:1x: P34 (stalls after seeks in a resumed MKV)
 `TorrentStream.revealIndex`, details in `TASKS.md` P34. Owner to test: resume a 4K MKV mid-file,
 seek back 10 s a few times: "kick-start: pieces a..b" lines, no "only the header and index", no finished/downloading flips.
