@@ -159,7 +159,9 @@ class TorrentStream(
         // lock the step can't be running, so kickIndex still set means it never will.
         if (kickIndex) {
             kickIndex = false
-            prioritizeHead()
+            // The torrent may be gone already (part file recovery re-adds it): libtorrent throws
+            // "invalid torrent handle" and that crashed the player (owner 12-10 00:43).
+            if (!released && handle.isValid) runCatching { prioritizeHead() }
         }
         cuesDecided = false
         cuesPatch = null

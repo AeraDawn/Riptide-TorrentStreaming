@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Built 2026-12-09 23:4x: P35 (crash fix); 22:1x: P34 (see `CURRENT_TASK.md`). First: CI result, then owner test of P35 (no crash), P34 (resume + seek back) and S9/S10/P33/H4/H5.
+Built 2026-12-10 00:4x: P34b (crash fix); 2026-12-09 23:4x: P35 (crash fix); 22:1x: P34 (see `CURRENT_TASK.md`). First: CI result, then owner test of P35 (no crash), P34 (resume + seek back) and S9/S10/P33/H4/H5.
 Then, if good: release Riptide-Beta to main (fast-forward; 1.8 build 129; channel gates the self-test and BETA).

@@ -3,6 +3,9 @@
 Updated 2026-12-09 17:30. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
+## Built 2026-12-10 00:4x: P34b (crash in `revealIndex` on a removed torrent)
+`TorrentStream.revealIndex`, details in `TASKS.md` P34.
+
 ## Built 2026-12-09 23:4x: P35 (crash in part file recovery)
 `TorrentEngine.recoverPartFile`, details in `TASKS.md` P35.
 

@@ -2,6 +2,9 @@
 
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
+## 2026-12-10
+- No player crash ("invalid torrent handle") opening a video whose torrent was just removed (P34b).
+
 ## 2026-12-09 — kick-start beta
 - No more native crash when a part file fails: its recovery used a freed handle (P35).
 - Seeks in a resumed MKV no longer stall: kick-start left its header/index mode when the index was revealed early (P34).
