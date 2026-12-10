@@ -3,6 +3,8 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-10
+- Player reopens the video when its torrent is re-added under it (P36); part file recovery keeps the resume data, no full recheck (P37);
+  resuming an MKV fetches just the seek index's bytes, found from the header (P38).
 - No player crash ("invalid torrent handle") opening a video whose torrent was just removed (P34b).
 
 ## 2026-12-09 — kick-start beta

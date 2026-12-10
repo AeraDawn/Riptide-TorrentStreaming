@@ -3,6 +3,12 @@
 Updated 2026-12-09 17:30. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
+## Built 2026-12-10 01:1x: P36 (reopen after re-add), P37 (keep resume data on part file recovery), P38 (resume: index by exact bytes)
+Details/code map in `TASKS.md` P36-P38. Never compiled before CI. Likely CI errors: swig `bitfield`/`int_bitfield_map`/`byte_vector`
+use in `TorrentEngine.dropPartFilePieces`. Owner to test: resume a GoT 4K episode: "seek index at byte … (from the header)" and
+playing well under 13 s; on a part file failure: "N pieces of the deleted part file dropped", no long check, player reopens itself.
+Still needed: a log covering the "Part file of … failed" line (root cause).
+
 ## Built 2026-12-10 00:4x: P34b (crash in `revealIndex` on a removed torrent)
 `TorrentStream.revealIndex`, details in `TASKS.md` P34.
 

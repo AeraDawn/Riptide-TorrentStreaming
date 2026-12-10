@@ -125,7 +125,35 @@ class TorrentStream(
             Thread({ fetchMkvIndexExactly() }, "mkv-index").apply { isDaemon = true }.start()
             return
         }
+        // P38: asked for before the header step ran (resume, cast): find it in the header first.
+        if (indexAt < 0 && exactRanges && !complete() && (fileName.endsWith(".mkv", true) || fileName.endsWith(".webm", true))) {
+            Thread({ findIndexThenFetch() }, "mkv-index").apply { isDaemon = true }.start()
+            return
+        }
         fetchIndexPieces()
+    }
+
+    /**
+     * P38: the index's place read from the header (usually on disk already), then only its bytes,
+     * not the 16-32 MB piece around it (GoT 4K resume: 13.6 s for piece 5160, owner log 12-10 01:01).
+     */
+    private fun findIndexThenFetch() {
+        val want = min(length, 256L * 1024)
+        var step = min(want, 16L * 1024)
+        while (!released) {
+            if (awaitBytes(0, step.toInt(), 5_000) == null) break
+            val r = MkvCues.hideIndex(file, if (step >= want) Long.MAX_VALUE else step)
+            val found = r.found
+            if (found != null) {
+                indexAt = found.second
+                TorrentEngine.debug("STREAM") { "$fileName: seek index at byte $indexAt (from the header), fetching just its bytes" }
+                fetchMkvIndexExactly()
+                return
+            }
+            if (!r.needMore || step >= want) break
+            step = min(want, step * 4)
+        }
+        if (!released) fetchIndexPieces()
     }
 
     private fun fetchIndexPieces() {

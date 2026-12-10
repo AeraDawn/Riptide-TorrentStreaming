@@ -150,7 +150,8 @@ object TorrentEngine {
             // Resume files beta 5 wrote unsealed: removed (they're rewritten sealed).
             persistIo.execute {
                 runCatching {
-                    resumeDir.listFiles()?.forEach { f ->
+                    // Only resume files: a P37 ".noparts" mark is empty on purpose.
+                    resumeDir.listFiles { f -> f.name.endsWith(".resume") }?.forEach { f ->
                         val head = runCatching { f.inputStream().use { it.readNBytesCompat(RESUME_MAGIC.size) } }.getOrNull()
                         if (head == null || !head.contentEquals(RESUME_MAGIC)) f.delete()
                     }
@@ -1010,6 +1011,39 @@ object TorrentEngine {
             ?: run { f.delete(); null } // another device's key, or damaged
     }
 
+    /** P37: set when the part file was deleted: the resume data's pieces kept there are gone. */
+    private fun partsLostMark(hash: String) = File(resumeFile(hash).path + ".noparts")
+
+    /**
+     * P37: forget the pieces the part file held: those of skipped files (priority 0), which is
+     * where libtorrent keeps them, edge pieces included. Those few download again.
+     */
+    private fun dropPartFilePieces(p: org.libtorrent4j.swig.add_torrent_params, ti: TorrentInfo): Int {
+        val prios = p.get_file_priorities()
+        val fs = ti.files()
+        val plen = fs.pieceLength().toLong()
+        val lost = sortedSetOf<Int>()
+        for (i in 0 until minOf(prios.size, fs.numFiles())) {
+            if (prios[i].toInt() != 0 || fs.fileSize(i) <= 0) continue
+            val first = (fs.fileOffset(i) / plen).toInt()
+            val last = ((fs.fileOffset(i) + fs.fileSize(i) - 1) / plen).toInt()
+            for (piece in first..last) lost.add(piece)
+        }
+        if (lost.isEmpty()) return 0
+        val have = p.get_have_pieces()
+        val verified = p.get_verified_pieces()
+        for (piece in lost) {
+            if (piece < have.size()) have.clear_bit(piece)
+            if (piece < verified.size()) verified.clear_bit(piece)
+        }
+        p.set_have_pieces(have)
+        p.set_verified_pieces(verified)
+        val unfinished = p.get_unfinished_pieces()
+        for (piece in lost) unfinished.remove(piece)
+        p.set_unfinished_pieces(unfinished)
+        return lost.size
+    }
+
     /** Adds [ti] to the session, with its saved resume data when there is some. */
     private fun addTorrent(ti: TorrentInfo, dir: File, resume: ByteArray?) {
         if (resume != null) {
@@ -1017,12 +1051,18 @@ object TorrentEngine {
                 val ec = org.libtorrent4j.swig.error_code()
                 val p = org.libtorrent4j.swig.libtorrent.read_resume_data_ex(org.libtorrent4j.Vectors.bytes2byte_vector(resume), ec)
                 check(ec.value() == 0) { ec.message() }
+                val hash = ti.infoHash().toHex()
+                if (partsLostMark(hash).exists()) {
+                    val n = dropPartFilePieces(p, ti)
+                    log("APP", "Resume data of ${hash.take(8)}: $n pieces of the deleted part file dropped")
+                }
                 p.set_ti(ti.swig())
                 p.setSave_path(dir.absolutePath)
                 session.swig().async_add_torrent(p)
             }.onFailure { log("APP", "Resume data unusable (${it.message}); adding without it") }.isSuccess
-            if (ok) return
+            if (ok) { runCatching { partsLostMark(ti.infoHash().toHex()).delete() }; return }
         }
+        runCatching { partsLostMark(ti.infoHash().toHex()).delete() }
         session.download(ti, dir)
     }
 
@@ -1567,9 +1607,11 @@ object TorrentEngine {
             if (currentStream?.infoHash == hash) clearCurrentStream()
             managed.remove(hash)
             removing[hash] = System.currentTimeMillis()
+            // P37: resume data kept (forgetting it rechecked the whole season pack, 14 s with 0 peers,
+            // owner log 12-10 01:01); only what was in the part file is dropped from it when re-added.
+            runCatching { partsLostMark(hash).createNewFile() }
             runCatching { session.remove(th) }
             waitUntilGone(th)
-            forgetResumeData(hash)
             PieceTrace.forget(hash)
             val gone = partFiles(hash).count { it.delete() }
             log("APP", "Part file of ${hash.take(8)}: ${if (gone > 0) "deleted" else "none found"}")

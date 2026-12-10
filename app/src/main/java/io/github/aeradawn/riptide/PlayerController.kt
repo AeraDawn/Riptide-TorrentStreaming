@@ -108,6 +108,17 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                     player.prepare()
                     return
                 }
+                // P36: the torrent left the session under the player (part file recovery removes and
+                // re-adds it): open the same video again on the new one instead of an error (owner 12-10 01:00).
+                // Once per 30 s per video, so a torrent that keeps failing still shows the error.
+                val lostHandle = generateSequence(e as Throwable) { it.cause }.any { "invalid torrent handle" in (it.message ?: "") }
+                val hash = openedHash
+                if (lostHandle && hash.isNotEmpty() && System.currentTimeMillis() - handleReopenAt > 30_000) {
+                    handleReopenAt = System.currentTimeMillis()
+                    TorrentEngine.note("PLAYER", "Torrent ${hash.take(8)} was re-added under the player: opening the video again")
+                    reopenSame(hash, openedIndex)
+                    return
+                }
                 val causes = generateSequence(e as Throwable) { it.cause }.mapNotNull { it.message }.distinct().take(2)
                 error = "Can't play this video (${e.errorCodeName}).\n${causes.joinToString("\n")}"
             }
@@ -1169,6 +1180,23 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                 io.github.aeradawn.riptide.cast.StreamServer.stream = s
                 io.github.aeradawn.riptide.cast.CastManager.cast(context, device, media)
                 TorrentEngine.note("CAST", "Sent the next episode to ${device.name}")
+            } catch (e: Exception) {
+                error = e.message
+            }
+        }
+    }
+
+    private var handleReopenAt = 0L
+
+    /** P36: open the video that was playing again, on a fresh stream, where it was. */
+    private fun reopenSame(hash: String, index: Int) {
+        saveProgress()
+        scope.launch {
+            try {
+                val t = withContext(Dispatchers.IO) { TorrentStore.load(hash) } ?: return@launch
+                // openStream waits for the removal to finish before adding the torrent back.
+                val s = TorrentEngine.openStream(t, index)
+                open(s, hash, index)
             } catch (e: Exception) {
                 error = e.message
             }
