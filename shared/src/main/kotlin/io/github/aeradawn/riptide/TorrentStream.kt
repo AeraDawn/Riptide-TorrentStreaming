@@ -153,6 +153,14 @@ class TorrentStream(
         if (!indexHidden) return@synchronized
         if (forOther) playerMissingIndex = true
         indexHidden = false
+        // P34: revealed before the header/index step ran (resume, cast): that step never ends the
+        // kick-start's index mode, so every focus slept the whole file and the window never moved
+        // (owner log 12-09 21:49, GoT S02E07 resumed at 53%: stalls after each seek). Under this
+        // lock the step can't be running, so kickIndex still set means it never will.
+        if (kickIndex) {
+            kickIndex = false
+            prioritizeHead()
+        }
         cuesDecided = false
         cuesPatch = null
         fetchIndex()

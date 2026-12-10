@@ -3,6 +3,11 @@
 Updated 2026-12-09 17:30. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
+## Built 2026-12-09 22:1x: P34 (stalls after seeks in a resumed MKV)
+`TorrentStream.revealIndex`, details in `TASKS.md` P34. Owner to test: resume a 4K MKV mid-file,
+seek back 10 s a few times: "kick-start: pieces a..b" lines, no "only the header and index", no finished/downloading flips.
+Main release (Riptide-Beta → main, 1.8 build 129) asked 21:43, on hold until P34 tested: no code changes needed (channel gates self-test/BETA).
+
 ## State
 - CI for 0ef005b (P26c/P27/P28) passed. Owner self-tests 12:04-12:14: all PASS. BB S04E02 50% seek 2.4 s with P26c; GoT 14% seek 2.2 s.
 

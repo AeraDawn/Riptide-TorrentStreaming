@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Built 2026-12-09 18:3x: S9, S10, P33, H4, H5 (see `CURRENT_TASK.md`). First: CI result (paste `e:` lines if it failed),
-then owner test results for those, and the 4df7abc self-test (P31/P32).
+Built 2026-12-09 22:1x: P34 (see `CURRENT_TASK.md`). First: CI result, then owner test of P34 (resume + seek back) and S9/S10/P33/H4/H5.
+Then, if good: release Riptide-Beta to main (fast-forward; 1.8 build 129; channel gates the self-test and BETA).

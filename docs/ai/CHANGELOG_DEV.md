@@ -3,6 +3,7 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-09 — kick-start beta
+- Seeks in a resumed MKV no longer stall: kick-start left its header/index mode when the index was revealed early (P34).
 - Subtitles: import your own font (.ttf/.otf) for plain subtitles, also given to ASS ones (S9); forced/Signs/Songs tracks
   give way to full ones, "Full"/"Dialogue" first, setting "Prefer full subtitles" (S10). A broken part file no longer stops
   a torrent (ENOENT on play, GoT S02E05); cleanup deletes it and waits for libtorrent (P33). Watch history: remove one
