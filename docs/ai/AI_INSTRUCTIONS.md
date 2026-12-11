@@ -43,7 +43,7 @@ Do not re-explore what these files already say. If a doc is wrong, fix the doc i
 ## Custom libtorrent4j
 Repo `AeraDawn/Libtorrent4j-block-request` adds `requestBlocks` / `requestRange` JNI calls
 (`patch/riptide_jni.cpp`, `patch/RiptideExtra.java`). A push to its main publishes `VERSION`
-(now `2.1.0-39-riptide.6`: `requestBlocks`, `requestRange`, `requestSpan`, `raceTcp`, `setExactOnly`;
+(now `2.1.0-39-riptide.7`: `requestBlocks`, `requestRange`, `requestSpan`, `raceTcp` (both ways since .7), `setExactOnly`;
 the one libtorrent source change is `patch/libtorrent-exact-only.patch`) to its `maven` branch. Riptide pins that branch by commit in
 `settings.gradle.kts` and `desktop/settings.gradle.kts`; the version is in `app/` and `desktop/build.gradle.kts`.
 To bump: change native code → bump VERSION → push → update the pin + version in Riptide.

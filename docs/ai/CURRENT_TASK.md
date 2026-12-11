@@ -1,7 +1,13 @@
 # Current task
 
-Updated 2026-12-09 17:30. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
+Updated 2026-12-11 01:00. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
+
+## Built 2026-12-11 01:xx: P39 (0 peers on new torrents, fork riptide.7), P40 (part file "Try again")
+Details/code map in `TASKS.md` P39/P40. Never compiled before CI. Fork commit f69f1b3 (`race_tcp` both ways); Riptide pins riptide.7.
+Owner to test: One Piece [Lia] / Downton Abbey packs get peers; if not, look for "uTP left alone for this wait".
+Part file: "busy (Try again): carrying on" then "Error of … cleared", peers come back.
+Planned (not started): A8 related shows + cast, F2 fast IMDb search (plan in TASKS), H6 AniList sync.
 
 ## Built 2026-12-10 01:1x: P36 (reopen after re-add), P37 (keep resume data on part file recovery), P38 (resume: index by exact bytes)
 Details/code map in `TASKS.md` P36-P38. Never compiled before CI. Likely CI errors: swig `bitfield`/`int_bitfield_map`/`byte_vector`

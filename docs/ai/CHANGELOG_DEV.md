@@ -2,6 +2,11 @@
 
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
+## 2026-12-11
+- New torrents no longer stuck at 0 peers: the TCP race waits 2 s (was 0.7 s), stops after 6 s with no peers, and a raced peer
+  whose TCP try fails goes back to uTP (libtorrent4j riptide.7) (P39).
+- A part file "Try again" error no longer stops the torrent for good: the error is cleared and it carries on, peers kept (P40).
+
 ## 2026-12-10
 - Player reopens the video when its torrent is re-added under it (P36); part file recovery keeps the resume data, no full recheck (P37);
   resuming an MKV fetches just the seek index's bytes, found from the header (P38).

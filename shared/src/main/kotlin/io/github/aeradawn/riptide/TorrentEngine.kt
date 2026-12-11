@@ -96,8 +96,16 @@ object TorrentEngine {
                 }
                 // A broken part file (edge pieces of skipped files) stops the torrent for good:
                 // GoT S02E05 never got its file (partfile_write "Try again", then ENOENT on play).
-                if (type == AlertType.FILE_ERROR && "partfile" in runCatching { alert.message() }.getOrDefault("")) runCatching {
-                    recoverPartFile((alert as org.libtorrent4j.alerts.TorrentAlert<*>).handle())
+                if (type == AlertType.FILE_ERROR) {
+                    val msg = runCatching { alert.message() }.getOrDefault("")
+                    if ("partfile" in msg) runCatching {
+                        val h = (alert as org.libtorrent4j.alerts.TorrentAlert<*>).handle()
+                        // P40: "Try again" (EAGAIN) is brief: removing the torrent didn't help (failed
+                        // again 7 s after, all 29 peers lost). Clear the error and carry on instead.
+                        val busy = "Try again" in msg || "temporarily unavailable" in msg ||
+                            runCatching { (alert as org.libtorrent4j.alerts.FileErrorAlert).error().value() == 11 }.getOrDefault(false)
+                        if (busy) retryPartFile(h) else recoverPartFile(h)
+                    }
                 }
                 // Block alerts feed early reads and stalled-peer checks, verbose or not.
                 // A block in: wake readers waiting on its piece (early reads use it straight away).
@@ -1342,6 +1350,8 @@ object TorrentEngine {
     }
     @Volatile private var tcpRace = true
     private val lastRace = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val raceSince = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val raceOff = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /**
      * While waiting on a torrent (its file list, or a piece the player needs): uTP connection
@@ -1352,8 +1362,20 @@ object TorrentEngine {
         if (!tcpRace || !canRequestBlocks) return
         val key = runCatching { handle.infoHash().toHex() }.getOrNull() ?: return
         val now = System.currentTimeMillis()
-        if (now - (lastRace[key] ?: 0L) < 300) return
+        val last = lastRace[key] ?: 0L
+        if (now - last < 300) return
         lastRace[key] = now
+        // P39: some swarms answer only over uTP (One Piece, Downton: ~280 connects, all timed out,
+        // 0 peers). A new wait (no race for 10 s) starts the clock again; still 0 peers after
+        // RACE_GIVE_UP_MS of racing: stop for this wait and leave uTP alone.
+        if (now - last > 10_000) { raceSince[key] = now; raceOff.remove(key) }
+        if (key in raceOff) return
+        if (now - (raceSince[key] ?: now) > RACE_GIVE_UP_MS &&
+            runCatching { handle.status().numPeers() }.getOrDefault(1) == 0) {
+            raceOff.add(key)
+            log("STREAM", "No peers for ${key.take(8)} with TCP racing: uTP left alone for this wait")
+            return
+        }
         try {
             org.libtorrent4j.swig.RiptideExtra.raceTcp(session.swig(), handle.swig(), TCP_RACE_AFTER_MS)
         } catch (e: UnsatisfiedLinkError) {
@@ -1414,8 +1436,12 @@ object TorrentEngine {
     private const val SPAN_BLOCKS = 64
     private const val SPAN_PEERS = 8
     private const val SPAN_DUP = 4
-    /** Live uTP peers answer within a round trip (well under 0.7 s on most connections). */
-    private const val TCP_RACE_AFTER_MS = 700
+    /**
+     * How long a uTP connect may go unanswered before it's retried over TCP. P39: 700 ms cut far or
+     * slow peers short, and a raced peer is marked TCP-only for good; 2 s still beats libtorrent's 3 s.
+     */
+    private const val TCP_RACE_AFTER_MS = 2_000
+    private const val RACE_GIVE_UP_MS = 6_000L
 
     /** When each torrent was last re-announced because it had no peers while the player waited. */
     private val lonelyAnnounce = ConcurrentHashMap<String, Long>()
@@ -1600,7 +1626,9 @@ object TorrentEngine {
             ?: runCatching { session.find(org.libtorrent4j.Sha1Hash.parseHex(hash))?.takeIf { it.isValid } }.getOrNull()
             ?: return
         val now = System.currentTimeMillis()
-        if (now - (partFileFixedAt[hash] ?: 0L) < 60_000) return
+        // P40: failed again within a minute of the last fix: don't leave it stopped (0 peers for
+        // good), clear the error and let it carry on.
+        if (now - (partFileFixedAt[hash] ?: 0L) < 60_000) { clearFileError(th, hash); return }
         partFileFixedAt[hash] = now
         log("APP", "Part file of ${hash.take(8)} failed: removing it and adding the torrent again")
         val job = holdScope.launch {
@@ -1619,6 +1647,37 @@ object TorrentEngine {
         // addOrFind waits for this before adding it back.
         deletingDirs[hash] = job
         job.invokeOnCompletion { deletingDirs.remove(hash, job) }
+    }
+
+    private val partFileRetries = ConcurrentHashMap<String, MutableList<Long>>()
+
+    /**
+     * P40: the part file said "Try again" (busy for a moment). Keep the torrent and its peers:
+     * clear the error after a short wait and resume it. More than 3 times in a minute: P36's
+     * remove-and-re-add after all.
+     */
+    private fun retryPartFile(alertHandle: TorrentHandle) {
+        val hash = alertHandle.infoHash().toHex()
+        val th = managed[hash]?.takeIf { it.isValid }
+            ?: runCatching { session.find(org.libtorrent4j.Sha1Hash.parseHex(hash))?.takeIf { it.isValid } }.getOrNull()
+            ?: return
+        val now = System.currentTimeMillis()
+        val times = partFileRetries.getOrPut(hash) { java.util.Collections.synchronizedList(mutableListOf()) }
+        val n = synchronized(times) { times.removeAll { now - it > 60_000 }; times.add(now); times.size }
+        if (n > 3) { log("APP", "Part file of ${hash.take(8)} busy $n times in a minute"); recoverPartFile(th); return }
+        log("APP", "Part file of ${hash.take(8)} busy (Try again): carrying on, try $n")
+        holdScope.launch {
+            kotlinx.coroutines.delay(300L * n)
+            clearFileError(th, hash)
+        }
+    }
+
+    /** Clears a torrent's error and resumes it, unless the app is holding it for another video. */
+    private fun clearFileError(th: TorrentHandle, hash: String) {
+        if (!th.isValid) return
+        runCatching { th.swig().clear_error() }
+        if (hash !in heldForStart && !networkPaused) runCatching { th.resume() }
+        log("APP", "Error of ${hash.take(8)} cleared; it carries on")
     }
 
     /** libtorrent removes a torrent in the background: wait (up to 6 s) until it has let go of its files. */
