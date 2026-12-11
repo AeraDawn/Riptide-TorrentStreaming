@@ -25,5 +25,6 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Built 2026-12-11 01:xx: P39 (0 peers, fork riptide.7) + P40 (part file Try again); 2026-12-10 01:1x: P36-P38; 00:4x: P34b (crash fix); 2026-12-09 23:4x: P35 (crash fix); 22:1x: P34 (see `CURRENT_TASK.md`). First: CI result, then owner test of P35 (no crash), P34 (resume + seek back) and S9/S10/P33/H4/H5.
-Then, if good: release Riptide-Beta to main (fast-forward; 1.8 build 129; channel gates the self-test and BETA).
+Built 2026-12-11 04:0x: F1 (search rounds, ID search, year chip), F2 (fast show search + browse), A8 (Related/Cast tabs);
+see `CURRENT_TASK.md`. First: CI result (paste `e:` lines if it failed), then owner tests of these and of P39/P40, P34-P38,
+S9/S10; then release Riptide-Beta to main (1.8 build 129). Next ideas: H6 AniList sync, R3 watch profiles.

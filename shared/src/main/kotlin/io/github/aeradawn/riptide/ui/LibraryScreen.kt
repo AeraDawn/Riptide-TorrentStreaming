@@ -164,15 +164,27 @@ private fun LibraryScreenContent(
     if (mode == LibraryMode.SEARCH) androidx.compose.runtime.LaunchedEffect(query, kind) {
         val q = query.trim()
         if (q.length < 2) { catalogue = emptyList(); catalogueLoading = false; return@LaunchedEffect }
-        kotlinx.coroutines.delay(400) // typing: search once it pauses
+        val k = if (kind == "ALL") null else kind
+        val inLibrary = Library.media.value.orEmpty().mapNotNull { it.imdbId }.toSet()
+        // F2: a query seen before shows at once; otherwise a short pause, and each key press
+        // cancels the last search (this effect restarts on every change of query).
+        io.github.aeradawn.riptide.Metadata.cachedSuggest(q, k)?.let { hit ->
+            catalogue = hit.filter { it.id !in inLibrary }.sortedByDescending { it.rank }.take(30)
+            catalogueLoading = false
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(150)
         catalogueLoading = true
         val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { io.github.aeradawn.riptide.Metadata.search(q, if (kind == "ALL") null else kind, null) }.getOrDefault(emptyList())
+            runCatching { io.github.aeradawn.riptide.Metadata.suggest(q, k) }.getOrDefault(emptyList())
         }
-        val inLibrary = Library.media.value.orEmpty().mapNotNull { it.imdbId }.toSet()
         catalogue = found.filter { it.id !in inLibrary }.sortedByDescending { it.rank }.take(30)
         catalogueLoading = false
     }
+
+    // F2: an empty search box browses the catalogue (genre, sort, year, rating) instead of listing the library.
+    val browsing = mode == LibraryMode.SEARCH && query.isBlank()
+    val browse = if (mode == LibraryMode.SEARCH) rememberBrowseState(kind, browsing) else null
 
     val all = media.orEmpty()
     val byMedia = remember(videos) { videos.groupBy { it.mediaId } }
@@ -364,7 +376,10 @@ private fun LibraryScreenContent(
                     }
                 }
             }
-            if (all.isNotEmpty() && (home.filters || home.genres || mode == LibraryMode.SEARCH)) {
+            if (browsing && browse != null) {
+                browseItems(browse, kind, onKind = { chosenKind = it }) { r -> onOpen(io.github.aeradawn.riptide.Previews.open(r)) }
+            }
+            if (!browsing && all.isNotEmpty() && (home.filters || home.genres || mode == LibraryMode.SEARCH)) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (home.filters || mode == LibraryMode.SEARCH) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -407,8 +422,12 @@ private fun LibraryScreenContent(
                     }
                 }
             }
+            // Search: library matches first under their own heading, catalogue results below (F2).
+            if (mode == LibraryMode.SEARCH && query.isNotBlank() && filtered.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "library-caption") { SectionCaption("In your library") }
+            }
             when {
-                media == null -> Unit
+                media == null || browsing -> Unit
                 all.isEmpty() && mode == LibraryMode.SEARCH -> Unit
                 all.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) { EmptyLibrary(onAdd) }
                 filtered.isEmpty() && mode == LibraryMode.SEARCH -> if (query.isNotBlank()) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -525,7 +544,7 @@ private fun LibraryScreenContent(
 
 /** A show or film from the catalogue (not in the library): its poster, title and year. */
 @Composable
-private fun CatalogueTile(hit: io.github.aeradawn.riptide.Metadata.SearchResult, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun CatalogueTile(hit: io.github.aeradawn.riptide.Metadata.SearchResult, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(modifier.bouncyClickable(pressedScale = 0.96f, onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         NetImage(hit.posterUrl, Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(r(14))).background(Palette.Night))
         Text(hit.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -577,7 +596,7 @@ internal fun SearchField(
 
 /** All / Movies / Shows with a sliding gradient indicator. */
 @Composable
-private fun KindSwitch(selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
+internal fun KindSwitch(selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
     val options = listOf(
         Triple("ALL", "All", Icons.Rounded.LocalMovies),
         Triple(Kind.MOVIE, "Movies", Icons.Rounded.Movie),

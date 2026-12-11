@@ -36,6 +36,8 @@ object EpisodeFinder {
         val rivals: List<Int> = emptyList(),
         /** "Pick for me": the search screen adds Riptide's picks itself when the search is done. */
         val auto: Boolean = false,
+        /** IMDb id: also searched by id through Jackett/Prowlarr (F1). */
+        val imdbId: String? = null,
     ) {
         val show: String get() = titles.first()
 
@@ -154,27 +156,127 @@ object EpisodeFinder {
     ): Pair<List<TorrentSearch.Result>, Map<TorrentSearch.Result, Match>> = withContext(Dispatchers.IO) {
         val t = withRivals(target)
         onTarget(t)
-        val qs = queries(t)
         val all = java.util.Collections.synchronizedList(mutableListOf<TorrentSearch.Result>())
+        val asked = LinkedHashSet<String>()
         var done = 0
+        var total = 0
         val lock = Any()
-        onProgress(0, qs.size)
-        // Two searches at a time: each already asks every site at once.
-        val gate = Semaphore(2)
-        coroutineScope {
-            qs.map { q ->
-                async {
-                    gate.withPermit {
-                        val rs = runCatching { TorrentSearch.search(q, onlyHost = onlyHost) }.getOrDefault(emptyList())
-                        val snap = synchronized(lock) { all += rs; done++; rank(t, all.toList()) to done }
-                        onProgress(snap.second, qs.size)
-                        onPartial(snap.first.first, snap.first.second)
+        // Long shows: more than one page per search where the indexer pages (Prowlarr).
+        val pages = if (t.wanted.size > 20) 3 else 1
+        // Four searches at a time: each already asks every site at once.
+        val gate = Semaphore(4)
+        suspend fun round(qs: List<String>) {
+            val fresh = qs.distinct().filter { it !in asked }.take(MAX_QUERIES - asked.size)
+            if (fresh.isEmpty()) return
+            asked += fresh
+            val start = synchronized(lock) { total += fresh.size; done to total }
+            onProgress(start.first, start.second)
+            coroutineScope {
+                fresh.map { q ->
+                    async {
+                        gate.withPermit {
+                            val rs = runCatching {
+                                if (q.startsWith(BY_ID)) TorrentSearch.searchById(t.imdbId!!, show = true, season = q.removePrefix(BY_ID).toIntOrNull())
+                                else TorrentSearch.search(q, onlyHost = onlyHost, pages = pages)
+                            }.getOrDefault(emptyList())
+                            val snap = synchronized(lock) { all += rs; done++; Triple(rank(t, all.toList()), done, total) }
+                            onProgress(snap.second, snap.third)
+                            onPartial(snap.first.first, snap.first.second)
+                        }
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
+        }
+        round(idQueries(t, onlyHost) + queries(t) + altTitleQueries(t))
+        // F1: search again just for what nothing found covers yet (ranges, then single
+        // episodes), and once for the release groups the results show. The user taps once.
+        var learned = t.wanted.size < 2
+        for (r in 1..4) {
+            val missing = missingFrom(t, synchronized(lock) { rank(t, all.toList()) }.second)
+            if (missing.isEmpty() || asked.size >= MAX_QUERIES) break
+            val next = buildList {
+                if (!learned) { learned = true; groups(synchronized(lock) { rank(t, all.toList()) }.second).forEach { add("$it ${t.searchName}") } }
+                addAll(gapQueries(t, missing, asked))
+            }.filter { it !in asked }.distinct().take(10)
+            if (next.isEmpty()) break
+            io.github.aeradawn.riptide.TorrentEngine.note("SEARCH", "${t.show}: ${missing.size} wanted episode${if (missing.size == 1) "" else "s"} not found yet; round ${r + 1}: ${next.joinToString(" · ")}")
+            round(next)
         }
         rank(t, all.toList())
     }
+
+    // Marks a search by IMDb id in the query list (never sent as text): BY_ID + season, or BY_ID alone.
+    private const val BY_ID = "\u0001id:"
+
+    /**
+     * Searches by IMDb id through Jackett/Prowlarr: one per wanted season (up to 4), or one
+     * for the whole show when it's searched by episode number (anime).
+     */
+    private fun idQueries(t: Target, onlyHost: String?): List<String> {
+        if (t.imdbId == null || onlyHost != null || !TorrentSearch.bridgeConfigured) return emptyList()
+        if (t.byNumber) return listOf(BY_ID)
+        return t.wanted.map { it.first }.distinct().sorted().take(4).map { "$BY_ID$it" }
+    }
+
+    /** Most searches one [find] makes, all rounds together. */
+    private const val MAX_QUERIES = 30
+
+    /** Wanted episodes no seeded result holds yet. */
+    private fun missingFrom(t: Target, matches: Map<TorrentSearch.Result, Match>): List<Pair<Int, Int>> {
+        val covered = matches.filterKeys { it.seeders != 0 }.values.flatMapTo(HashSet()) { it.episodes }
+        return t.wanted.filter { it !in covered }
+    }
+
+    /**
+     * Searches for what's still [missing]: anime by blocks of a hundred ("One Piece 401-500",
+     * "0401-0500"), others by season; once a block's range was searched, its first single
+     * episodes instead. Ranges come before singles.
+     */
+    internal fun gapQueries(t: Target, missing: Collection<Pair<Int, Int>>, asked: Set<String>): List<String> {
+        val show = t.searchName
+        val ranges = LinkedHashSet<String>()
+        val singles = LinkedHashSet<String>()
+        if (t.byNumber) {
+            val nums = missing.mapNotNull { t.absolute[it] }.distinct().sorted()
+            val most = t.absolute.values.maxOrNull() ?: 0
+            val width = when { most >= 1000 -> 4; most >= 100 -> 3; else -> 2 }
+            fun pad(n: Int) = n.toString().padStart(width, '0')
+            for ((block, ns) in nums.groupBy { (it - 1) / 100 }.entries.sortedBy { it.key }) {
+                val a = block * 100 + 1
+                val b = minOf(block * 100 + 100, maxOf(most, ns.last()))
+                val forms = listOf("$show $a-$b", "$show ${pad(a)}-${pad(b)}").distinct()
+                if (ns.size > 2 && forms.any { it !in asked }) ranges += forms
+                else ns.take(4).forEach { singles += "$show ${pad(it)}" }
+            }
+        } else {
+            for ((s, eps) in missing.groupBy({ it.first }, { it.second }).entries.sortedBy { it.key }) {
+                val packs = listOf("$show Season $s", "$show S%02d complete".format(s))
+                if (eps.size > 2 && packs.any { it !in asked }) ranges += packs
+                else eps.sorted().take(4).forEach { singles += "$show S%02dE%02d".format(s, it) }
+            }
+        }
+        return (ranges + singles).filter { it !in asked }
+    }
+
+    /** The show's other names (English, romaji): the first two searches with each, at most two names. */
+    private fun altTitleQueries(t: Target): List<String> {
+        val main = NameParser.normalize(t.show)
+        return t.titles.drop(1)
+            .filter { NameParser.normalize(it).let { n -> n.isNotEmpty() && n != main } }
+            .distinctBy { NameParser.normalize(it) }
+            .take(2)
+            .flatMap { queries(t.copy(titles = listOf(it) + t.titles)).take(2) }
+    }
+
+    private val groupTag = Regex("""^\s*\[([^\]]{2,30})]""")
+    private val notAGroup = Regex("""(?i)^\d+$|\d{3,4}p|x26[45]|hevc|\bbatch\b""")
+
+    /** Release groups seen most in the matched results ("[Erai-raws] One Piece - …"): names come from results, none built in. */
+    internal fun groups(matches: Map<TorrentSearch.Result, Match>): List<String> =
+        matches.keys.mapNotNull { groupTag.find(it.title)?.groupValues?.get(1)?.trim() }
+            .filter { !notAGroup.containsMatchIn(it) }
+            .groupingBy { it }.eachCount().entries
+            .sortedByDescending { it.value }.take(2).map { it.key }
 
     /**
      * [t] with the years of other shows named the same (asked of the metadata catalogue, at

@@ -1,7 +1,26 @@
 # Current task
 
-Updated 2026-12-11 01:00. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
+Updated 2026-12-11 04:00. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
+
+## Built 2026-12-11 04:0x: F1, F2, A8 (+ R5 marked implemented by the owner)
+Never compiled before CI. CI for 3051e8e passed.
+IMDb, TVmaze, AniList and Cinemeta can't be reached from the AI workspace: all JSON shapes untested.
+- **F2** `Metadata.suggest` (IMDb typeahead, cache, Cinemeta fallback), `search` both kinds at once (`searchKind`),
+  `browse` (Cinemeta `top`/`imdbRating`/`year` catalogues, `BrowseCursor`); `SearchResult.rating/genres`.
+  `LibraryScreen`: 150 ms wait, cached answers at once, "In your library" caption; empty box → `browseItems`
+  (`ui/BrowseCatalogue.kt`: kind, Popular/Top rated/Newest, 7+/8+, decades, genres, "More").
+- **F1** `EpisodeFinder.find`: rounds (`gapQueries`, `groups`, `altTitleQueries`, `idQueries` via `BY_ID`), max 30 searches,
+  4 at a time; `Target.imdbId`. `TorrentSearch`: `pages` (Prowlarr offset), `searchById` (Prowlarr `{ImdbId:}` query,
+  Jackett Torznab `imdbid` + `torznab()` XML), `prepareFilm`/`claimId`. `TorrentSearchScreen`: film id search, "Only YEAR" chip.
+- **A8** `Related.kt` (cast: TVmaze, else Cinemeta `app_extras.cast`/`cast`; actor's shows: TVmaze castcredits; related:
+  AniList recommendations → `suggest`, plus Cinemeta popular by shared genres). `ui/DetailsTabs.kt`; `DetailsScreen`
+  `tab` + `onOpenTitle` (wired in MainActivity / desktop Main.kt). Films: Related + Cast tabs only.
+Likely CI errors: local `suspend fun round` in `find`; `"{ImdbId:$imdbId}"` strings; smart casts on `r.year`/`m.year`;
+`LazyGridScope.browseItems` item lambdas; `rememberSaveable` of `DetailsTab`.
+Owner to test: Search tab: type "game of" (fast, posters); empty box: browse genres/sorts/decades, More.
+Show page: tabs Episodes/Related/Cast; tap an actor → "Also with …"; tap a related title opens its page.
+Find missing on One Piece: log "round 2:" lines, more covered; with Prowlarr/Jackett: id results. Film "Find torrents": "Only YEAR" chip.
 
 ## Built 2026-12-11 01:xx: P39 (0 peers on new torrents, fork riptide.7), P40 (part file "Try again")
 Details/code map in `TASKS.md` P39/P40. Never compiled before CI. Fork commit f69f1b3 (`race_tcp` both ways); Riptide pins riptide.7.

@@ -346,6 +346,7 @@ private fun ScreenContent(screen: Screen) {
             onFixMatch = { id -> Nav.go(Screen.Match(id)) },
             onOpenSettings = { Nav.tab(Screen.Settings(SettingsSection.LIBRARY)) },
             onFind = { Nav.go(Screen.Find(it)) },
+            onOpenTitle = { Nav.go(Screen.Media(it)) },
         )
         is Screen.Match -> MatchScreen(
             mediaId = screen.id,

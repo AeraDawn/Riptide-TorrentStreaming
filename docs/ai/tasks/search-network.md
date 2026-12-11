@@ -25,7 +25,7 @@ Trace query construction, site adapters, response parsing, filtering, quality/re
 ## Guardrails
 Do not recommend or silently configure untrusted free proxies. Any proxy discovery feature needs security, privacy, reliability and legal-risk review, not just ping sorting.
 
-## F1 Search upgrade (research, 2026-12-09; no code until approved)
+## F1 Search upgrade (approved and coded 2026-12-11; see CURRENT_TASK.md)
 Owner: filter by year, better result grabbing, all of One Piece in one try; "a torrent indexer or something?"
 
 What exists: own engine `SiteSearch` (community Cardigann defs + user sites, one page per query) and
@@ -56,3 +56,4 @@ Plan (in order of payoff):
    (episodes already do this via `EpisodeFinder.match`); a year chip on the manual search screen.
 Not worth it: DHT search on a phone (slow, battery, spam).
 Size: 1–3 are one chat (`EpisodeFinder`, `SiteSearch`, `TorrentSearch`); 4–5 another.
+Done 2026-12-11: 1-5. Paging only on Prowlarr (Cardigann/Jackett JSON have none). Groups searched as "Group Show".

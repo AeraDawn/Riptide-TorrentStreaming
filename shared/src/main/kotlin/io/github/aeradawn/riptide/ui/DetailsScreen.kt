@@ -110,6 +110,8 @@ fun DetailsScreen(
     onFixMatch: (Long) -> Unit,
     onFind: (String) -> Unit = {},
     onOpenSettings: () -> Unit,
+    /** Opens another title's page (Related and Cast tabs). */
+    onOpenTitle: (Long) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     // A title from the catalogue that isn't in the library yet (a negative id) becomes a
@@ -247,6 +249,7 @@ fun DetailsScreen(
             year = m.year,
             mediaId = m.id,
             auto = auto,
+            imdbId = m.imdbId,
         )
         onFind(io.github.aeradawn.riptide.search.EpisodeFinder.prepare(t))
     }
@@ -254,7 +257,7 @@ fun DetailsScreen(
     fun findAll() {
         if (preview) { addToLibrary(); return }
         if (m.kind == Kind.SHOW && gaps.any { it.aired }) { findDialog = true; return }
-        else onFind(listOfNotNull(m.title, m.year?.toString()).joinToString(" "))
+        else onFind(io.github.aeradawn.riptide.search.TorrentSearch.prepareFilm(listOfNotNull(m.title, m.year?.toString()).joinToString(" "), m.imdbId))
     }
     // Just added by name: start looking for torrents straight away (once its episode list is in).
     LaunchedEffect(m.id, guide.size) {
@@ -319,6 +322,9 @@ fun DetailsScreen(
     var confirmRemove by remember { mutableStateOf(false) }
     var showTorrents by remember { mutableStateOf(false) }
     var showVideoPrefs by remember { mutableStateOf(false) }
+    // A8: tabs above the episode list (films: Related and Cast only).
+    val tabs = if (m.kind == Kind.SHOW) DetailsTab.entries.toList() else listOf(DetailsTab.RELATED, DetailsTab.CAST)
+    var tab by rememberSaveable(currentId) { mutableStateOf(tabs.first()) }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 60.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -371,7 +377,18 @@ fun DetailsScreen(
                 }
             }
 
-            if (m.kind == Kind.SHOW && seasons.size > 1 && seasonList) {
+            if (m.imdbId != null) item {
+                DetailsTabRow(tabs, tab, Modifier.desktopContent().fillMaxWidth().padding(start = detailsEdge, end = detailsEdge, top = 22.dp)) { tab = it }
+            }
+            if (tab == DetailsTab.RELATED && m.imdbId != null) item {
+                RelatedTab(m, Modifier.desktopContent().fillMaxWidth().padding(horizontal = detailsEdge, vertical = 14.dp), onOpenTitle)
+            }
+            if (tab == DetailsTab.CAST && m.imdbId != null) item {
+                CastTab(m, Modifier.desktopContent().fillMaxWidth().padding(horizontal = detailsEdge, vertical = 14.dp), onOpenTitle)
+            }
+            val episodesTab = tab == DetailsTab.EPISODES || m.imdbId == null
+            if (!episodesTab) Unit
+            else if (m.kind == Kind.SHOW && seasons.size > 1 && seasonList) {
                 item {
                     AnimatedContent(
                         targetState = openSeason,

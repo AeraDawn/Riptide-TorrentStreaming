@@ -3,6 +3,10 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-11
+- Search page: fast IMDb search as you type, library matches first; empty box browses the catalogue by genre, sort, decade, rating (F2).
+- Finding episodes: extra rounds for what's still missing, other titles, release groups, Prowlarr paging, IMDb id search;
+  film searches by id with an "Only YEAR" chip (F1).
+- Show page: Episodes / Related / Cast tabs; tap an actor for their other shows (A8).
 - New torrents no longer stuck at 0 peers: the TCP race waits 2 s (was 0.7 s), stops after 6 s with no peers, and a raced peer
   whose TCP try fails goes back to uTP (libtorrent4j riptide.7) (P39).
 - A part file "Try again" error no longer stops the torrent for good: the error is cleared and it carries on, peers kept (P40).

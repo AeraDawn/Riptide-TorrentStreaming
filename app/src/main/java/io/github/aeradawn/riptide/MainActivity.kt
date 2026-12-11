@@ -236,6 +236,7 @@ private fun StreamApp() {
                                 onFixMatch = { mid -> nav.navigate("match/$mid") },
                                 onOpenSettings = { nav.navigate("settings") },
                                 onFind = { q -> nav.navigate("find?q=" + android.net.Uri.encode(q)) },
+                                onOpenTitle = { tid -> nav.navigate("media/$tid") },
                             )
                         }
                     }

@@ -83,4 +83,24 @@ class EpisodeFinderTest {
         assertTrue(EpisodeFinder.queries(anime).none { Regex("""(?i)\bS\d\d""").containsMatchIn(it) })
         assertEquals(Pack.EPISODE, EpisodeFinder.match(anime, "[Group] One Piece S2 - 05 [1080p]")?.pack)
     }
+
+    // F1: rounds for what's still missing.
+    @Test fun gapRoundsAskRangesThenSingles() {
+        val first = EpisodeFinder.gapQueries(anime, wanted99, emptySet())
+        assertEquals(listOf("One Piece 1-81", "One Piece 01-81"), first)
+        val second = EpisodeFinder.gapQueries(anime, wanted99, first.toSet())
+        assertEquals(listOf("One Piece 01", "One Piece 02", "One Piece 03", "One Piece 04"), second)
+        val shows = EpisodeFinder.gapQueries(remake, remake.wanted.take(2), emptySet())
+        assertEquals(listOf("One Piece 2023 S01E01", "One Piece 2023 S01E02"), shows)
+    }
+
+    @Test fun groupsComeFromResults() {
+        fun r(title: String) = TorrentSearch.Result(title, "test", 0, 5, 0, null, null, null, "magnet:?xt=urn:btih:" + title.hashCode())
+        val m = EpisodeFinder.Match(1, "x")
+        val found = mapOf(
+            r("[Erai-raws] One Piece - 0050 [1080p]") to m, r("[Erai-raws] One Piece - 0051 [1080p]") to m,
+            r("[SubsPlease] One Piece - 1100 (1080p)") to m, r("[1080p] One Piece - 12") to m,
+        )
+        assertEquals(listOf("Erai-raws", "SubsPlease"), EpisodeFinder.groups(found))
+    }
 }

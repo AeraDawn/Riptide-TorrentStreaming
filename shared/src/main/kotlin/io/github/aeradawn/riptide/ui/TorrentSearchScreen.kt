@@ -83,6 +83,11 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
     // Opened from a show's missing episodes: search for them in several ways and label what each result holds.
     val target = remember { io.github.aeradawn.riptide.search.EpisodeFinder.claim(initialQuery) }
     var matches by remember { mutableStateOf<Map<TorrentSearch.Result, io.github.aeradawn.riptide.search.EpisodeFinder.Match>>(emptyMap()) }
+    // Opened from a film's page: its IMDb id, also searched by id (F1).
+    val filmId = remember { TorrentSearch.claimId(initialQuery) }
+    // A search ending in a year ("Dune 2021"): hide results from other years (F1). Results naming no year stay.
+    var searchedYear by remember { mutableStateOf<Int?>(null) }
+    var yearOnly by remember { mutableStateOf(true) }
     // The target as searched (knows same-named shows), and a filter by kind of release.
     var searched by remember { mutableStateOf(target) }
     var packFilter by remember { mutableStateOf<io.github.aeradawn.riptide.search.EpisodeFinder.Pack?>(null) }
@@ -124,6 +129,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
         // Checks asked for by this search only (an old one isn't opened when you come back later).
         io.github.aeradawn.riptide.search.SiteSearch.needsCheck.value = emptyMap()
         val q = query
+        searchedYear = if (target == null) Regex("""\b(19[0-9]{2}|20[0-9]{2})\s*$""").find(q.trim())?.groupValues?.get(1)?.toInt() else null
         if (target != null && q == initialQuery) {
             sort = ResultSort.SEEDERS
             searchJob = scope.launch {
@@ -155,6 +161,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                     q,
                     onPartial = { rs -> scope.launch { if (rs.isNotEmpty() || results != null) results = TorrentSearch.merge(rs, extra) } },
                     onProgress = { d, t -> scope.launch { progress = d to t } },
+                    imdbId = filmId?.takeIf { q == initialQuery },
                 ).let { TorrentSearch.merge(it, extra) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (results.isNullOrEmpty()) error = e.message ?: e.toString() }
             loading = false
@@ -278,6 +285,10 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                         }
                         item { Spacer(Modifier.width(8.dp)) }
                     }
+                    searchedYear?.let { y ->
+                        item { Chip("Only $y", selected = yearOnly) { yearOnly = !yearOnly } }
+                        item { Spacer(Modifier.width(8.dp)) }
+                    }
                     item { Chip("All sites", selected = indexerFilter == null) { indexerFilter = null } }
                     items(list.map { it.indexer }.distinct().sorted()) { ix -> Chip(ix, selected = indexerFilter == ix) { indexerFilter = ix } }
                 }
@@ -311,7 +322,11 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                         TorrentSearch.lastProblems.forEach { Text(it, color = Palette.Amber, style = MaterialTheme.typography.bodySmall) }
                     }
                     else -> {
-                        val shown = res.filter { (indexerFilter == null || it.indexer == indexerFilter) && (packFilter == null || matches[it]?.pack == packFilter) }.let { l ->
+                        val year = searchedYear?.takeIf { yearOnly }
+                        val shown = res.filter {
+                            (indexerFilter == null || it.indexer == indexerFilter) && (packFilter == null || matches[it]?.pack == packFilter) &&
+                                (year == null || io.github.aeradawn.riptide.NameParser.parse(it.title).year.let { y -> y == null || kotlin.math.abs(y - year) <= 1 })
+                        }.let { l ->
                             when (sort) {
                                 // When finding missing episodes, the ones that hold some come first.
                                 ResultSort.SEEDERS -> l.sortedWith(compareByDescending<TorrentSearch.Result> { if (matches.isEmpty()) 0 else if (it in matches) 1 else 0 }.thenByDescending { it.seeders })
