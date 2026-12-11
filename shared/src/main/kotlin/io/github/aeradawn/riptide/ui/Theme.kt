@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.sp
  */
 object ThemeState {
     /** Colour theme (see [Themes]). */
-    var mode by mutableStateOf("AERO")
+    var mode by mutableStateOf("GALAXY")
     /** LIGHT, DARK or BLACK: every theme comes in all three. */
     var brightness by mutableStateOf("DARK")
     /** Barebones: no animations, and only the plain theme in light / dark / black. */

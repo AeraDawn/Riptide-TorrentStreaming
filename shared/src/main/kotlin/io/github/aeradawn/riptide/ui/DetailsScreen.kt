@@ -322,8 +322,8 @@ fun DetailsScreen(
     var confirmRemove by remember { mutableStateOf(false) }
     var showTorrents by remember { mutableStateOf(false) }
     var showVideoPrefs by remember { mutableStateOf(false) }
-    // A8: tabs above the episode list (films: Related and Cast only).
-    val tabs = if (m.kind == Kind.SHOW) DetailsTab.entries.toList() else listOf(DetailsTab.RELATED, DetailsTab.CAST)
+    // A8: tabs above the episode list: Content, Cast, Related (films: Cast and Related only).
+    val tabs = if (m.kind == Kind.SHOW) DetailsTab.entries.toList() else listOf(DetailsTab.CAST, DetailsTab.RELATED)
     var tab by rememberSaveable(currentId) { mutableStateOf(tabs.first()) }
 
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {

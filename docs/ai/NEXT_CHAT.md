@@ -25,6 +25,7 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Built 2026-12-11 04:0x: F1 (search rounds, ID search, year chip), F2 (fast show search + browse), A8 (Related/Cast tabs);
-see `CURRENT_TASK.md`. First: CI result (paste `e:` lines if it failed), then owner tests of these and of P39/P40, P34-P38,
-S9/S10; then release Riptide-Beta to main (1.8 build 129). Next ideas: H6 AniList sync, R3 watch profiles.
+Built 2026-12-11 04:2x: compact search page (Filters button, remembers state), tabs Content · Cast · Related, defaults dark
+Galaxy + Showcase; 04:0x (b1cda0e, CI passed): F1, F2, A8. See `CURRENT_TASK.md`. First: CI result (paste `e:` lines if it
+failed), then owner tests of these and of P39/P40, P34-P38, S9/S10; then release Riptide-Beta to main (1.8 build 129).
+Next ideas: H6 AniList sync, R3 watch profiles.

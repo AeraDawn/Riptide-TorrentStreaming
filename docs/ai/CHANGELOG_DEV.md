@@ -3,6 +3,9 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-11
+- Search page: just a search bar with a Filters button (dot when filters are set); remembers text, filters and scroll after
+  opening a title; rating chips "Star rating / 6+ / 7+ / 8+". Show page tabs: Content · Cast · Related.
+- Defaults: dark Galaxy theme; Showcase home layout (banner, poster grid, fewer rows).
 - Search page: fast IMDb search as you type, library matches first; empty box browses the catalogue by genre, sort, decade, rating (F2).
 - Finding episodes: extra rounds for what's still missing, other titles, release groups, Prowlarr paging, IMDb id search;
   film searches by id with an "Only YEAR" chip (F1).

@@ -181,10 +181,11 @@ data class HomeLook(
     private fun matchingPreset(): String = PRESETS.entries.firstOrNull { (_, p) -> p == copy(preset = p.preset) }?.key ?: "CUSTOM"
 
     companion object {
-        /** [gridSize] and [continueRow] are the older settings, used until a look is chosen. */
+        /** [gridSize] and [continueRow]: the older settings, filling in fields a saved look lacks. No saved look = Showcase. */
         fun parse(text: String, gridSize: String = "MEDIUM", continueRow: Boolean = true): HomeLook {
             val d = HomeLook(posterSize = gridSize, continueWatching = continueRow)
-            if (text.isBlank()) return d.edited { this }
+            // Never chosen: Showcase (the default since 2026-12-11).
+            if (text.isBlank()) return PRESETS.getValue("SHOWCASE")
             return runCatching {
                 val j = JSONObject(text)
                 HomeLook(
@@ -210,7 +211,10 @@ data class HomeLook(
         /** The presets. STANDARD is the home screen as it has always looked. */
         val PRESETS: Map<String, HomeLook> = linkedMapOf(
             "STANDARD" to HomeLook(),
-            "SHOWCASE" to HomeLook(preset = "SHOWCASE", layout = "SHELVES", posterSize = "LARGE", spacing = "ROOMY", hero = true, genres = false, recentFirst = true),
+            // The default (owner's pick, 2026-12-11): banner, poster grid, no search/continue/filters/genres rows.
+            "SHOWCASE" to HomeLook(
+                preset = "SHOWCASE", hero = true, search = false, continueWatching = false, filters = false, genres = false, recentFirst = true,
+            ),
             "COMPACT" to HomeLook(preset = "COMPACT", posterSize = "SMALL", spacing = "TIGHT", header = false, genres = false, posterCorners = 0.6f),
             "LIST" to HomeLook(preset = "LIST", layout = "LIST", posterSize = "SMALL", header = false),
             "WALL" to HomeLook(

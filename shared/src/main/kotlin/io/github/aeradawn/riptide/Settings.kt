@@ -27,7 +27,7 @@ private const val ALERT_MASK = (1 shl 0) or (1 shl 1) or (1 shl 2) or (1 shl 3) 
 data class AppSettings(
     // ---- Appearance ----
     /** Colour theme (a key of the themes in ui/Theme.kt). */
-    val themeMode: String = "AERO",
+    val themeMode: String = "GALAXY",
     /** LIGHT, DARK or BLACK (pure black for OLED), for any theme. Independent of the system setting. */
     val brightness: String = "DARK",
     /** No animations, and only the plain theme. */

@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,7 +24,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +56,8 @@ internal class BrowseState {
     /** Next page per kind; a kind that ran out is gone. */
     private var cursors: Map<String, Metadata.BrowseCursor> = emptyMap()
     val more: Boolean get() = cursors.isNotEmpty()
+    /** A filter other than the defaults is set. */
+    val changed: Boolean get() = genre != null || sort != "POPULAR" || decade != null || minRating != null
 
     private fun passes(r: Metadata.SearchResult): Boolean {
         val d = decade
@@ -96,8 +99,7 @@ internal class BrowseState {
 }
 
 @Composable
-internal fun rememberBrowseState(kind: String, active: Boolean): BrowseState {
-    val state = remember { BrowseState() }
+internal fun rememberBrowseState(state: BrowseState, kind: String, active: Boolean): BrowseState {
     // Loads while browsing is shown; typing a search and clearing it again keeps what was loaded.
     LaunchedEffect(active, kind, state.genre, state.sort, state.decade, state.minRating) {
         if (!active) return@LaunchedEffect
@@ -110,18 +112,19 @@ internal fun rememberBrowseState(kind: String, active: Boolean): BrowseState {
 }
 
 /** The browse filters and results, as items of the Search page's grid. */
-internal fun LazyGridScope.browseItems(state: BrowseState, kind: String, onKind: (String) -> Unit, onOpen: (Metadata.SearchResult) -> Unit) {
-    item(span = { GridItemSpan(maxLineSpan) }, key = "browse-filters") {
+internal fun LazyGridScope.browseItems(state: BrowseState, kind: String, showFilters: Boolean, onKind: (String) -> Unit, onOpen: (Metadata.SearchResult) -> Unit) {
+    if (showFilters) item(span = { GridItemSpan(maxLineSpan) }, key = "browse-filters") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionCaption("Browse")
             KindSwitch(kind, Modifier.fillMaxWidth()) { onKind(it) }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(listOf("POPULAR" to "Popular", "RATING" to "Top rated", "NEWEST" to "Newest")) { (v, label) ->
                     Chip(label, selected = state.sort == v) { state.sort = v }
                 }
                 item { Spacer(Modifier.width(8.dp)) }
-                items(listOf(null to "Any rating", 7.0 to "7+", 8.0 to "8+")) { (v, label) ->
-                    Chip(label, selected = state.minRating == v) { state.minRating = v }
+                // IMDb rating at least this: "Star rating" = any, then 6+ / 7+ / 8+.
+                item { Chip("Star rating", selected = state.minRating == null, icon = Icons.Rounded.Star) { state.minRating = null } }
+                items(listOf(6.0, 7.0, 8.0)) { v ->
+                    Chip("${v.toInt()}+", selected = state.minRating == v) { state.minRating = if (state.minRating == v) null else v }
                 }
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -136,6 +139,10 @@ internal fun LazyGridScope.browseItems(state: BrowseState, kind: String, onKind:
                 }
             }
         }
+    }
+    item(span = { GridItemSpan(maxLineSpan) }, key = "browse-caption") {
+        val sort = when (state.sort) { "RATING" -> "Top rated"; "NEWEST" -> "Newest"; else -> "Popular" }
+        SectionCaption(listOfNotNull(sort, state.genre).joinToString(" · "))
     }
     itemsIndexed(state.results, key = { _, r -> "browse-${r.kind}-${r.id}" }) { i, r ->
         CatalogueTile(r, Modifier.entrance(i % 24)) { onOpen(r) }

@@ -34,7 +34,7 @@ import io.github.aeradawn.riptide.Metadata
 import io.github.aeradawn.riptide.Related
 
 /** The show page's tabs above the episode list (A8). */
-internal enum class DetailsTab(val label: String) { EPISODES("Episodes"), RELATED("Related"), CAST("Cast") }
+internal enum class DetailsTab(val label: String) { EPISODES("Content"), CAST("Cast"), RELATED("Related") }
 
 /** Opens a title found on a show page: its library page if it's in the library, else a preview page. */
 internal fun openTitle(r: Metadata.SearchResult): Long =

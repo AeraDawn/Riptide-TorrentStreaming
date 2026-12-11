@@ -3,8 +3,18 @@
 Updated 2026-12-11 04:00. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
-## Built 2026-12-11 04:0x: F1, F2, A8 (+ R5 marked implemented by the owner)
-Never compiled before CI. CI for 3051e8e passed.
+## Built 2026-12-11 04:2x: F2b compact search page, A8b tab order, defaults (Galaxy, Showcase)
+`LibraryScreen` search row = search bar + Filters (`Icons.Rounded.Tune`, `filtersOpen`, coral dot when a filter is set) + menu.
+Filters hidden by default: library filters (kind/unwatched/sort/genres) and browse filters (`browseItems(showFilters=)`);
+browse results get a caption ("Popular · Drama"); `BrowseState.changed`. Rating chips: "Star rating" (any) then 6+ / 7+ / 8+.
+Search page remembers text, filters, browse results and scroll after opening a title: `SearchMemory` object (LibraryScreen.kt end),
+used when `mode == SEARCH` (`remembered`); `rememberBrowseState(state, …)`; `SortBy` now internal.
+Default theme: Galaxy, dark (`AppSettings.themeMode` "GALAXY", `ThemeState.mode`); only new installs / settings without a theme.
+Default home look: Showcase, redefined to the owner's settings (grid, medium, normal, banner on, search/continue/filters/genres off,
+recent first, 12 titles); `HomeLook.parse` blank → SHOWCASE (`ui/Looks.kt`).
+A8b: show page tabs now "Content · Cast · Related" (`DetailsTab` order/label; films: Cast · Related).
+
+## Built 2026-12-11 04:0x (b1cda0e, CI passed): F1, F2, A8 (+ R5 marked implemented by the owner) CI for 3051e8e passed.
 IMDb, TVmaze, AniList and Cinemeta can't be reached from the AI workspace: all JSON shapes untested.
 - **F2** `Metadata.suggest` (IMDb typeahead, cache, Cinemeta fallback), `search` both kinds at once (`searchKind`),
   `browse` (Cinemeta `top`/`imdbRating`/`year` catalogues, `BrowseCursor`); `SearchResult.rating/genres`.
