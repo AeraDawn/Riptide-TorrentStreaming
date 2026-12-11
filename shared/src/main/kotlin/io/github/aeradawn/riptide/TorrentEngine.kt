@@ -103,7 +103,7 @@ object TorrentEngine {
                         // P40: "Try again" (EAGAIN) is brief: removing the torrent didn't help (failed
                         // again 7 s after, all 29 peers lost). Clear the error and carry on instead.
                         val busy = "Try again" in msg || "temporarily unavailable" in msg ||
-                            runCatching { (alert as org.libtorrent4j.alerts.FileErrorAlert).error().value() == 11 }.getOrDefault(false)
+                            runCatching { (alert as org.libtorrent4j.alerts.FileErrorAlert).error().value == 11 }.getOrDefault(false)
                         if (busy) retryPartFile(h) else recoverPartFile(h)
                     }
                 }
