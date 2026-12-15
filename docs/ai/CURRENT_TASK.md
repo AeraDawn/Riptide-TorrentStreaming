@@ -1,7 +1,19 @@
 # Current task
 
-Updated 2026-12-11 04:00. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
+Updated 2026-12-15 15:5x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
+
+## Built 2026-12-15 17:2x: P45 (stall 2 s after resume)
+Owner log 12-15 15:31 (pastes wHGw2rzy3D, build 97c39a5, 4K GoT, 32 MB pieces): resume steps fine (header, index 301 ms),
+playing 8.4 s after open, then stalls (2 s play, 8 s wait, 1.7 s play). Seek piece 7921 by exact bytes (P26c) came at ~1 MB/s
+(11 MB in 11 s) while the torrent did 8 MB/s: 7922/7923 (TOP + deadlines) filled every peer's queue first (7922 had 18.8 MB
+when reached). Fix in `TorrentStream`: `setFocus` keeps kick pieces after the exact seek piece IGNORE (`heldAfterSeek`);
+`watchFocus` pumps every 0.25 s with `requestBlocks(…, count)` (up to 8 MB, `SEEK_HOLD_ASK`) and `wakeHeld(true)` once the seek piece is in from the
+play position to its end (owner's design 12-15: resume piece's bytes ahead first, then next pieces TOP up to the run-ahead
+point, then focus lifts = normal), or if it stopped growing for 4 s (`SEEK_HOLD_STUCK_MS`). `TorrentEngine.requestBlocks` takes `count`.
+Logs: "piece N from the play position first, … asleep until it's in (P45)", "wanted again after N ms (P45)". Applies to every P26c seek, not only resume.
+Never compiled before CI. Likely CI errors: `IntRange.EMPTY` in `@Volatile var`, `focusApplied?.let` array write.
+Owner to test: resume a 4K GoT mid-episode, no stall after start; seeks still fast.
 
 ## Built 2026-12-15 13:2x: P41-P44 resume stalls (+ search hint)
 P41 (owner log 12-12 05:29, pastes gQPyqsYjTl): streamed torrent's Transfers progress used wanted pieces; kick-start wants

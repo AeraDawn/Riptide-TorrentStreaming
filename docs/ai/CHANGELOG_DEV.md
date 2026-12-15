@@ -3,6 +3,8 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-15
+- Resume/seek in big pieces: only the bytes ahead in the seek piece first, then the next pieces up to the run-ahead, then
+  normal (P45): the pieces after it no longer starve it (stall 2 s after a resume).
 - Resume: header and index by their exact bytes, then only the bytes from the resume spot, then normal downloading (P44);
   the player's reopen moves the focus (P43); a spot just ahead stays wanted when the player looks back briefly (P42).
 - Transfers: the watched torrent's progress and label no longer jump as focus comes and goes (P41).

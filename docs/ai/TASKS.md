@@ -48,6 +48,7 @@ Last reviewed: 2026-12-09, Riptide-Beta at d4516ed. Older finished items: `TASKS
 | P42 | Resume stalled ~15 s: a brief read just before the resume spot moved focus and dropped the spot's piece | built, test (2026-12-15) |
 | P43 | Resume: header/index reads kept focus at the file start; resume spot waited 25 s (Android) | built, test (2026-12-15) |
 | P44 | Resume: header and index by exact blocks (not whole head pieces), then only bytes from the resume spot | built, test (2026-12-15) |
+| P45 | Resume/seek stall: pieces after the exact seek piece filled peers' queues, seek piece got 1 MB/s; now asleep until its rest is nearly in | built, test (2026-12-15) |
 | R6 | Aero bubbles: cleaner, white outlines, straight up | built, test | `AeroBubblesShader` rewritten: each column rises at its own steady speed (no wobble), ~1.5 px anti-aliased white rim, faint tinted body, sharp highlight; `uSpeed` 1. Canvas fallback (Android 12-) same idea. Rendered here (numpy port), not on a phone. |
 
 ## Anime and metadata
