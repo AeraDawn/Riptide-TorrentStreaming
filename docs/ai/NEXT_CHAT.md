@@ -25,7 +25,7 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Built 2026-12-11 04:2x: compact search page (Filters button, remembers state), tabs Content · Cast · Related, defaults dark
-Galaxy + Showcase; 04:0x (b1cda0e, CI passed): F1, F2, A8. See `CURRENT_TASK.md`. First: CI result (paste `e:` lines if it
-failed), then owner tests of these and of P39/P40, P34-P38, S9/S10; then release Riptide-Beta to main (1.8 build 129).
-Next ideas: H6 AniList sync, R3 watch profiles.
+Built 2026-12-15 13:2x: P41-P44 (resume: header/index by exact bytes, then only from the resume spot; reopen moves focus;
+Transfers progress steady) + search hint "Search". See `CURRENT_TASK.md`. First: CI result (paste `e:` lines if it failed),
+then owner's resume test log (look for "resume:" lines, start time). Still open: first piece not requested for ~5 s after
+resume (12-12 log); owner tests of F1/F2/A8, compact search, P39/P40, P34-P38, S9/S10; then release to main (1.8 build 129).

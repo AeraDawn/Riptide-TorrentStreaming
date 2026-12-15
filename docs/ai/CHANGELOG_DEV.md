@@ -2,6 +2,12 @@
 
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
+## 2026-12-15
+- Resume: header and index by their exact bytes, then only the bytes from the resume spot, then normal downloading (P44);
+  the player's reopen moves the focus (P43); a spot just ahead stays wanted when the player looks back briefly (P42).
+- Transfers: the watched torrent's progress and label no longer jump as focus comes and goes (P41).
+- Search box hint: "Search".
+
 ## 2026-12-11
 - Search page: just a search bar with a Filters button (dot when filters are set); remembers text, filters and scroll after
   opening a title; rating chips "Star rating / 6+ / 7+ / 8+". Show page tabs: Content · Cast · Related.

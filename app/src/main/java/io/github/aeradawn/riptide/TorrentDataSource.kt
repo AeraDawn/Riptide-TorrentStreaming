@@ -48,7 +48,8 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
         } else {
             virtualLength - position
         }
-        stream.seekTo(realOffset(position))
+        // One player, one source at a time: a reopen is that reader moving (P43).
+        stream.seekTo(realOffset(position), reopen = true)
         TorrentEngine.debug("SOURCE") { "open ${dataSpec.uri.lastPathSegment} at $position len=${dataSpec.length} → $bytesRemaining (virtual ${virtualLength}, patch=${patch != null})" }
         opened = System.currentTimeMillis(); readTotal = 0
 

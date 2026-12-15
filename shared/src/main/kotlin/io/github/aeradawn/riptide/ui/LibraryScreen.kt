@@ -350,7 +350,7 @@ private fun LibraryScreenContent(
                 // The search field, and a menu with "Find torrents" (searching your sites by text).
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { SearchField(query, searchFocus) { query = it } }
+                        Box(Modifier.weight(1f)) { SearchField(query, searchFocus, placeholder = "Search") { query = it } }
                         Spacer(Modifier.width(8.dp))
                         // A dot on the button when a filter is set while they're hidden.
                         val filterSet = chosenKind != "ALL" || (if (browsing) browse?.changed == true else genre != null || unwatchedOnly)
@@ -589,7 +589,8 @@ internal fun SearchField(
         Icon(Icons.Rounded.Search, null, tint = Palette.TextDim)
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text(placeholder, color = Palette.TextFaint)
+            // One line: a long hint is cut, never wrapped (typed text scrolls sideways, singleLine).
+            if (value.isEmpty()) Text(placeholder, color = Palette.TextFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
                 value = value,
                 onValueChange = onChange,

@@ -187,9 +187,19 @@ class TorrentStream(
         // lock the step can't be running, so kickIndex still set means it never will.
         if (kickIndex) {
             kickIndex = false
+            // P44: a resume still needs the header and index, but only their exact bytes, then only
+            // the bytes from the resume spot on. Whole head pieces here meant 50 MB from the start of
+            // the file (plus the 33 MB index piece) came in with the resume spot, 25 s each
+            // (owner log 12-15 04:13). Their pieces stay wanted (block requests are taken) but
+            // libtorrent's picker skips them; the player's reads ask for the blocks it needs.
             // The torrent may be gone already (part file recovery re-adds it): libtorrent throws
             // "invalid torrent handle" and that crashed the player (owner 12-10 00:43).
-            if (!released && handle.isValid) runCatching { prioritizeHead() }
+            if (!released && handle.isValid) runCatching {
+                resumeTailFrom = max(firstPiece, lastPiece - ((TAIL_BYTES / pieceLength).toInt().coerceIn(1, 4) - 1))
+                resumeStart = true
+                TorrentEngine.setExactOnly(handle, (headerRange() + (resumeTailFrom..lastPiece)).distinct().toIntArray())
+                TorrentEngine.debug("STREAM") { "resume: header ${headerRange()} and end $resumeTailFrom..$lastPiece by exact bytes only, then the resume spot" }
+            }
         }
         cuesDecided = false
         cuesPatch = null
@@ -287,9 +297,17 @@ class TorrentStream(
         )
     }.getOrDefault(emptyList())
 
-    /** Called when the player opens the stream at a position (start or seek). */
-    fun seekTo(position: Long) {
+    /**
+     * Called when the player opens the stream at a position (start or seek). [reopen]: the one
+     * reader (the phone's player) closed and opened again, so it moved: its first read for a
+     * missing piece moves the focus, it isn't a second reader. P43: resuming GoT at 71%, the player
+     * read 2 KB of header, then the index at the end, then the resume spot; the last two counted as
+     * second readers, focus stayed on the header piece and four 33 MB pieces came in together, 25 s
+     * each, while only the resume spot was needed (owner log 12-15 04:13).
+     */
+    fun seekTo(position: Long, reopen: Boolean = false) {
         lastSeekAt = System.currentTimeMillis()
+        if (reopen) { focusReadAt = 0L; jumpReadPending = true; jumpAskedAt = lastSeekAt }
         readPosition = position
         if (!inIndex(position)) playPosition = position
         TorrentEngine.debug("STREAM") { "seek to $position (piece ${pieceAt(position)}), window $windowStart..$windowEnd" }
@@ -394,6 +412,19 @@ class TorrentStream(
     /** What focus set each piece to: a piece changed since (a Download, a cancel) keeps that change. */
     private var focusApplied: Array<org.libtorrent4j.Priority>? = null
     private val focusLock = Any()
+    /** P44: resuming: reads of the header or the file's end (index) want only their exact bytes. */
+    @Volatile private var resumeStart = false
+    @Volatile private var resumeTailFrom = Int.MAX_VALUE
+    private fun headerRange() = firstPiece..pieceAt(min(length, headerBytes) - 1)
+    /** P44: [p] is the header's or the index's while a resume starts: exact bytes only, no kick-start. */
+    private fun resumeEnd(p: Int) = resumeStart && (p in headerRange() || p >= resumeTailFrom)
+    /**
+     * P42: spots kicked in the last 10 s, with when. Moving the focus keeps their missing pieces
+     * wanted: resuming GoT at 45%, the player read piece 6239 (kicked), then briefly 6232 to find a
+     * frame to start from; focus moved there and 6239 sat ignored for 13 s while playback stalled
+     * (owner log 12-12 05:29).
+     */
+    private val recentKicks = java.util.concurrent.CopyOnWriteArrayList<Pair<IntRange, Long>>()
 
     private fun setFocus(on: Boolean, around: Int): Unit = synchronized(focusLock) {
         if (on == focused || released || !handle.isValid) return
@@ -416,9 +447,28 @@ class TorrentStream(
                 // pieces, 112-234 MB, were wanted while the player needed a few MB, owner logs
                 // 12-09). The torrent can't count as finished meanwhile: some of these are missing,
                 // and focus lifts once they're in.
-                kickLast = kickEnd(around)
+                // P44: at the header or the index while resuming: just that piece, by exact bytes
+                // (they stay in the exact-only set); the first read anywhere else is the resume spot,
+                // and from there on it's the usual kick-start.
+                val atEnd = resumeEnd(around)
+                if (resumeStart && !atEnd) {
+                    resumeStart = false
+                    // Header and index pieces back to normal (asleep now, whole later), or they'd only
+                    // ever come by the player's reads and the torrent would never finish.
+                    if (seekExactPiece < 0) TorrentEngine.setExactOnly(handle, IntArray(0))
+                    TorrentEngine.debug("STREAM") { "resume: header and index done, now only the bytes from piece $around on" }
+                }
+                kickLast = if (atEnd) around else kickEnd(around)
                 val keepNear = if (kickIndex) IntRange.EMPTY else around..kickLast
-                val kept = { p: Int -> p in keepHead || p in keepTail || p in keepNear }
+                val now = System.currentTimeMillis()
+                recentKicks.removeAll { now - it.second > RECENT_KICK_MS }
+                // Only a spot just ahead of the new one (the player looked back a little for a frame to
+                // start from, then plays on into it); not the header or index it has finished with (P43).
+                val keepRecent = recentKicks.map { it.first }.filter { r ->
+                    r.first > around && (r.first - around).toLong() * pieceLength <= RECENT_KICK_AHEAD &&
+                        r.any { it !in keepNear && !handle.havePiece(it) }
+                }
+                val kept = { p: Int -> p in keepHead || p in keepTail || p in keepNear || keepRecent.any { p in it } }
                 // First and last piece too: if shared with a neighbouring file, lifting focus
                 // gives it back its priority.
                 for (p in firstPiece..lastPiece) {
@@ -442,8 +492,15 @@ class TorrentStream(
                 // P26c: in a big seek piece, only the bytes from the play position on (libtorrent's
                 // picker leaves the piece alone; Riptide asks for the bytes ahead), not the whole
                 // piece: a 50% seek needed 3.8 MB but waited for all 16 MB (owner log 12-09 10:02).
-                startSeekExact(around)
+                if (!atEnd) startSeekExact(around)
                 for (p in keepNear) if (!handle.havePiece(p) && p != seekExactPiece) handle.setPieceDeadline(p, (p - around) * 120)
+                // The spots kept from before: right after the new one.
+                keepRecent.forEach { r -> r.forEachIndexed { i, p -> if (p !in keepNear && !handle.havePiece(p)) handle.setPieceDeadline(p, 300 + i * 120) } }
+                if (!kickIndex && !atEnd) {
+                    recentKicks.add(keepNear to now)
+                    while (recentKicks.size > 3) recentKicks.removeAt(0)
+                }
+                if (keepRecent.isNotEmpty()) TorrentEngine.debug("STREAM") { "kick-start: still wanted from just before: ${keepRecent.joinToString { "${it.first}..${it.last}" }}" }
                 TorrentEngine.debug("STREAM") {
                     if (kickIndex) "kick-start: only the header and index of $fileName, the rest asleep"
                     else "kick-start: pieces $around..$kickLast (next ${kickAhead / 1048576} MB), rest of $fileName asleep"
@@ -451,6 +508,8 @@ class TorrentStream(
             } else {
                 // P26c: the rest of the seek piece fills in now (needed for its check and for seeding).
                 if (seekExactPiece >= 0) { TorrentEngine.setExactOnly(handle, IntArray(0)); seekExactPiece = -1 }
+                // P44: lifted (closed, or 90 s) before the resume spot was reached: header and index pieces back to normal.
+                if (resumeStart) { resumeStart = false; TorrentEngine.setExactOnly(handle, IntArray(0)) }
                 unfocused?.let { saved ->
                     val applied = focusApplied
                     for (p in firstPiece..lastPiece) {
@@ -685,7 +744,7 @@ class TorrentStream(
                     }
                     setFocus(true, piece)
                     // Focus may have been set at a jump before the player's exact spot was known.
-                    if (focused && piece == focusAround) startSeekExact(piece)
+                    if (focused && piece == focusAround && !resumeEnd(piece)) startSeekExact(piece)
                     if (piece != seekExactPiece) handle.setPieceDeadline(piece, 0)
                 }
                 // A paused torrent (e.g. seeding was stopped) would never deliver it.
@@ -993,6 +1052,11 @@ class TorrentStream(
     }
 
     companion object {
+        /** P42: how long a kicked spot stays wanted after the focus moves. */
+        private const val RECENT_KICK_MS = 10_000L
+        /** P42/P43: …and only when it starts at most this far ahead of the new spot. */
+        private const val RECENT_KICK_AHEAD = 256L * 1024 * 1024
+
         /** Hold back MKV seek indexes (set by the Android app, whose player can reload to use them). */
         @Volatile var hideMkvIndex = false
 

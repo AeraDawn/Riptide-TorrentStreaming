@@ -3,7 +3,30 @@
 Updated 2026-12-11 04:00. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
-## Built 2026-12-11 04:2x: F2b compact search page, A8b tab order, defaults (Galaxy, Showcase)
+## Built 2026-12-15 13:2x: P41-P44 resume stalls (+ search hint)
+P41 (owner log 12-12 05:29, pastes gQPyqsYjTl): streamed torrent's Transfers progress used wanted pieces; kick-start wants
+~16 MB, lift wants the file → 83% → 45% → 3%, Streaming/Seeding flips. `Transfers.list` now uses `wantedFiles(th)` (file
+priorities, untouched by focus) for the streamed torrent.
+P42 (same log; owner was resuming, no jump): player read 6239 (kicked), then 6232 for a start frame → focus moved, 6239
+ignored 13 s, playback stalled ~05:29:58-05:30:15. `TorrentStream.recentKicks`: spots kicked in the last 10 s
+(`RECENT_KICK_MS`, max 3) keep their missing pieces TOP when focus moves (deadline 300 ms + 120/piece); log
+"kick-start: still wanted from just before: a..b"; only spots starting 1..256 MB ahead of the new one (`RECENT_KICK_AHEAD`, P43).
+P43 (owner log 12-15 04:13, pastes V5vsSz52eg, build 7706457): resume GoT S03E05 at 71%: reads header (7290, 2 KB) → index
+(7604) → resume spot (7513); the last two were "second readers", focus stayed on 7290..7291, pieces 7290/7514/7604 all ~25 s,
+playing at +16 s then stalled 12 s. `TorrentStream.seekTo(pos, reopen)`: Android `TorrentDataSource.open` passes reopen=true
+→ first missing read after it moves the focus (jumpReadPending). Desktop/StreamServer unchanged (may have several readers).
+P44 (same log; owner: resume must still get header + index, but by exact blocks, then only bytes from the resume spot, then
+normal): `revealIndex` before the header/index step (resume, cast) ended kick mode with `prioritizeHead` (whole 50 MB head).
+Now: `resumeStart` + `setExactOnly(header ∪ last 1-4 pieces)`; in `setFocus(true)` a spot in those (`resumeEnd(p)`) keeps only
+that piece, exact bytes, no `startSeekExact`/recentKicks; first focus elsewhere = resume spot → exact set cleared, usual
+kick-start (`startSeekExact` from the spot) → lift → normal. Lift/release while `resumeStart` also clears it. Log "resume: …".
+Still open: first piece (6098) had no blocks requested for ~5 s after resume.
+BCS held 30 s while GoT started (buffer never reached 16 MB ahead): by design.
+
+## Search hint (same patch)
+`LibraryScreen` search row passes `placeholder = "Search"`; `SearchField` hint is one line (ellipsis). Typed text already scrolls (singleLine).
+
+## Built 2026-12-11 04:2x (7706457): F2b compact search page, A8b tab order, defaults (Galaxy, Showcase)
 `LibraryScreen` search row = search bar + Filters (`Icons.Rounded.Tune`, `filtersOpen`, coral dot when a filter is set) + menu.
 Filters hidden by default: library filters (kind/unwatched/sort/genres) and browse filters (`browseItems(showFilters=)`);
 browse results get a caption ("Popular · Drama"); `BrowseState.changed`. Rating chips: "Star rating" (any) then 6+ / 7+ / 8+.
