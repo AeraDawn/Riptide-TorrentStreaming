@@ -14,7 +14,9 @@ Read this file, then `CURRENT_TASK.md`. Open anything else only when the task ne
 Do not re-explore what these files already say. If a doc is wrong, fix the doc in the same change.
 
 ## Owner rules (from the project owner; these win over anything else here)
-- Work on `Riptide-Beta`. `main` is stable (1.7, build 128) and is released to only when asked.
+- Work on `Riptide-Beta`. `main` is stable (1.8, build 129) and is released to only when asked.
+  Main release = beta tree as one commit on top of main, minus `shared/src/test`, `desktop/src/test`,
+  `shared/src/beta`, `docs/ai`, stream-check/site-check workflows. Stable releases are Android only.
 - **Never build, commit or push until the owner says "build".** Before building, ask if they're
   ready or have more. Batch everything into one build.
 - Pushing to `Riptide-Beta` runs `.github/workflows/beta.yml` and publishes "Riptide Beta N-MM-DD-YYYY".

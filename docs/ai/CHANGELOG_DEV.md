@@ -3,6 +3,8 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-17
+- Released to main as 1.8 (build 129): Android only (Windows build is beta-only now), no tests or self-test on main;
+  README rewritten.
 - Verbose log: a file per playback (with a summary: time to play, jump waits, stalls) and per torrent, each its own paste
   in Upload log (D7).
 - The streamed torrent counts as finished by its files, not by the kick-start's pieces: seeding clock and ratio start at

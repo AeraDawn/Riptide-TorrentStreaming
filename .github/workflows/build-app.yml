@@ -158,9 +158,10 @@ jobs:
           files: ${{ env.FILES }}.apk
 
   # Gradle tests/lint run only for changes that can affect application or build behavior.
+  # Beta only: main ships without tests.
   test:
     needs: [meta, quick]
-    if: ${{ needs.meta.outputs.checks == 'true' }}
+    if: ${{ inputs.channel == 'beta' && needs.meta.outputs.checks == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -188,10 +189,11 @@ jobs:
           path: desktop/build/reports/tests/test
 
   # Windows app: installer (.msi) and a portable zip, with VLC bundled for playback.
+  # Beta only: stable (main) releases are Android only.
   windows:
     runs-on: windows-latest
     needs: [meta, build]
-    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.meta.outputs.windows == 'true' && needs.build.result != 'failure' }}
+    if: ${{ !cancelled() && inputs.channel == 'beta' && needs.meta.result == 'success' && needs.meta.outputs.windows == 'true' && needs.build.result != 'failure' }}
     env:
       RIPTIDE_VERSION_NAME: ${{ needs.meta.outputs.version }}
       FILES: ${{ needs.meta.outputs.files }}
@@ -287,9 +289,13 @@ jobs:
             Riptide-update-vlc.zip
             Riptide-update-runtime.zip
 
-      # Keep only the newest releases of this channel (10 stable, 5 beta), and their tags.
+  # Keep only the newest releases of this channel (10 stable, 5 beta), and their tags.
+  prune:
+    runs-on: ubuntu-latest
+    needs: [build, windows]
+    if: ${{ !cancelled() && needs.build.result != 'failure' && needs.windows.result != 'failure' }}
+    steps:
       - name: Remove old releases
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PREFIX: ${{ inputs.channel == 'beta' && 'beta-' || 'build-' }}

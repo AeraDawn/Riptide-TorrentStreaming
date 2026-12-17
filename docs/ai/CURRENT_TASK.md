@@ -3,6 +3,11 @@
 Updated 2026-12-15 15:5x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
+## Released 2026-12-17 06:2x: main = 1.8 (build 129), from beta 79b7ffe (D7 + P47 fix 1)
+`build-app.yml`: `windows` job and `test` job only when channel is beta; old-release cleanup moved to its own `prune` job.
+Main has no tests, self-test (`shared/src/beta`), test workflows or `docs/ai` (see AI_INSTRUCTIONS). README rewritten (Android only;
+Windows from beta). Stable Windows 1.7 users get no more updates. Owner self-test 06:18 of D7/P47 build: all PASS, summaries fine.
+
 ## Built 2026-12-17 06:0x: D7 (log split by playback/torrent) and P47 fix 1 (finished by files)
 Never compiled before CI. D7: `VerboseLog` `playbackStart`/`playbackEnd` (TorrentStream init/`release`), `play-N.log` +
 `torrent-<hash8>.log`, `Playback.summary()`, `sections()` in DiagnosticsScreen upload; test `PlaybackSummaryTest`.

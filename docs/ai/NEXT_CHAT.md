@@ -25,8 +25,7 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Built 2026-12-17 06:0x: D7 (verbose log split per playback and per torrent, with a playback summary) and P47 fix 1 (streamed
-torrent finished by its files: seeding clock/ratio, heartbeat progress); see `CURRENT_TASK.md`. First: CI result (paste `e:`
-lines if it failed), then owner's Upload log with verbose on: check the playback summaries. Next work, owner to pick:
+Released 2026-12-17: main = 1.8 build 129 (Android only, no tests); see `CURRENT_TASK.md`. First: CI of the main and beta pushes.
+D7 still needs a normal play + Diagnostics → Upload log check (Playback N / Torrent: pastes). Next work, owner to pick:
 W2 Windows parity fixes (list in `TASKS.md`), W3/R7 Linux build + mpv (research write-up `tasks/desktop-mpv.md`, approve first),
-P47 fix 2. Still open: owner tests of F1/F2/A8, compact search, P39/P40, P34-P38, S9/S10; then release to main (1.8 build 129).
+P47 fix 2. Still open: owner tests of F1/F2/A8, compact search, P39/P40, P34-P38, S9/S10.
