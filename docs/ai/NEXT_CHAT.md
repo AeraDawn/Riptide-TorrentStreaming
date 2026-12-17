@@ -25,7 +25,7 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Built 2026-12-17 06:5x: P48 (fork riptide.8, faster start), P49 (stutter log), torrent names in Upload log; see `CURRENT_TASK.md`.
-First: Riptide CI result (paste `e:` lines if it failed), then owner's Upload log: GoT resume start time, smoothness lines.
-Open, owner to pick: F3 torrent health in search (research, approve plan first), W2 Windows parity, W3/R7 Linux + mpv (research), P47 fix 2.
-Still open: owner tests of F1/F2/A8, compact search, P39/P40, P34-P38, S9/S10.
+Written 12-17, waiting for "build": P50-P54, P54b (subtitles), F3 health grades (+ public-only, DHT, history), fork riptide.9; see `CURRENT_TASK.md`.
+First: apply `docs/ai/wip/pending-12-17.patch` (and the fork patch to AeraDawn/Libtorrent4j-block-request) if the tree is clean; run scripts/check.sh --quick.
+Then wait for "build" (fork first, pin its maven, one Riptide commit). Then owner's logs.
+Open: W2 Windows parity, W3/R7 Linux + mpv, R8 server + web UI (research), P53 on desktop, "Find a smaller version".

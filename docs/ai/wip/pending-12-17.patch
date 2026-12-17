@@ -1,0 +1,1606 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 6c957ea..5e6db6d 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -118,7 +118,7 @@ android {
+ }
+ 
+ // Riptide's build of libtorrent4j 2.1.0-39 (see settings.gradle.kts).
+-val libtorrent4j = "2.1.0-39-riptide.8"
++val libtorrent4j = "2.1.0-39-riptide.9"
+ val media3 = "1.9.0"
+ 
+ dependencies {
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt b/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
+index ec39a19..790fa84 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/PlayerController.kt
+@@ -158,6 +158,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+ 
+     fun open(s: TorrentStream, hash: String, index: Int, forCast: Boolean = false) {
+         stream = s
++        resetSlowSwarm()
+         TestHooks.player = probe
+         subtitlesChecked = false
+         autoChecked = false
+@@ -1337,6 +1338,104 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+         return attrs.screenBrightness
+     }
+ 
++    // ---- P53: slow swarm ----
++
++    /** The swarm can't keep up with this video and you haven't chosen yet: the notice shows. */
++    var slowNotice by mutableStateOf<SlowSwarm.Verdict?>(null)
++        private set
++    /** Holding playback until enough is on disk to play to the end ("Buffer first"). */
++    var bufferingFirst by mutableStateOf<SlowSwarm.Verdict?>(null)
++        private set
++    private enum class SlowChoice { NONE, BUFFER, ANYWAY }
++    private var slowChoice = SlowChoice.NONE
++    private val slowMeter = SlowSwarm.Meter()
++    /** After a stall on a slow swarm: held (paused) since, until 30 s of video is on disk. */
++    private var stallHoldSince = 0L
++    private var stallSince = 0L
++
++    private fun resetSlowSwarm() {
++        slowNotice = null; bufferingFirst = null; slowChoice = SlowChoice.NONE
++        slowMeter.clear(); stallHoldSince = 0L; stallSince = 0L
++    }
++
++    /** Once a second, with fresh [stats]. */
++    private fun checkSlowSwarm(s: TorrentStream) {
++        val st = stats ?: return
++        if (st.complete || st.fileLength <= 0) { if (slowNotice != null || bufferingFirst != null) resetSlowSwarm(); return }
++        slowMeter.add(st.downloadRate.toLong())
++        if (!slowMeter.ready) return
++        val dur = player.duration.takeIf { it > 0 } ?: return
++        val v = SlowSwarm.assess(st.fileLength, dur, player.currentPosition, slowMeter.average, st.bufferedAheadBytes)
++        bufferingFirst?.let {
++            if (v == null || v.waitSec == 0L) {
++                bufferingFirst = null
++                TorrentEngine.note("PLAYER", "Slow swarm: enough on disk now (${st.bufferedAheadBytes / 1048576} MB ahead), playing (P53)")
++                player.play()
++            } else bufferingFirst = v
++            return
++        }
++        if (v == null) { slowNotice = null; stallHoldSince = 0L; return }
++        when (slowChoice) {
++            SlowChoice.NONE -> {
++                if (slowNotice == null) TorrentEngine.note("PLAYER", "Slow swarm: ${s.fileName} needs ${SlowSwarm.speed(v.bitrate)}, the swarm sends ${SlowSwarm.speed(v.rate)}; " +
++                    "${v.needAhead / 1048576} MB ahead would play it through (${SlowSwarm.waitText(v.waitSec)}) (P53)")
++                slowNotice = v
++            }
++            SlowChoice.ANYWAY -> holdAfterStall(v, st.bufferedAheadBytes)
++            SlowChoice.BUFFER -> {}
++        }
++    }
++
++    /**
++     * Playing anyway on a slow swarm: ExoPlayer restarts after 5 s of buffer, which a slow swarm
++     * drains again at once (stall, 5 s, stall...). After a stall of 3 s, pause until 30 s of video
++     * is on disk ahead (2 min at the most), then play: fewer, longer waits.
++     */
++    private fun holdAfterStall(v: SlowSwarm.Verdict, ahead: Long) {
++        val now = System.currentTimeMillis()
++        if (stallHoldSince > 0) {
++            if (ahead >= (v.bitrate * 30).toLong() || now - stallHoldSince > 120_000) {
++                stallHoldSince = 0L
++                TorrentEngine.note("PLAYER", "Slow swarm: ${ahead / 1048576} MB ahead after the stall, playing on (P53)")
++                player.play()
++            }
++            return
++        }
++        val stalled = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady
++        if (!stalled) { stallSince = 0L; return }
++        if (stallSince == 0L) { stallSince = now; return }
++        if (now - stallSince >= 3_000) {
++            stallSince = 0L
++            stallHoldSince = now
++            TorrentEngine.note("PLAYER", "Slow swarm: stalled, holding until 30 s of video is on disk (P53)")
++            player.pause()
++        }
++    }
++
++    /** "Buffer first": pause until enough is on disk to play to the end without stopping. */
++    fun slowBufferFirst() {
++        val v = slowNotice ?: return
++        slowChoice = SlowChoice.BUFFER
++        slowNotice = null
++        bufferingFirst = v
++        TorrentEngine.note("PLAYER", "Slow swarm: buffering first, ${v.needAhead / 1048576} MB (P53)")
++        player.pause()
++    }
++
++    /** "Play anyway": keep playing; stalls are held a little longer so they come less often. */
++    fun slowPlayAnyway() {
++        slowChoice = SlowChoice.ANYWAY
++        slowNotice = null
++        TorrentEngine.note("PLAYER", "Slow swarm: playing anyway (P53)")
++    }
++
++    /** Stop buffering first and play now (from the buffering card). */
++    fun slowStopBuffering() {
++        bufferingFirst = null
++        slowChoice = SlowChoice.ANYWAY
++        player.play()
++    }
++
+     // Last in the class on purpose: the lifecycle scope starts these loops immediately, so every
+     // property they read must already be initialised (they once ran before creditsStartMs was).
+     init {
+@@ -1367,6 +1466,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
+                     stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
+                     light = lightTracker.update(stats, durationNow().coerceAtLeast(0))
+                     pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
++                    runCatching { checkSlowSwarm(s) }
+                 }
+                 delay(1000)
+             }
+diff --git a/app/src/main/java/io/github/aeradawn/riptide/ui/PlayerUi.kt b/app/src/main/java/io/github/aeradawn/riptide/ui/PlayerUi.kt
+index fabf34e..95b6144 100644
+--- a/app/src/main/java/io/github/aeradawn/riptide/ui/PlayerUi.kt
++++ b/app/src/main/java/io/github/aeradawn/riptide/ui/PlayerUi.kt
+@@ -74,6 +74,7 @@ import androidx.media3.ui.PlayerView
+ import io.github.aeradawn.riptide.PlayerController
+ import io.github.aeradawn.riptide.cast.CastManager
+ import io.github.aeradawn.riptide.Settings
++import io.github.aeradawn.riptide.SlowSwarm
+ import io.github.aeradawn.riptide.formatDuration
+ import kotlinx.coroutines.delay
+ 
+@@ -367,6 +368,37 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
+             }
+         }
+ 
++        // P53: the swarm is slower than the video needs.
++        (c.slowNotice ?: c.bufferingFirst)?.let { v ->
++            val holding = c.bufferingFirst != null
++            Column(
++                Modifier
++                    .align(Alignment.TopCenter)
++                    .safeDrawingPadding()
++                    .padding(top = 72.dp, start = 24.dp, end = 24.dp)
++                    .widthIn(max = 520.dp)
++                    .clip(RoundedCornerShape(r(14)))
++                    .background(Palette.Dusk.copy(alpha = 0.94f))
++                    .padding(horizontal = 16.dp, vertical = 12.dp),
++            ) {
++                Text(
++                    if (holding) "Buffering first: ${SlowSwarm.waitText(v.waitSec)} left"
++                    else "This video needs ${SlowSwarm.speed(v.bitrate)}; the swarm sends ${SlowSwarm.speed(v.rate)}",
++                    color = Palette.Text, style = MaterialTheme.typography.labelLarge,
++                )
++                Text(
++                    if (holding) "Plays on its own once it can go to the end without stopping."
++                    else "It will keep stopping. Buffer first (${SlowSwarm.waitText(v.waitSec)}) to watch it straight through.",
++                    color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
++                    modifier = Modifier.padding(top = 2.dp),
++                )
++                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                    if (!holding) SlowAction("Buffer first", Palette.Mint) { c.slowBufferFirst() }
++                    SlowAction(if (holding) "Play now" else "Play anyway", Palette.Coral) { if (holding) c.slowStopBuffering() else c.slowPlayAnyway() }
++                }
++            }
++        }
++
+         if (c.introMode != "OFF" && c.inIntro(position) && !c.locked) {
+             SkipIntroButton(Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = if (showUi) 150.dp else 32.dp)) { c.skipIntro(); poke() }
+         }
+@@ -464,3 +496,17 @@ internal fun Modifier.introFade(start: Float): Modifier = this.graphicsLayer {
+     alpha = a
+     translationY = (1f - a) * 12.dp.toPx()
+ }
++
++/** P53: one action on the slow-swarm card. */
++@Composable
++private fun SlowAction(label: String, color: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
++    Text(
++        label,
++        color = color,
++        style = MaterialTheme.typography.labelLarge,
++        modifier = Modifier
++            .clip(RoundedCornerShape(r(10)))
++            .bouncyClickable(onClick = onClick)
++            .padding(horizontal = 10.dp, vertical = 6.dp),
++    )
++}
+diff --git a/desktop/build.gradle.kts b/desktop/build.gradle.kts
+index 6c63d33..a581736 100644
+--- a/desktop/build.gradle.kts
++++ b/desktop/build.gradle.kts
+@@ -80,7 +80,7 @@ tasks.test {
+ }
+ 
+ // Riptide's build of libtorrent4j 2.1.0-39 (see settings.gradle.kts).
+-val libtorrent4j = "2.1.0-39-riptide.8"
++val libtorrent4j = "2.1.0-39-riptide.9"
+ 
+ dependencies {
+     // Community torrent-site definitions (YAML) and the HTML they're read with.
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt
+index a32481b..846cbed 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/Settings.kt
+@@ -315,6 +315,9 @@ data class AppSettings(
+         // more candidate peers, let a new torrent open more connections at once, accept peers on
+         // low ports (a few clients use them), and unchoke more peers so more trade with us.
+         sp.setInteger(settings_pack.int_types.connection_speed.swigValue(), 100)
++        // P54: a raced peer (uTP cut, TCP tried) has 2 fails already; libtorrent's default of 3 then
++        // dropped it at its next miss, before it could be tried over uTP again (Arcane, owner log 12-17 09:14).
++        sp.setInteger(settings_pack.int_types.max_failcount.swigValue(), 5)
+         sp.setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 7)
+         sp.setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 6000)
+         sp.setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 80)
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/SlowSwarm.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/SlowSwarm.kt
+new file mode 100644
+index 0000000..e28b708
+--- /dev/null
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/SlowSwarm.kt
+@@ -0,0 +1,75 @@
++package io.github.aeradawn.riptide
++
++import kotlin.math.max
++
++/**
++ * P53: a video whose bitrate is higher than what its swarm sends. Playing it as usual stalls
++ * again and again (Arcane remux: needs ~12 MB/s, the swarm gave 1-3 MB/s; owner log 12-17).
++ * Instead: notice it from the measured speed, say so, and offer to buffer first on disk (the
++ * torrent keeps downloading ahead while paused) until there is enough to play through to the end
++ * without stopping, or to play anyway. After a stall it holds on longer, not 5 s at a time.
++ */
++object SlowSwarm {
++    data class Verdict(
++        /** What the video needs, bytes a second (its size over its length). */
++        val bitrate: Double,
++        /** What the swarm sends, bytes a second (average of the last [Meter] samples). */
++        val rate: Double,
++        /** Bytes that must be on disk ahead of the player to play to the end without stopping. */
++        val needAhead: Long,
++        /** About how long from now until that much is there. -1: not at this speed (nothing coming in). */
++        val waitSec: Long,
++    ) {
++        /** Share of the bitrate the swarm keeps up with (0..1+). */
++        val keepsUp: Double get() = if (bitrate <= 0) 1.0 else rate / bitrate
++    }
++
++    /**
++     * Null while the swarm keeps up (with a 10% margin) or not enough is known. Otherwise how much
++     * to buffer: the shortfall over the rest of the video, plus 10% for the speed wandering.
++     */
++    fun assess(fileBytes: Long, durationMs: Long, positionMs: Long, rate: Double, aheadBytes: Long): Verdict? {
++        if (fileBytes <= 0 || durationMs < 60_000 || rate < 0) return null
++        val bitrate = fileBytes * 1000.0 / durationMs
++        if (rate >= bitrate * 0.9) return null
++        val restSec = max(0L, durationMs - positionMs) / 1000.0
++        val needAhead = ((bitrate - rate) * restSec * 1.1).toLong().coerceAtMost(fileBytes)
++        val missing = needAhead - aheadBytes
++        val wait = when {
++            missing <= 0 -> 0L
++            rate < 1024 -> -1L
++            else -> (missing / rate).toLong()
++        }
++        return Verdict(bitrate, rate, needAhead, wait)
++    }
++
++    /**
++     * Download speed over the last [size] seconds (one [add] a second). Samples while the player
++     * isn't reading from the torrent (paused with a full buffer) still count: the swarm's speed is
++     * what matters, not what the player took.
++     */
++    class Meter(private val size: Int = 20) {
++        private val samples = ArrayDeque<Long>()
++        fun add(bytesPerSecond: Long) {
++            samples.addLast(bytesPerSecond.coerceAtLeast(0))
++            while (samples.size > size) samples.removeFirst()
++        }
++        fun clear() = samples.clear()
++        /** Enough samples to judge the swarm: [size] seconds' worth. */
++        val ready: Boolean get() = samples.size >= size
++        val average: Double get() = if (samples.isEmpty()) 0.0 else samples.sum().toDouble() / samples.size
++    }
++
++    /** "12.4 MB/s" or "640 KB/s". */
++    fun speed(bytesPerSecond: Double): String =
++        if (bytesPerSecond >= 1024 * 1024) "%.1f MB/s".format(java.util.Locale.US, bytesPerSecond / (1024 * 1024))
++        else "${(bytesPerSecond / 1024).toInt()} KB/s"
++
++    /** "about 4 min", "about 1 h 20 min". */
++    fun waitText(sec: Long): String = when {
++        sec < 0 -> "a long time at this speed"
++        sec < 60 -> "under a minute"
++        sec < 3600 -> "about ${(sec + 59) / 60} min"
++        else -> "about ${sec / 3600} h ${(sec % 3600) / 60} min"
++    }
++}
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/StreamHistory.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/StreamHistory.kt
+new file mode 100644
+index 0000000..f82532d
+--- /dev/null
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/StreamHistory.kt
+@@ -0,0 +1,93 @@
++package io.github.aeradawn.riptide
++
++import org.json.JSONObject
++
++/**
++ * F3: how fast torrents actually streamed for you, kept for search health. While a video plays,
++ * the torrent's download speed is sampled every 5 s; at the end of a play its best 5 s goes into a
++ * running average for that torrent and for its release group ("FraMeSToR", "t3nzin"…). Search then
++ * trusts what a torrent (or its group's releases) really gave over a guess from seeder counts.
++ * Only speeds are kept, by info-hash and group name; nothing about what you watched.
++ */
++object StreamHistory {
++    data class Speed(val bytesPerSecond: Long, val plays: Int)
++
++    private val prefs by lazy { Prefs("stream_history") }
++    private val lock = Any()
++    private var torrents: JSONObject? = null
++    private var groups: JSONObject? = null
++
++    private var playing: String? = null
++    private var playingGroup: String? = null
++    private var peak = 0L
++
++    private fun load() {
++        if (torrents != null) return
++        torrents = runCatching { JSONObject(prefs.getString("torrents", null) ?: "{}") }.getOrDefault(JSONObject())
++        groups = runCatching { JSONObject(prefs.getString("groups", null) ?: "{}") }.getOrDefault(JSONObject())
++    }
++
++    /** A 5 s sample while [hash] (named [name]) streams. A different torrent ends the last one's play. */
++    fun sample(hash: String, name: String, bytesPerSecond: Long) = synchronized(lock) {
++        if (hash != playing) { commitLocked(); playing = hash; playingGroup = releaseGroup(name); peak = 0 }
++        if (bytesPerSecond > peak) peak = bytesPerSecond
++    }
++
++    /** Nothing streams now: the last play counts. */
++    fun ended() = synchronized(lock) { commitLocked(); playing = null }
++
++    private fun commitLocked() {
++        val h = playing ?: return
++        if (peak < 16 * 1024) return
++        runCatching {
++            load()
++            add(torrents!!, h, peak)
++            playingGroup?.let { add(groups!!, it, peak) }
++            trim(torrents!!, 500); trim(groups!!, 300)
++            prefs.edit().putString("torrents", torrents.toString()).putString("groups", groups.toString()).apply()
++        }
++        peak = 0
++    }
++
++    private fun add(o: JSONObject, key: String, speed: Long) {
++        val old = o.optJSONObject(key)
++        val n = old?.optInt("n") ?: 0
++        val avg = old?.optLong("b") ?: speed
++        // Recent plays count more (a swarm changes): 60/40 once there's history.
++        val b = if (n == 0) speed else (avg * 0.6 + speed * 0.4).toLong()
++        o.put(key, JSONObject().put("b", b).put("n", n + 1).put("t", System.currentTimeMillis()))
++    }
++
++    private fun trim(o: JSONObject, max: Int) {
++        if (o.length() <= max) return
++        val keys = o.keys().asSequence().toList().sortedBy { o.optJSONObject(it)?.optLong("t") ?: 0 }
++        keys.take(o.length() - max).forEach { o.remove(it) }
++    }
++
++    fun forTorrent(hash: String): Speed? = synchronized(lock) {
++        runCatching { load(); torrents!!.optJSONObject(hash.lowercase())?.let { Speed(it.optLong("b"), it.optInt("n")) } }.getOrNull()
++    }
++
++    fun forGroup(group: String?): Speed? = synchronized(lock) {
++        if (group.isNullOrBlank()) return null
++        runCatching { load(); groups!!.optJSONObject(group.lowercase())?.let { Speed(it.optLong("b"), it.optInt("n")) } }.getOrNull()
++    }
++
++    /** Words after a dash that aren't groups ("WEB-DL", "Blu-Ray", "DTS-HD"…). */
++    private val notGroups = setOf("dl", "rip", "ray", "hd", "ma", "x", "hdr", "dv", "sdr", "web", "avc", "hevc", "x264", "x265", "aac", "atmos", "remux", "uhd", "proper", "repack")
++    private val trailingGroup = Regex("""-([A-Za-z0-9][A-Za-z0-9_.]{1,23})(?:\.[A-Za-z0-9]{2,4})?\s*$""")
++    private val leadingTag = Regex("""^\s*\[([^\]]{2,30})]""")
++    private val parenGroup = Regex("""\s([A-Za-z0-9][A-Za-z0-9_-]{1,23})\)(?:\.[A-Za-z0-9]{2,4})?\s*$""")
++
++    /**
++     * The release group of a torrent or file name, lowercase: "...HEVC-d3g.mkv" → "d3g",
++     * "[SubsPlease] Show - 01" → "subsplease", "(1080p NF WEB-DL x265 t3nzin).mkv" → "t3nzin". Null if none.
++     */
++    fun releaseGroup(name: String): String? {
++        val n = name.trim()
++        leadingTag.find(n)?.groupValues?.get(1)?.trim()?.takeIf { !it.matches(Regex("""(?i)\d{3,4}p|hevc|x26[45]|.*\d{4}.*""")) }?.let { return it.lowercase() }
++        trailingGroup.find(n)?.groupValues?.get(1)?.lowercase()?.takeIf { it !in notGroups }?.let { return it }
++        parenGroup.find(n)?.groupValues?.get(1)?.let { return it.lowercase() }
++        return null
++    }
++}
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/SubtitlePicks.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/SubtitlePicks.kt
+index 0d06916..4a376c1 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/SubtitlePicks.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/SubtitlePicks.kt
+@@ -65,6 +65,10 @@ object SubtitlePicks {
+     fun match(pick: Pick, tracks: List<Track>): Int? {
+         if (pick.off) return null
+         fun same(a: String?, b: String?) = a.orEmpty().equals(b.orEmpty(), ignoreCase = true)
++        // Its own place first when that track still fits: a file can carry two tracks of the same
++        // name and language (Arcane: two "English"). Matching by name, picking the second one came
++        // back as the first, and the player put the first back every 0.2 s (owner log 12-17 09:17).
++        if (pick.ordinal in tracks.indices && same(tracks[pick.ordinal].label, pick.label) && same(tracks[pick.ordinal].language, pick.language)) return pick.ordinal
+         tracks.indexOfFirst { pick.label != null && same(it.label, pick.label) && same(it.language, pick.language) }.takeIf { it >= 0 }?.let { return it }
+         tracks.indexOfFirst { pick.label != null && same(it.label, pick.label) }.takeIf { it >= 0 }?.let { return it }
+         if (pick.ordinal in tracks.indices && same(tracks[pick.ordinal].language, pick.language)) return pick.ordinal
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentEngine.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentEngine.kt
+index 470f3f1..e9cb27b 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentEngine.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentEngine.kt
+@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
++import kotlinx.coroutines.async
++import kotlinx.coroutines.awaitAll
+ import org.libtorrent4j.AlertListener
+ import org.libtorrent4j.AnnounceEntry
+ import org.libtorrent4j.LibTorrent
+@@ -315,6 +317,14 @@ object TorrentEngine {
+                     // At 1 minute (a first launch has no saved table yet), then every 5 minutes.
+                     if (beats == 12 || beats % 60 == 0) runCatching { saveDhtState() }
+                     if (beats % 12 == 0) runCatching { dropUnusedPrefetches() }
++                    runCatching { trimForStorage() }.onFailure { debug("STORAGE") { "window failed: $it" } }
++                    // F3: how fast what plays really streams, for search health.
++                    runCatching {
++                        val cs = currentStream?.takeIf { !it.isReleased }
++                        val th = cs?.let { managed[it.infoHash]?.takeIf { h -> h.isValid } }
++                        if (cs == null || th == null) StreamHistory.ended()
++                        else StreamHistory.sample(cs.infoHash, th.torrentFile()?.name() ?: cs.fileName, th.status().downloadPayloadRate().toLong())
++                    }
+                 }
+                 if (!verbose || !started.get()) continue
+                 runCatching {
+@@ -404,6 +414,27 @@ object TorrentEngine {
+     }
+     private val privateByHash = ConcurrentHashMap<String, Boolean>()
+ 
++    /** F3: a torrent Riptide already has (in the session or the library) that's private. */
++    fun knownPrivate(hash: String): Boolean =
++        isPrivateHash(hash) || runCatching { TorrentStore.load(hash)?.let { isPrivate(it) } }.getOrNull() == true
++
++    /**
++     * F3: how many peers the DHT knows for each of [hashes] (public torrents only: the caller,
++     * [io.github.aeradawn.riptide.search.TorrentHealth.check], never passes a private one), within
++     * [timeoutSec]. Lookups run side by side; one that fails or finds nothing is left out.
++     */
++    suspend fun dhtPeerCounts(hashes: List<String>, timeoutSec: Int): Map<String, Int> = withContext(Dispatchers.IO) {
++        if (!started.get() || !Settings.current.dhtOn || hashes.isEmpty()) return@withContext emptyMap()
++        if (!runCatching { session.isDhtRunning }.getOrDefault(false)) return@withContext emptyMap()
++        kotlinx.coroutines.coroutineScope {
++            hashes.map { h ->
++                async {
++                    h to runCatching { session.dhtGetPeers(org.libtorrent4j.Sha1Hash(h), timeoutSec)?.map { it.toString() }?.toSet()?.size ?: 0 }.getOrDefault(0)
++                }
++            }.awaitAll()
++        }.filter { it.second > 0 }.toMap()
++    }
++
+     /** T2: where a torrent comes from, for Transfers: its first tracker's host (or "DHT / magnet"). */
+     fun sourceOf(hash: String): String {
+         val url = trackersByHash[hash].orEmpty().firstOrNull()
+@@ -608,14 +639,15 @@ object TorrentEngine {
+             }
+             val limit = Settings.current.storageLimitBytes
+             val fileSize = ti.files().fileSize(fileIndex)
+-            if (limit > 0 && fileSize > limit) {
+-                throw IOException(
+-                    "This video is ${formatBytes(fileSize)}, bigger than your ${formatBytes(limit)} " +
+-                        "storage limit. Raise the limit in Settings → Storage."
+-                )
+-            }
++            // P52: a video bigger than the limit plays anyway: as much as fits is kept, and the
++            // storage window frees what's far behind (or far from a seek) as playback moves on.
++            if (limit > 0 && fileSize > limit && windowAvailable)
++                log("APP", "${ti.files().fileName(fileIndex)} is ${formatBytes(fileSize)}, over the ${formatBytes(limit)} storage limit: streaming it with a rolling window")
++            else if (limit > 0 && fileSize > limit) throw IOException(
++                "This video is ${formatBytes(fileSize)}, bigger than your ${formatBytes(limit)} storage limit. Raise the limit in Settings → Storage."
++            )
+             // Make room for this file by clearing the least recently watched downloads.
+-            enforceStorageLimit(keepHash = hash, reserveBytes = fileSize)
++            enforceStorageLimit(keepHash = hash, reserveBytes = if (limit > 0) minOf(fileSize, limit) else fileSize)
+ 
+             TorrentStore.remember(t, fileIndex)
+             TorrentStore.setLastFile(hash, fileIndex)
+@@ -728,17 +760,23 @@ object TorrentEngine {
+     @Volatile private var warmed: String? = null
+ 
+     /**
+-     * A title's page opened: get the episode you're most likely to play moving before you press
+-     * play. The torrent is loaded and connects to its peers (remembered fast ones first), and the
+-     * start of the file (what the player reads first) and its last piece come in at top priority.
+-     * Pressing play then finds the swarm already running instead of starting it (a test start
+-     * spent 14 of its 22 s getting the first piece from a swarm that had just been woken).
+-     * Nothing happens while another video plays, off Wi-Fi when that's paused, or if the file
+-     * is already here.
++     * A title's page or the home screen's Continue watching opened: get the episode you're most
++     * likely to play moving before you press play. The torrent is loaded and connects to its peers
++     * (remembered fast ones first, uTP attempts raced to TCP), and what the player reads first
++     * comes in. Pressing play then finds the swarm already running (a test start spent 14 of its
++     * 22 s getting the first piece from a swarm that had just been woken; P51, owner log 12-17
++     * 08:40: 0 peers 1.4 s in, 67 uTP connects timed out, 8.9 s to play a resume).
++     *
++     * P51: with Riptide's block requests, only exact bytes: the file's first and last 2 MB (header,
++     * MKV index, an MP4 index at the end) and, for a resume at [positionMs] of [durationMs], 6 MB
++     * around its likely byte. Their pieces are wanted but left to those requests only (exact-only),
++     * so peers stay interested without whole 16-32 MB pieces coming in. Undone after
++     * [WARM_HOLD_MS] if the episode wasn't played. Without them, the whole first and last pieces.
++     * Nothing happens while another video plays, off Wi-Fi when that's paused, or if the file is
++     * already here.
+      */
+-    fun warmUp(hash: String, fileIndex: Int) {
+-        // A few MB to tens of MB per title page (pieces can be 16 MB): only on Wi-Fi or another
+-        // unmetered network.
++    fun warmUp(hash: String, fileIndex: Int, positionMs: Long = 0, durationMs: Long = 0) {
++        // A few MB (whole pieces: up to tens of MB) per title: only on Wi-Fi or another unmetered network.
+         if (!Settings.current.warmUp || Settings.current.pureStream || networkPaused || !onUnmeteredNetwork()) return
+         val key = "$hash:$fileIndex"
+         if (warmed == key || currentStream != null) return
+@@ -761,17 +799,53 @@ object TorrentEngine {
+                 val pl = ti.pieceLength().toLong()
+                 val off = fs.fileOffset(fileIndex)
+                 val size = fs.fileSize(fileIndex)
+-                val first = (off / pl).toInt()
+-                val headEnd = ((off + minOf(size, 2L * 1024 * 1024) - 1) / pl).toInt()
+-                val last = ((off + size - 1) / pl).toInt()
+-                var n = 0
+-                for (p in ((first..headEnd) + last).distinct()) if (!th.havePiece(p)) {
+-                    runCatching { th.piecePriority(p, Priority.TOP_PRIORITY) }; n++
++                if (size <= 0) return@launch
++                val exact = canRequestBlocks && exactOnlyOk
++                // Byte ranges of the torrent (not the file) the player will read first.
++                val mb = 1024L * 1024
++                val ranges = mutableListOf(off until off + minOf(size, 2 * mb), off + size - minOf(size, 2 * mb) until off + size)
++                if (exact && positionMs > 0 && durationMs > positionMs) {
++                    // Bitrate varies, so a guess: the player starts at a keyframe a little before.
++                    val at = off + (size.toDouble() * positionMs / durationMs).toLong()
++                    ranges += maxOf(off, at - 2 * mb) until minOf(off + size, at + 4 * mb)
+                 }
+-                if (n == 0) return@launch
++                val pieces = if (exact) ranges.flatMap { r -> ((r.first / pl).toInt()..((r.last) / pl).toInt()).toList() }.distinct()
++                    else listOf((off / pl).toInt(), ((off + size - 1) / pl).toInt()).distinct()
++                val missing = pieces.filter { !th.havePiece(it) }
++                if (missing.isEmpty()) return@launch
++                val before = runCatching { th.piecePriorities() }.getOrNull()
++                for (p in missing) runCatching { th.piecePriority(p, Priority.TOP_PRIORITY) }
++                if (exact) setExactOnly(th, missing.toIntArray())
+                 runCatching { th.resume() }
+                 connectRemembered(th, hash)
+-                log("STREAM", "Warming up ${fs.fileName(fileIndex)}: connecting to peers and fetching its first ${n} piece${if (n == 1) "" else "s"}")
++                log("STREAM", "Warming up ${fs.fileName(fileIndex)}: connecting to peers and fetching " +
++                    if (exact) "its first and last 2 MB${if (ranges.size > 2) " and 6 MB at the resume spot" else ""} (exact bytes)"
++                    else "its first ${missing.size} piece${if (missing.size == 1) "" else "s"}")
++                if (!exact) return@launch
++                // Peers arrive over the first seconds: keep racing uTP attempts to TCP and asking
++                // for the bytes (asks with no peers yet go nowhere), until played or done.
++                val t0 = System.currentTimeMillis()
++                while (System.currentTimeMillis() - t0 < WARM_ASK_MS && currentStream == null && th.isValid) {
++                    raceTcp(th)
++                    // In read order, each block to the peer due soonest; blocks already on order are skipped.
++                    for (r in ranges) {
++                        val p = (r.first / pl).toInt()
++                        val block = ((r.first - p * pl) / (16 * 1024)).toInt()
++                        requestBlocks(th, p, block, ((r.last + 1 - r.first + 16 * 1024 - 1) / (16 * 1024)).toInt(), 64)
++                    }
++                    delay(1000)
++                }
++                // Not played: back to how it was, so the torrent doesn't keep these pieces wanted.
++                // Played (even if closed again since): the stream has set its own priorities.
++                while (System.currentTimeMillis() - t0 < WARM_HOLD_MS) {
++                    if (currentStream?.infoHash == hash) return@launch
++                    delay(2000)
++                }
++                if (currentStream?.infoHash == hash || !th.isValid || warmed != key) return@launch
++                setExactOnly(th, IntArray(0))
++                if (before != null) for (p in missing) if (p < before.size) runCatching { th.piecePriority(p, before[p]) }
++                warmed = null
++                debug("STREAM") { "warm-up of ${hash.take(8)} undone (not played)" }
+             }.onFailure { log("STREAM", "Couldn't warm up ${hash.take(8)}: ${it.message}") }
+         }
+     }
+@@ -1385,7 +1459,16 @@ object TorrentEngine {
+         if (now - (raceSince[key] ?: now) > RACE_GIVE_UP_MS &&
+             runCatching { handle.status().numPeers() }.getOrDefault(1) == 0) {
+             raceOff.add(key)
+-            log("STREAM", "No peers for ${key.take(8)} with TCP racing: uTP left alone for this wait")
++            // P54: and peers already raced go back to uTP (they stayed TCP-only for the whole wait).
++            try {
++                org.libtorrent4j.swig.RiptideExtra.raceTcp(session.swig(), handle.swig(), -1)
++            } catch (e: Throwable) {
++                debug("STREAM") { "TCP race end failed: $e" }
++            }
++            runCatching { handle.forceReannounce() }
++            // DHT only for public torrents with DHT on (never for a private one).
++            if (Settings.current.dhtOn && !isPrivateHash(key)) runCatching { handle.javaClass.methods.firstOrNull { it.name == "forceDHTAnnounce" && it.parameterCount == 0 }?.invoke(handle) }
++            log("STREAM", "No peers for ${key.take(8)} with TCP racing: uTP left alone for this wait, raced peers back on uTP, trackers asked again")
+             return
+         }
+         try {
+@@ -1460,6 +1543,13 @@ object TorrentEngine {
+      */
+     private const val TCP_RACE_AFTER_MS = 2_000
+     private const val RACE_GIVE_UP_MS = 6_000L
++    /** P52: storage window: never freed within this far behind / ahead of playback, nor kept smaller than WINDOW_MIN. */
++    private const val WINDOW_BACK = 64L * 1024 * 1024
++    private const val WINDOW_AHEAD = 256L * 1024 * 1024
++    private const val WINDOW_MIN = 512L * 1024 * 1024
++    /** P51: warm-up keeps asking for its bytes this long, and undoes itself after this if not played. */
++    private const val WARM_ASK_MS = 20_000L
++    private const val WARM_HOLD_MS = 120_000L
+ 
+     /** When each torrent was last re-announced because it had no peers while the player waited. */
+     private val lonelyAnnounce = ConcurrentHashMap<String, Long>()
+@@ -1803,6 +1893,71 @@ object TorrentEngine {
+         }
+     }
+ 
++    @Volatile private var forgetOk = true
++    /** P52: the storage window needs riptide.9 (forgetPieces) and Riptide's block requests. */
++    private val windowAvailable get() = forgetOk && canRequestBlocks
++    /** P52: whether the window has stopped background downloading beyond the read-ahead. */
++    @Volatile private var windowCapped = false
++
++    /**
++     * P52, owner 12-17: with a storage limit, the playing video keeps at most what fits. Every 5 s:
++     * this torrent's share is the limit minus what everything else takes (your downloads included);
++     * over it, pieces are freed (riptide.9 forgetPieces, then a hole in the file) until it's 10%
++     * under: first those farthest behind playback from the start of the file, then those farthest
++     * ahead from the end. Never the header, the index, [WINDOW_BACK] behind or [WINDOW_AHEAD] ahead
++     * of playback, or your downloads. Near the limit, background downloading stops past the
++     * read-ahead (so it doesn't fill up and free again). A seek into a freed part is a normal seek:
++     * kick-start fetches it again.
++     */
++    private fun trimForStorage() {
++        val limit = Settings.current.storageLimitBytes
++        val s = currentStream
++        if (limit <= 0 || s == null || s.isReleased || !windowAvailable) { windowCapped = false; return }
++        if (DownloadPins.isPinned(s.infoHash, s.fileIndex)) return
++        val th = managed[s.infoHash]?.takeIf { it.isValid } ?: return
++        val ti = th.torrentFile() ?: return
++        val others = diskUsage().filterKeys { it != s.infoHash }.values.sum()
++        val budget = maxOf(limit - others, WINDOW_MIN)
++        val pl = ti.pieceLength().toLong()
++        val w = s.windowInfo(WINDOW_BACK, WINDOW_AHEAD)
++        val had = w.pieces.filter { th.havePiece(it) }
++        val mine = (had.size + w.keep.count { it !in w.pieces && th.havePiece(it) }) * pl
++        // Near the limit: nothing more in the background past the read-ahead.
++        val capNow = mine >= budget * 0.9
++        if (capNow) {
++            val prios = th.piecePriorities()
++            var changed = false
++            // Behind too: the stream's own background priorities would otherwise fetch freed parts again.
++            for (p in w.pieces) if (p !in w.keep && !th.havePiece(p) && prios[p] != Priority.IGNORE) { prios[p] = Priority.IGNORE; changed = true }
++            if (changed) th.prioritizePieces(prios)
++            if (!windowCapped) log("STORAGE", "Storage limit: ${s.fileName} keeps ${formatBytes(budget)}; no more in the background past the read-ahead")
++        }
++        windowCapped = capNow
++        if (mine <= budget) return
++        // Behind playback from the start of the file, then ahead of it from the end.
++        val order = had.filter { it !in w.keep && it < w.playPiece }.sorted() + had.filter { it !in w.keep && it > w.playPiece }.sortedDescending()
++        val drop = mutableListOf<Int>()
++        var left = mine
++        for (p in order) { if (left <= budget * 0.9) break; drop += p; left -= pl }
++        if (drop.isEmpty()) return
++        try {
++            org.libtorrent4j.swig.RiptideExtra.forgetPieces(session.swig(), th.swig(), drop.toIntArray())
++        } catch (e: UnsatisfiedLinkError) { forgetOk = false; return }
++        // Not fetched again unless playback goes there (a seek's kick-start wants them again).
++        val prios = th.piecePriorities()
++        for (p in drop) prios[p] = Priority.IGNORE
++        th.prioritizePieces(prios)
++        var holes = 0
++        val path = s.file.absolutePath
++        for (p in drop) {
++            val r = s.pieceFileRange(p)
++            if (!r.isEmpty() && runCatching { org.libtorrent4j.swig.RiptideExtra.punchHole(path, r.first, r.last - r.first + 1) }.getOrDefault(false)) holes++
++        }
++        log("STORAGE", "Storage limit: freed ${drop.size} piece${if (drop.size == 1) "" else "s"} (${formatBytes(drop.size * pl)}) of ${s.fileName}" +
++            " (${drop.count { it < w.playPiece }} behind, ${drop.count { it > w.playPiece }} ahead of playback)" +
++            if (holes < drop.size) "; ${drop.size - holes} couldn't be given back to the file system" else "")
++    }
++
+     /**
+      * T4: remove one of your downloads: it's no longer kept, stops downloading and its file is
+      * deleted. Other downloads (and the cache) of the same torrent stay.
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStream.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStream.kt
+index 88e050d..7d5dd6e 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStream.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/TorrentStream.kt
+@@ -427,6 +427,14 @@ class TorrentStream(
+         runCatching {
+             val prios = handle.piecePriorities()
+             if (on) {
++                // P54: needed again right after it was lifted, on the same piece: keep it this time
++                // until that piece is really in (see watchFocus).
++                val nowMs = System.currentTimeMillis()
++                stickyFocus = around == liftedAround && nowMs - liftedAt < 3_000
++                if (stickyFocus && !stickyLogged) {
++                    stickyLogged = true
++                    TorrentEngine.log("STREAM", "Focus on piece $around was lifted and needed again at once: kept until it's in (P54)")
++                }
+                 unfocused = prios.copyOf()
+                 // Kick-start (P19): wanted is only what the player needs next. Whole head pieces
+                 // only when blocks can't be read early (then the header needs its whole piece).
+@@ -495,6 +503,7 @@ class TorrentStream(
+                 // piece: a 50% seek needed 3.8 MB but waited for all 16 MB (owner log 12-09 10:02).
+                 if (!atEnd) startSeekExact(around)
+                 heldAfterSeek = hold
++                heldCrossed = -1
+                 heldSince = now
+                 heldReadyTo = 0L
+                 heldGrewAt = now
+@@ -526,6 +535,7 @@ class TorrentStream(
+                 focusSpots.clear()
+                 focused = false
+                 TorrentEngine.boostConnections(handle, false)
++                liftedAround = focusAround; liftedAt = System.currentTimeMillis(); stickyFocus = false
+                 TorrentEngine.debug("STREAM") { "focus lifted; $fileName downloads in the background again" }
+             }
+         }.onFailure { TorrentEngine.debug("STREAM") { "focus change failed: $it" } }
+@@ -533,6 +543,15 @@ class TorrentStream(
+     }
+ 
+     @Volatile private var focusAround = 0
++    /**
++     * P54: focus lifted and set again on the same piece every ~1 s for 16 s while the player read
++     * the index at the end of an MKV whose index place wasn't known (Arcane, owner log 12-17 09:15):
++     * each time the asks started over. [stickyFocus] keeps it until the piece is in.
++     */
++    @Volatile private var liftedAround = -1
++    @Volatile private var liftedAt = 0L
++    @Volatile private var stickyFocus = false
++    @Volatile private var stickyLogged = false
+     /**
+      * P29: where the focused reader is. With two readers (cast + converter) [playPosition] follows
+      * whichever read last, so the other spot looked covered and focus flipped every 0.2 s (owner log 12-09 12:13).
+@@ -552,6 +571,30 @@ class TorrentStream(
+     /** P45: kick-start pieces after the exact seek piece, asleep until its rest is nearly in. */
+     @Volatile private var heldAfterSeek = IntRange.EMPTY
+     @Volatile private var heldSince = 0L
++    /** P50: the held piece after the seek piece already opened to exact asks, or -1. */
++    @Volatile private var heldCrossed = -1
++
++    /**
++     * P50: with less than [KICK_ASK] of the seek piece [sp] left ahead of [at], the next (held)
++     * piece is wanted but left to Riptide's exact asks, like the seek piece: the pump's asks then
++     * run on into it in read order, while libtorrent still doesn't fill peers' queues with it.
++     */
++    private fun crossIntoHeld(sp: Int, at: Long): Unit = synchronized(focusLock) {
++        val next = sp + 1
++        if (heldCrossed == next || next !in heldAfterSeek || released || !handle.isValid) return
++        val pieceEnd = (sp + 1L) * pieceLength - fileOffset
++        if (pieceEnd - at >= KICK_ASK) return
++        heldCrossed = next
++        runCatching {
++            if (handle.havePiece(next)) return@runCatching
++            TorrentEngine.setExactOnly(handle, intArrayOf(sp, next))
++            handle.piecePriority(next, org.libtorrent4j.Priority.TOP_PRIORITY)
++            focusApplied?.let { if (next < it.size) it[next] = org.libtorrent4j.Priority.TOP_PRIORITY }
++            TorrentEngine.debug("STREAM") { "kick-start: ${(pieceEnd - at) / 1048576} MB of piece $sp left, piece $next's bytes asked for in order too (P50)" }
++        }
++        Unit
++    }
++
+     /** P45: how far the seek piece is readable from the play position, and when that last grew. */
+     @Volatile private var heldReadyTo = 0L
+     @Volatile private var heldGrewAt = 0L
+@@ -695,7 +738,8 @@ class TorrentStream(
+                     // P30: not while a reader waits inside the focus, nor in its first second: during a cast
+                     // focus lifted and came back every 0.2 s on the same piece (owner log 12-09 15:21).
+                     val waiting = waitingInFocus.get() > 0 || now - since < 1_000
+-                    (!waiting && !kickIndex && kickCovered(focusPos)) || (!waiting && handle.status().isFinished) || now - since > 90_000
++                    val covered = kickCovered(focusPos) && (!stickyFocus || handle.havePiece(focusAround))
++                    (!waiting && !kickIndex && covered) || (!waiting && handle.status().isFinished) || now - since > 90_000
+                 }.getOrDefault(true)
+                 if (done) { setFocus(false, focusAround); break }
+                 // Keep asking for the first missing block ahead, so the 16 MB fills in order
+@@ -710,9 +754,13 @@ class TorrentStream(
+                     if (at < length) {
+                         val p = pieceAt(at)
+                         val block = ((fileOffset + at - p.toLong() * pieceLength) / (16 * 1024)).toInt()
+-                        // Spread over the peers by speed; while the rest sleeps, only to the seek piece's end.
+-                        val upTo = if (holding && p == seekExactPiece) min(length, (p + 1L) * pieceLength - fileOffset) else length
+-                        val blocks = ((min(upTo - at, KICK_ASK) + 16 * 1024 - 1) / (16 * 1024)).toInt()
++                        // Spread over the peers by speed, in read order, 8 MB ahead. P50: also past the seek
++                        // piece's end while the next pieces sleep (exact bytes work on sleeping pieces).
++                        // Stopping at its end, a 4K resume read up to the end of a 32 MB piece just as it
++                        // came in, and only then was the next one asked for: 3.9 s stall (owner log
++                        // 12-17 08:40). Whole pieces still wake only as P45 says.
++                        val blocks = ((min(length - at, KICK_ASK) + 16 * 1024 - 1) / (16 * 1024)).toInt()
++                        if (holding && p == seekExactPiece) crossIntoHeld(p, at)
+                         // P46: every peer, not the 8 fastest: with the seek piece by exact bytes the only
+                         // thing wanted, these asks are all the peers get, and 8 peers' worth fell from
+                         // 13 MB/s to 0.6 MB/s while playback stalled 10 s after skipping the intro (owner
+@@ -1077,7 +1125,8 @@ class TorrentStream(
+         val st = handle.status()
+         // havePiece() is bounds-safe; the raw piece bitfield can be empty and crash natively.
+         var ahead = pieceAt(readPosition)
+-        val limit = min(lastPiece, ahead + 256)
++        // P53: far enough to tell when a slow swarm has buffered enough to play to the end (GBs for a remux).
++        val limit = min(lastPiece, ahead + 2048)
+         if (completeCached) ahead = lastPiece + 1 else while (ahead <= limit && handle.havePiece(ahead)) ahead++
+         val bufferedEnd = min(length, ahead.toLong() * pieceLength - fileOffset)
+         val wanted = st.totalWanted()
+@@ -1355,6 +1404,33 @@ class TorrentStream(
+         st == org.libtorrent4j.TorrentStatus.State.CHECKING_FILES || st == org.libtorrent4j.TorrentStatus.State.CHECKING_RESUME_DATA
+     }.getOrDefault(false)
+ 
++    /**
++     * P52 (storage limit smaller than the video): what the storage window may free. [pieces]: the
++     * pieces wholly inside this file (the first and last are kept: they can hold other files'
++     * bytes, and they hold the header and often the index). [keep]: never freed: header, index,
++     * [backBytes] behind and [aheadBytes] ahead of where playback is, and second readers' spots.
++     */
++    internal class WindowInfo(val pieces: IntRange, val keep: Set<Int>, val playPiece: Int, val aheadEnd: Int)
++
++    internal fun windowInfo(backBytes: Long, aheadBytes: Long): WindowInfo {
++        val keep = HashSet<Int>()
++        keep += firstPiece; keep += lastPiece
++        keep += headerRange()
++        indexRange?.let { keep += pieceAt(it.first)..pieceAt(it.last) }
++        val pos = playPosition.coerceIn(0, max(0, length - 1))
++        val aheadEnd = pieceAt(min(length - 1, pos + aheadBytes))
++        keep += pieceAt(max(0, pos - backBytes))..aheadEnd
++        focusSpots.forEach { keep += it }
++        return WindowInfo((firstPiece + 1)..(lastPiece - 1), keep, pieceAt(pos), aheadEnd)
++    }
++
++    /** P52: the bytes of [piece] within this file, as file offsets (empty if none). */
++    internal fun pieceFileRange(piece: Int): LongRange {
++        val start = max(0L, piece * pieceLength - fileOffset)
++        val end = min(length, (piece + 1L) * pieceLength - fileOffset)
++        return start until end
++    }
++
+     /** One line for the verbose log: where reading is, and what's downloaded around it. */
+     fun debugState(): String {
+         if (released || !handle.isValid) return "stream $fileName: released"
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/search/EpisodeFinder.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/search/EpisodeFinder.kt
+index 85f80c0..7538ae6 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/search/EpisodeFinder.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/search/EpisodeFinder.kt
+@@ -305,9 +305,10 @@ object EpisodeFinder {
+         }
+         val matches = unique.mapNotNull { r -> match(t, r.title)?.let { r to it } }.toMap()
+         val preferred = io.github.aeradawn.riptide.Settings.current.preferredResolution
++        // F3: health (seeders, and whether the swarm can keep up with the file's size), not seeders alone.
+         val sorted = unique.sortedWith(
+             compareByDescending<TorrentSearch.Result> { matches[it]?.covers ?: -1 }
+-                .thenByDescending { ReleaseInfo.of(it.title).quality(preferred) * seederFactor(it.seeders) },
++                .thenByDescending { ReleaseInfo.of(it.title).quality(preferred) * TorrentHealth.of(it, null, matches[it]?.episodes?.size?.takeIf { n -> n > 1 }).score },
+         )
+         return sorted to matches
+     }
+@@ -405,21 +406,23 @@ object EpisodeFinder {
+     /**
+      * Picks good torrents that between them cover as much of what's wanted as they can: the
+      * one adding the most new episodes, weighed by its quality (preferred resolution, source)
+-     * and how well seeded it is, then the next, and so on. Big packs win where they're good
+-     * enough, so a long show isn't a hundred single-episode torrents; single episodes fill what
+-     * the packs leave. Results nobody seeds aren't picked. At most [limit] torrents.
++     * and its health (F3: seeders, live from its trackers when [live] has them, and whether the
++     * swarm can keep up with its size), then the next, and so on. Big packs win where they're
++     * good enough, so a long show isn't a hundred single-episode torrents; single episodes fill
++     * what the packs leave. Results nobody seeds aren't picked. At most [limit] torrents.
+      */
+-    fun plan(t: Target, matches: Map<TorrentSearch.Result, Match>, preferred: Int, limit: Int = 60): Plan {
++    fun plan(t: Target, matches: Map<TorrentSearch.Result, Match>, preferred: Int, limit: Int = 60, live: Map<String, TorrentHealth.Live> = emptyMap()): Plan {
+         val left = t.wanted.toMutableSet()
+         val picks = mutableListOf<TorrentSearch.Result>()
+-        val pool = matches.entries.filter { it.key.seeders != 0 && it.value.episodes.isNotEmpty() }.toMutableList()
++        fun health(r: TorrentSearch.Result, m: Match) = TorrentHealth.of(r, TorrentHealth.hashOf(r)?.let { live[it] }, m.episodes.size.takeIf { it > 1 })
++        val pool = matches.entries.filter { (r, m) -> m.episodes.isNotEmpty() && health(r, m).seeders != 0 }.toMutableList()
+         while (left.isNotEmpty() && picks.size < limit && pool.isNotEmpty()) {
+             val best = pool.maxByOrNull { (r, m) ->
+                 val gain = m.episodes.count { it in left }
+-                gain * ReleaseInfo.of(r.title).quality(preferred) * seederFactor(r.seeders)
++                gain * ReleaseInfo.of(r.title).quality(preferred) * health(r, m).score
+             } ?: break
+             val gain = best.value.episodes.count { it in left }
+-            if (gain == 0 || ReleaseInfo.of(best.key.title).quality(preferred) * seederFactor(best.key.seeders) < 0.05) break
++            if (gain == 0 || ReleaseInfo.of(best.key.title).quality(preferred) * health(best.key, best.value).score < 0.05) break
+             picks += best.key
+             left -= best.value.episodes
+             pool.remove(best)
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/search/TorrentHealth.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/search/TorrentHealth.kt
+new file mode 100644
+index 0000000..8ca61e5
+--- /dev/null
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/search/TorrentHealth.kt
+@@ -0,0 +1,283 @@
++package io.github.aeradawn.riptide.search
++
++import io.github.aeradawn.riptide.NameParser
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.async
++import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
++import java.net.DatagramPacket
++import java.net.DatagramSocket
++import java.net.InetAddress
++import java.net.URI
++import java.net.URLDecoder
++import java.nio.ByteBuffer
++import kotlin.math.exp
++
++/**
++ * F3: how healthy a search result is, as a grade: SS, S, A+, A, B, C, D, F (best first), ? unknown.
++ *
++ * Sites' seeder counts are often stale or inflated, so results from public sources are checked
++ * live: a UDP "scrape" (BEP 15) to the result's own trackers returns its seeders, leechers and
++ * completed downloads now (up to 70 results in one small request per tracker), and the DHT is
++ * asked who has it. Nothing from a private source is ever checked: not a site with a login,
++ * cookie, key or passkey, not a private or semi-private site definition or Jackett/Prowlarr
++ * indexer, not a tracker on your private-tracker list or with a passkey in its address. Asking
++ * the DHT about a private torrent breaks most private trackers' rules ([mayCheck]). The grade weighs:
++ * - seeders (live when we have them, the site's otherwise), on a log scale: 30+ is plenty;
++ * - whether that swarm can keep up with the file: its size over a typical running time (45 min
++ *   an episode, 2 h a film) against the speed that many seeders usually give. A 29 GB 4K remux
++ *   with 12 seeders needs ~11 MB/s and gets ~3 (owner log 12-17 09:00: stalls every few seconds);
++ * - a little for an active swarm (leechers, many completed);
++ * - your own history ([StreamHistory]): how fast this torrent really streamed for you, or else how
++ *   fast its release group's torrents did, over the guess from seeders.
++ */
++object TorrentHealth {
++    /** Live counts: from a tracker scrape ([scraped]) and/or a DHT lookup ([dhtPeers]: peers found, -1 not asked). */
++    data class Live(val seeders: Int, val leechers: Int, val completed: Int, val dhtPeers: Int = -1, val scraped: Boolean = true)
++
++    data class Health(
++        /** 0..1. */
++        val score: Double,
++        /** One of [GRADES], or "?" when nothing is known about its seeders. */
++        val grade: String,
++        val seeders: Int,
++        val live: Boolean,
++        /** One line: why this grade. */
++        val why: String,
++    )
++
++    /** The result's info-hash in lowercase hex, from its magnet; null without one. */
++    fun hashOf(r: TorrentSearch.Result): String? {
++        val m = r.magnet ?: return null
++        val v = Regex("xt=urn:btih:([^&]+)", RegexOption.IGNORE_CASE).find(m)?.groupValues?.get(1) ?: return null
++        return when (v.length) {
++            40 -> v.lowercase().takeIf { it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
++            32 -> base32ToHex(v.uppercase())
++            else -> null
++        }
++    }
++
++    private fun base32ToHex(s: String): String? {
++        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
++        var bits = 0; var value = 0
++        val out = StringBuilder()
++        for (c in s) {
++            val i = alphabet.indexOf(c); if (i < 0) return null
++            value = (value shl 5) or i; bits += 5
++            if (bits >= 8) { bits -= 8; out.append("%02x".format((value shr bits) and 0xff)) }
++        }
++        return out.toString().takeIf { it.length == 40 }
++    }
++
++    /** The result's public UDP trackers (from its magnet), without ones carrying a passkey. */
++    internal fun udpTrackers(r: TorrentSearch.Result): List<String> =
++        Regex("[?&]tr=([^&]+)").findAll(r.magnet.orEmpty())
++            .map { runCatching { URLDecoder.decode(it.groupValues[1], "UTF-8") }.getOrDefault("") }
++            .filter { it.startsWith("udp://", ignoreCase = true) && !passkey.containsMatchIn(it.substringAfter("://").substringAfter('/', "")) }
++            .toList()
++
++    private val passkey = Regex("[A-Za-z0-9]{16,}")
++
++    /**
++     * Live counts for [results] (by info-hash), from their trackers, within [timeoutMs]. What
++     * doesn't answer in time is left out. At most [MAX_TRACKERS] trackers, the most shared first.
++     */
++    suspend fun check(results: List<TorrentSearch.Result>, timeoutMs: Long = 4_000): Map<String, Live> = withContext(Dispatchers.IO) {
++        val sources = publicSources()
++        // Owner (12-17): a private torrent's health never comes from public sources. Besides each
++        // result's own source, a hash that also turns up from a private source, or that Riptide
++        // already knows as private, isn't checked either.
++        val notPublic = results.filter { !mayCheck(it, sources) }.mapNotNull { hashOf(it) }.toSet()
++        val ok = results.filter { mayCheck(it, sources) }.filter { r ->
++            val h = hashOf(r) ?: return@filter false
++            h !in notPublic && !io.github.aeradawn.riptide.TorrentEngine.knownPrivate(h)
++        }
++        val scraped = scrapeAll(ok, timeoutMs)
++        // DHT: the best-looking public ones (it's one lookup each), at the same time budget.
++        val dht = if (io.github.aeradawn.riptide.Settings.current.dhtOn)
++            runCatching { io.github.aeradawn.riptide.TorrentEngine.dhtPeerCounts(ok.sortedByDescending { it.seeders }.mapNotNull { hashOf(it) }.distinct().take(DHT_LOOKUPS), (timeoutMs / 1000).toInt().coerceAtLeast(2)) }.getOrDefault(emptyMap())
++            else emptyMap()
++        val out = HashMap<String, Live>()
++        for ((h, l) in scraped) out[h] = l
++        for ((h, n) in dht) out[h] = out[h]?.copy(dhtPeers = n) ?: Live(-1, -1, -1, n, scraped = false)
++        io.github.aeradawn.riptide.TorrentEngine.debug("SEARCH") { "health: ${ok.size} of ${results.size} results from public sources; ${scraped.size} scraped, ${dht.size} looked up on the DHT" }
++        out
++    }
++
++    @Volatile private var sourcesAt = 0L
++    @Volatile private var sources: Set<String> = emptySet()
++
++    /**
++     * Names (lowercase) of the sources whose results may be checked live: sites with no login,
++     * cookie or secret in their settings whose community definition (if any) says "public", and
++     * Jackett/Prowlarr indexers marked public. Anything unknown counts as private. Kept 10 minutes.
++     */
++    internal suspend fun publicSources(): Set<String> {
++        val now = System.currentTimeMillis()
++        if (now - sourcesAt < 600_000 && sourcesAt > 0) return sources
++        val types = runCatching { Definitions.all().associate { it.id to it.type.lowercase() } }.getOrDefault(emptyMap())
++        val set = HashSet<String>()
++        for (site in SiteSearch.sites()) {
++            if (!site.enabled) continue
++            val secrets = runCatching { org.json.JSONObject(site.config.ifBlank { "{}" }) }.getOrNull()?.let { j ->
++                j.keys().asSequence().any { k -> k.lowercase().let { "key" in it || "pass" in it || "user" in it || "cookie" in it || "token" in it } && j.optString(k).isNotBlank() }
++            } ?: false
++            val public = site.cookie.isBlank() && !secrets && !passkey.containsMatchIn(site.url.substringAfter("://").substringAfter('/', "")) &&
++                (site.definition.isBlank() || types[site.definition] == "public")
++            if (public) set += site.name.lowercase()
++        }
++        if (TorrentSearch.bridgeConfigured) runCatching { TorrentSearch.indexers() }.getOrNull()?.filter { !it.private }?.forEach { set += it.name.lowercase() }
++        sources = set; sourcesAt = now
++        return set
++    }
++
++    /** Whether [r] may be checked live at all: a magnet from a public source, no private tracker in it. */
++    internal fun mayCheck(r: TorrentSearch.Result, publicNames: Set<String>): Boolean {
++        val m = r.magnet ?: return false
++        if (r.cookie.isNotBlank() || r.indexer.lowercase() !in publicNames || hashOf(r) == null) return false
++        val trackers = Regex("[?&]tr=([^&]+)").findAll(m).map { runCatching { URLDecoder.decode(it.groupValues[1], "UTF-8") }.getOrDefault("") }.toList()
++        val settings = io.github.aeradawn.riptide.Settings.current
++        return trackers.none { t -> settings.matchesPrivateHost(t) || passkey.containsMatchIn(t.substringAfter("://").substringAfter('/', "")) }
++    }
++
++    private suspend fun scrapeAll(results: List<TorrentSearch.Result>, timeoutMs: Long): Map<String, Live> = withContext(Dispatchers.IO) {
++        val byTracker = HashMap<String, MutableSet<String>>()
++        for (r in results) {
++            val h = hashOf(r) ?: continue
++            for (t in udpTrackers(r)) byTracker.getOrPut(t.lowercase().trimEnd('/')) { LinkedHashSet() } += h
++        }
++        if (byTracker.isEmpty()) return@withContext emptyMap()
++        val trackers = byTracker.entries.sortedByDescending { it.value.size }.take(MAX_TRACKERS)
++        val found = java.util.concurrent.ConcurrentHashMap<String, Live>()
++        withTimeoutOrNull(timeoutMs) {
++            coroutineScope {
++                trackers.map { (url, hashes) ->
++                    async {
++                        for (chunk in hashes.toList().chunked(70)) runCatching {
++                            scrape(url, chunk, (timeoutMs - 500).coerceAtLeast(1000).toInt()).forEach { (h, l) ->
++                                found.merge(h, l) { a, b -> Live(maxOf(a.seeders, b.seeders), maxOf(a.leechers, b.leechers), maxOf(a.completed, b.completed)) }
++                            }
++                        }
++                    }
++                }.awaitAll()
++            }
++        }
++        HashMap(found)
++    }
++
++    /** BEP 15: connect, then scrape [hashes] (at most 70). */
++    private fun scrape(url: String, hashes: List<String>, timeoutMs: Int): Map<String, Live> {
++        val u = URI(url)
++        val host = u.host ?: return emptyMap()
++        val port = if (u.port > 0) u.port else return emptyMap()
++        val addr = InetAddress.getByName(host)
++        DatagramSocket().use { sock ->
++            sock.soTimeout = timeoutMs
++            val rnd = java.util.Random()
++            val tid = rnd.nextInt()
++            val connect = ByteBuffer.allocate(16).putLong(0x41727101980L).putInt(0).putInt(tid).array()
++            sock.send(DatagramPacket(connect, connect.size, addr, port))
++            val buf = ByteArray(8 + 12 * 70 + 64)
++            val reply = DatagramPacket(buf, buf.size)
++            sock.receive(reply)
++            val rb = ByteBuffer.wrap(buf, 0, reply.length)
++            if (reply.length < 16 || rb.int != 0 || rb.int != tid) return emptyMap()
++            val conn = rb.long
++            val tid2 = rnd.nextInt()
++            val req = ByteBuffer.allocate(16 + 20 * hashes.size).putLong(conn).putInt(2).putInt(tid2)
++            for (h in hashes) req.put(ByteArray(20) { i -> h.substring(i * 2, i * 2 + 2).toInt(16).toByte() })
++            val ra = req.array()
++            sock.send(DatagramPacket(ra, ra.size, addr, port))
++            val reply2 = DatagramPacket(buf, buf.size)
++            sock.receive(reply2)
++            val sb = ByteBuffer.wrap(buf, 0, reply2.length)
++            if (reply2.length < 8 || sb.int != 2 || sb.int != tid2) return emptyMap()
++            val out = HashMap<String, Live>()
++            for (h in hashes) {
++                if (sb.remaining() < 12) break
++                val seeders = sb.int; val completed = sb.int; val leechers = sb.int
++                out[h] = Live(seeders.coerceAtLeast(0), leechers.coerceAtLeast(0), completed.coerceAtLeast(0))
++            }
++            return out
++        }
++    }
++
++    /**
++     * The grade for [r]. [live]: its live counts, if checked. [videos]: how many videos it holds
++     * (a pack: its size is shared between them), when known.
++     */
++    fun of(r: TorrentSearch.Result, live: Live?, videos: Int? = null): Health {
++        // Live scrape first; a DHT count (peers of any kind, so about half seeders) can raise it
++        // or stand in for a missing scrape. The site's number only when nothing live is known.
++        val scraped = live?.takeIf { it.scraped && it.seeders >= 0 }?.seeders
++        val fromDht = live?.dhtPeers?.takeIf { it > 0 }?.let { (it + 1) / 2 }
++        val seeds = when {
++            scraped != null && fromDht != null -> maxOf(scraped, fromDht)
++            scraped != null -> scraped
++            fromDht != null -> fromDht
++            else -> r.seeders
++        }
++        val isLive = scraped != null || fromDht != null
++        if (seeds < 0) return Health(0.4, "?", -1, false, "Seeders unknown")
++        val seedScore = seederFactor(seeds)
++        // Can the swarm keep up with the file? Only bites for big files with few seeders.
++        // Episodes run ~45 min, films ~2 h. A season pack with no count: about 10 episodes.
++        val p = NameParser.parse(r.title)
++        val pack = p.season != null && p.episode == null
++        val episode = p.episode != null || pack || (videos ?: 1) > 1
++        val n = (videos ?: if (pack) 10 else 1).coerceAtLeast(1)
++        val perVideo = if (r.size > 0) r.size / n else 0L
++        val need = if (perVideo > 0) perVideo / ((if (episode) 45 else 120) * 60.0) else 0.0
++        val model = SWARM_MAX * (1 - exp(-seeds / SWARM_SEEDS))
++        // Your own history beats the guess: this torrent's real speed, else its group's (blended).
++        val hash = hashOf(r)
++        val mine = hash?.let { io.github.aeradawn.riptide.StreamHistory.forTorrent(it) }
++        val group = io.github.aeradawn.riptide.StreamHistory.releaseGroup(r.title)
++        val groupSpeed = if (mine == null) io.github.aeradawn.riptide.StreamHistory.forGroup(group) else null
++        val speed = when {
++            mine != null -> mine.bytesPerSecond.toDouble()
++            groupSpeed != null -> 0.6 * model + 0.4 * groupSpeed.bytesPerSecond
++            else -> model
++        }
++        val fit = if (need > 0) (speed / need).coerceAtMost(1.0) else 1.0
++        val active = (live?.leechers ?: r.leechers.coerceAtLeast(0)) > 0 || (live?.completed ?: 0) > 100
++        val score = (seedScore * (0.35 + 0.65 * fit) + (if (active && seeds > 0) 0.03 else 0.0) +
++            (if (mine != null && fit >= 1.0) 0.03 else 0.0)).coerceIn(0.0, 1.0)
++        val grade = gradeFor(score)
++        val mb = 1024.0 * 1024
++        val why = buildString {
++            append("$seeds seeder${if (seeds == 1) "" else "s"}")
++            append(when {
++                scraped != null && fromDht != null -> " (checked live, ${live.dhtPeers} on the DHT)"
++                scraped != null -> " (checked live)"
++                fromDht != null -> " (about, from ${live.dhtPeers} peers on the DHT)"
++                else -> " (the site's count)"
++            })
++            when {
++                seeds == 0 -> append(" · nobody is sharing it")
++                fit < 0.8 -> append(" · likely too slow for its size: needs ~%.0f MB/s, peers give ~%.0f".format(java.util.Locale.US, need / mb, speed / mb))
++                else -> append(" · fast enough for its size")
++            }
++            if (mine != null) append(" · streamed ~%.1f MB/s for you".format(java.util.Locale.US, mine.bytesPerSecond / mb))
++            else if (groupSpeed != null) append(" · $group releases streamed ~%.1f MB/s for you".format(java.util.Locale.US, groupSpeed.bytesPerSecond / mb))
++        }
++        return Health(score, grade, seeds, isLive, why)
++    }
++
++    /** Owner (12-17): SS, S, A+, A, B, C, D, F, best first. SS: plenty of seeders, active, keeps up with its size. */
++    val GRADES = listOf("SS", "S", "A+", "A", "B", "C", "D", "F")
++
++    internal fun gradeFor(score: Double): String = when {
++        score >= 0.97 -> "SS"; score >= 0.92 -> "S"; score >= 0.87 -> "A+"; score >= 0.8 -> "A"
++        score >= 0.68 -> "B"; score >= 0.5 -> "C"; score >= 0.3 -> "D"; else -> "F"
++    }
++
++    private const val MAX_TRACKERS = 8
++    /** DHT lookups per search (one each, in parallel). */
++    private const val DHT_LOOKUPS = 12
++    /** Typical swarm speed: about SWARM_MAX at many seeders, ~63% of it at SWARM_SEEDS (owner logs 12-17: 12 seeds ~3 MB/s, 31 ~5-7). */
++    private const val SWARM_MAX = 6.0 * 1024 * 1024
++    private const val SWARM_SEEDS = 12.0
++}
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt
+index 97f4ce9..e5b9409 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/DetailsScreen.kt
+@@ -289,7 +289,7 @@ fun DetailsScreen(
+     BackHandler(enabled = seasonList && openSeason != null) { openSeason = null }
+     val upNext = remember(videos) { pickUpNext(m, videos) }
+     // Get the swarm for what you'll most likely play moving before you press play.
+-    LaunchedEffect(upNext?.infoHash, upNext?.fileIndex) { upNext?.let { io.github.aeradawn.riptide.TorrentEngine.warmUp(it.infoHash, it.fileIndex) } }
++    LaunchedEffect(upNext?.infoHash, upNext?.fileIndex) { upNext?.let { io.github.aeradawn.riptide.TorrentEngine.warmUp(it.infoHash, it.fileIndex, it.positionMs, it.durationMs) } }
+     LaunchedEffect(seasons, upNext) { if (season == null || season !in seasons) season = upNext?.let { vGroup(it) } ?: seasons.firstOrNull() }
+ 
+     /** One row of a season: an episode you have, or a missing / upcoming one (greyed). */
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/LibraryScreen.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/LibraryScreen.kt
+index 7d8a77d..5e41c2a 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/LibraryScreen.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/LibraryScreen.kt
+@@ -256,6 +256,12 @@ private fun LibraryScreenContent(
+     // Home: at most the look's number of titles (with a button for the rest); the other tabs show all.
+     var showAll by rememberSaveable { mutableStateOf(false) }
+     val homeLimit = if (mode == LibraryMode.HOME && query.isBlank() && genre == null && !showAll && home.limit > 0) home.limit else Int.MAX_VALUE
++    // P51: the top of Continue watching is what you'll most likely press: get its swarm moving now.
++    val firstUp = continueWatching.firstOrNull()?.first
++    androidx.compose.runtime.LaunchedEffect(mode, firstUp?.infoHash, firstUp?.fileIndex) {
++        if (mode == LibraryMode.HOME && firstUp != null)
++            io.github.aeradawn.riptide.TorrentEngine.warmUp(firstUp.infoHash, firstUp.fileIndex, firstUp.positionMs, firstUp.durationMs)
++    }
+     val hero = remember(continueWatching, all) {
+         continueWatching.firstOrNull()?.second ?: all.filter { it.backdropUrl != null }.maxByOrNull { it.addedAt }
+     }
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt
+index 48cd8a8..dbecaa3 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/NetworkSettings.kt
+@@ -60,8 +60,8 @@ internal fun StreamingSettings(d: SettingsDraft) {
+     }
+     Group("Faster starts and seeks") {
+         Toggle(
+-            "Warm up when a title opens",
+-            "Opening a show's or film's page connects to the peers of what you'd play next and fetches its first pieces, so pressing play doesn't wait for the swarm to wake up. Downloads up to a few pieces per title opened (a few MB, more for torrents with big pieces).",
++            "Warm up what you'll play next",
++            "Opening a show's or film's page, or the home screen with something in Continue watching, connects to the peers of what you'd play next and fetches the bytes it starts with (and where you left off), so pressing play doesn't wait for the swarm to wake up. Wi-Fi only, about 10 MB each.",
+             s.warmUp,
+         ) { s = s.copy(warmUp = it) }
+         Toggle(
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsIndex.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsIndex.kt
+index d57b547..91809f6 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsIndex.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/SettingsIndex.kt
+@@ -161,7 +161,7 @@ internal object SettingsIndex {
+         E("Fetch the start and end first", "Most video files keep their index there, so playback starts faster.", "torrent", "Streaming & downloads"),
+         E("Wi-Fi only", "Pauses downloading and seeding on mobile data.", "torrent", "Streaming & downloads"),
+         E("Faster starts and seeks", "", "torrent", "Streaming & downloads"),
+-        E("Warm up when a title opens", "Opening a show's or film's page connects to the peers of what you'd play next and fetches its first pieces, so pressing play doesn't wait for the swarm to wake up. Downloads up to a few pieces per title opened (a few MB, more for torrents with big pieces).", "torrent", "Streaming & downloads"),
++        E("Warm up what you'll play next", "Opening a show's or film's page, or the home screen with something in Continue watching, connects to the peers of what you'd play next and fetches the bytes it starts with (and where you left off), so pressing play doesn't wait for the swarm to wake up. Wi-Fi only, about 10 MB each.", "torrent", "Streaming & downloads"),
+         E("Play pieces as they arrive", "Plays the parts of a piece already downloaded instead of waiting for all of it. Much faster with torrents that use big pieces; a rare bad block from a peer can show as a brief glitch.", "torrent", "Streaming & downloads"),
+         E("Ask peers for what's playing", "When the player is waiting, asks the fastest peers for exactly the parts it needs next instead of letting them send a piece from its start. Mostly helps starting and seeking in torrents with big pieces.", "torrent", "Streaming & downloads"),
+         E("Skip re-checking downloaded files", "Remembers what's already downloaded, so torrents you've watched from start straight away after the app restarts instead of checking every piece on disk first.", "torrent", "Streaming & downloads"),
+diff --git a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/TorrentSearchScreen.kt b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/TorrentSearchScreen.kt
+index 8371285..abc0e7a 100644
+--- a/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/TorrentSearchScreen.kt
++++ b/shared/src/main/kotlin/io/github/aeradawn/riptide/ui/TorrentSearchScreen.kt
+@@ -55,14 +55,18 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.animation.core.animateFloat
++import androidx.compose.ui.semantics.contentDescription
++import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.input.ImeAction
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import io.github.aeradawn.riptide.formatBytes
++import io.github.aeradawn.riptide.search.TorrentHealth
+ import io.github.aeradawn.riptide.search.TorrentSearch
+ import kotlinx.coroutines.launch
+ 
+-private enum class ResultSort(val label: String) { SEEDERS("Most seeders"), SIZE("Largest"), SMALL("Smallest"), NEWEST("Newest") }
++private enum class ResultSort(val label: String) { HEALTH("Healthiest"), SEEDERS("Most seeders"), SIZE("Largest"), SMALL("Smallest"), NEWEST("Newest") }
+ 
+ /** Search the indexers set up in Jackett / Prowlarr and add results to the library. */
+ @Composable
+@@ -74,7 +78,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
+     var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+     var error by remember { mutableStateOf<String?>(null) }
+     var addError by remember { mutableStateOf<String?>(null) }
+-    var sort by remember { mutableStateOf(ResultSort.SEEDERS) }
++    var sort by remember { mutableStateOf(ResultSort.HEALTH) }
+     var indexerFilter by remember { mutableStateOf<String?>(null) }
+     // Results being added (spinner) and already added (check mark), by key; you can add several at once.
+     val adding = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+@@ -92,6 +96,9 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
+     var searched by remember { mutableStateOf(target) }
+     var packFilter by remember { mutableStateOf<io.github.aeradawn.riptide.search.EpisodeFinder.Pack?>(null) }
+     var addingAll by remember { mutableStateOf(false) }
++    // F3: live seeders/leechers from the results' own trackers (by info-hash), once a search is done.
++    var live by remember { mutableStateOf<Map<String, TorrentHealth.Live>>(emptyMap()) }
++    fun healthOf(r: TorrentSearch.Result) = TorrentHealth.of(r, TorrentHealth.hashOf(r)?.let { live[it] }, matches[r]?.episodes?.size?.takeIf { it > 1 })
+     var autoDone by remember { mutableStateOf(false) }
+     // Results from sites searched again after their browser check passed (kept when the main
+     // search's later results arrive), and those searches.
+@@ -125,13 +132,13 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
+         if (query.isBlank() || !TorrentSearch.configured) return
+         searchJob?.cancel()
+         siteJobs.forEach { it.cancel() }; siteJobs.clear(); extra = emptyList()
+-        loading = true; error = null; indexerFilter = null; packFilter = null; results = null; progress = 0 to 0; matches = emptyMap()
++        loading = true; error = null; indexerFilter = null; packFilter = null; results = null; progress = 0 to 0; matches = emptyMap(); live = emptyMap()
+         // Checks asked for by this search only (an old one isn't opened when you come back later).
+         io.github.aeradawn.riptide.search.SiteSearch.needsCheck.value = emptyMap()
+         val q = query
+         searchedYear = if (target == null) Regex("""\b(19[0-9]{2}|20[0-9]{2})\s*$""").find(q.trim())?.groupValues?.get(1)?.toInt() else null
+         if (target != null && q == initialQuery) {
+-            sort = ResultSort.SEEDERS
++            sort = ResultSort.HEALTH
+             searchJob = scope.launch {
+                 try {
+                     val (rs, ms) = io.github.aeradawn.riptide.search.EpisodeFinder.find(
+@@ -141,11 +148,13 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
+                         onTarget = { t -> scope.launch { searched = t } },
+                     )
+                     withExtra(rs, ms)
++                    // F3: live counts first (a few seconds at most), so picks go to the healthiest.
++                    live = runCatching { TorrentHealth.check(ms.keys.toList()) }.getOrDefault(emptyMap())
+                     // "Pick for me": add the picks now (once), without waiting to be asked.
+                     val t = searched
+                     if (t != null && t.auto && !autoDone) {
+                         autoDone = true
+-                        val plan = io.github.aeradawn.riptide.search.EpisodeFinder.plan(t, ms, io.github.aeradawn.riptide.Settings.current.preferredResolution)
++                        val plan = io.github.aeradawn.riptide.search.EpisodeFinder.plan(t, ms, io.github.aeradawn.riptide.Settings.current.preferredResolution, live = live)
+                         if (plan.picks.isNotEmpty()) addPicks(plan, t.mediaId)
+                         else addError = "Nothing well seeded was found for these episodes. The results below are everything that turned up."
+                     }
+@@ -165,6 +174,8 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
+                 ).let { TorrentSearch.merge(it, extra) }
+             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (results.isNullOrEmpty()) error = e.message ?: e.toString() }
+             loading = false
++            // F3: live counts for the grades (results show at once; grades firm up after a few seconds).
++            results?.takeIf { it.isNotEmpty() }?.let { rs -> live = runCatching { TorrentHealth.check(rs) }.getOrDefault(emptyMap()) }
+         }
+     }
+     LaunchedEffect(Unit) { if (initialQuery.isNotBlank()) run() }
+@@ -329,7 +340,8 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
+                         }.let { l ->
+                             when (sort) {
+                                 // When finding missing episodes, the ones that hold some come first.
+-                                ResultSort.SEEDERS -> l.sortedWith(compareByDescending<TorrentSearch.Result> { if (matches.isEmpty()) 0 else if (it in matches) 1 else 0 }.thenByDescending { it.seeders })
++                                ResultSort.HEALTH -> l.sortedWith(compareByDescending<TorrentSearch.Result> { if (matches.isEmpty()) 0 else if (it in matches) 1 else 0 }.thenByDescending { healthOf(it).score }.thenByDescending { it.seeders })
++                                ResultSort.SEEDERS -> l.sortedWith(compareByDescending<TorrentSearch.Result> { if (matches.isEmpty()) 0 else if (it in matches) 1 else 0 }.thenByDescending { healthOf(it).seeders })
+                                 ResultSort.SIZE -> l.sortedByDescending { it.size }
+                                 ResultSort.SMALL -> l.sortedBy { it.size }
+                                 ResultSort.NEWEST -> l.sortedByDescending { it.published.orEmpty() }
+@@ -347,11 +359,11 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
+                             // Riptide's picks: good, seeded torrents that between them cover what's missing.
+                             val t = searched
+                             if (t != null && !loading && matches.isNotEmpty()) item {
+-                                val plan = remember(matches, t) { io.github.aeradawn.riptide.search.EpisodeFinder.plan(t, matches, io.github.aeradawn.riptide.Settings.current.preferredResolution) }
+-                                if (plan.picks.isNotEmpty()) PicksCard(plan, matches, addingAll, plan.picks.all { "${it.indexer}:${it.title}" in added }) { addPicks(plan, t.mediaId) }
++                                val plan = remember(matches, t, live) { io.github.aeradawn.riptide.search.EpisodeFinder.plan(t, matches, io.github.aeradawn.riptide.Settings.current.preferredResolution, live = live) }
++                                if (plan.picks.isNotEmpty()) PicksCard(plan, matches, ::healthOf, addingAll, plan.picks.all { "${it.indexer}:${it.title}" in added }) { addPicks(plan, t.mediaId) }
+                             }
+                             itemsIndexed(shown, key = { i, r -> "${r.indexer}:${r.title}:${r.magnet?.hashCode() ?: i}" }) { i, r ->
+-                                ResultRow(r, "${r.indexer}:${r.title}" in adding, "${r.indexer}:${r.title}" in added, Modifier.entrance(i), matches[r]?.label, target != null && matches.isNotEmpty() && r !in matches) {
++                                ResultRow(r, healthOf(r), "${r.indexer}:${r.title}" in adding, "${r.indexer}:${r.title}" in added, Modifier.entrance(i), matches[r]?.label, target != null && matches.isNotEmpty() && r !in matches) {
+                                     val key = "${r.indexer}:${r.title}"
+                                     if (key in adding || key in added) return@ResultRow
+                                     adding += key
+@@ -374,6 +386,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
+ private fun PicksCard(
+     plan: io.github.aeradawn.riptide.search.EpisodeFinder.Plan,
+     matches: Map<TorrentSearch.Result, io.github.aeradawn.riptide.search.EpisodeFinder.Match>,
++    health: (TorrentSearch.Result) -> TorrentHealth.Health,
+     busy: Boolean,
+     done: Boolean,
+     onAddAll: () -> Unit,
+@@ -393,7 +406,7 @@ private fun PicksCard(
+         plan.picks.take(8).forEach { r ->
+             val q = io.github.aeradawn.riptide.search.ReleaseInfo.of(r.title).label
+             Text(
+-                listOfNotNull(matches[r]?.label, q.ifEmpty { null }, if (r.seeders >= 0) "${r.seeders} seeders" else null).joinToString("  ·  "),
++                health(r).let { h -> listOfNotNull(matches[r]?.label, q.ifEmpty { null }, "Health ${h.grade}", if (h.seeders >= 0) "${h.seeders} seeders" else null) }.joinToString("  ·  "),
+                 style = MaterialTheme.typography.labelMedium, color = Palette.Mint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+             )
+         }
+@@ -411,7 +424,7 @@ private fun PicksCard(
+ }
+ 
+ @Composable
+-private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, modifier: Modifier, holds: String? = null, unrelated: Boolean = false, onAdd: () -> Unit) {
++private fun ResultRow(r: TorrentSearch.Result, health: TorrentHealth.Health, busy: Boolean, done: Boolean, modifier: Modifier, holds: String? = null, unrelated: Boolean = false, onAdd: () -> Unit) {
+     Row(
+         modifier
+             .graphicsLayer { alpha = if (unrelated) 0.55f else 1f }
+@@ -434,9 +447,9 @@ private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, mod
+             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                 Text(r.indexer, style = MaterialTheme.typography.labelMedium, color = Palette.Coral, maxLines = 1)
+                 if (r.size > 0) Text(formatBytes(r.size), style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
+-                if (r.seeders >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
++                if (health.seeders >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                     Icon(Icons.Rounded.ArrowUpward, null, tint = Palette.Mint, modifier = Modifier.size(14.dp))
+-                    Text("${r.seeders}", style = MaterialTheme.typography.labelMedium, color = Palette.Mint)
++                    Text("${health.seeders}", style = MaterialTheme.typography.labelMedium, color = Palette.Mint)
+                 }
+                 if (r.leechers >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                     Icon(Icons.Rounded.ArrowDownward, null, tint = Palette.TextFaint, modifier = Modifier.size(14.dp))
+@@ -444,8 +457,12 @@ private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, mod
+                 }
+                 r.published?.take(10)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint) }
+             }
++            // F3: why this grade (live or the site's seeders, and whether it keeps up with its size).
++            Text(health.why, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 2, overflow = TextOverflow.Ellipsis)
+         }
+         Spacer(Modifier.width(10.dp))
++        HealthBadge(health)
++        Spacer(Modifier.width(8.dp))
+         Box(Modifier.size(40.dp).clip(RoundedCornerShape(r(12))).background(BrandGradient), contentAlignment = Alignment.Center) {
+             if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = androidx.compose.ui.graphics.Color.White, strokeWidth = 2.dp)
+             else androidx.compose.animation.Crossfade(done, label = "added") { d ->
+@@ -454,3 +471,53 @@ private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, mod
+         }
+     }
+ }
++
++/** F3: the result's health grade (SS best … F worst, ? unknown), coloured from mint to coral. SS and S: shiny gold. */
++@Composable
++private fun HealthBadge(h: TorrentHealth.Health) {
++    val i = TorrentHealth.GRADES.indexOf(h.grade)
++    val gold = h.grade == "SS" || h.grade == "S"
++    val color = when {
++        gold -> GoldLight
++        i < 0 -> Palette.TextFaint
++        i <= 2 -> Palette.Mint
++        i <= 4 -> Palette.Amber
++        else -> Palette.Coral
++    }
++    val shape = RoundedCornerShape(r(12))
++    // Owner (12-17): the top tiers get an animated gold sheen, a highlight sweeping across every
++    // ~2 s (still, with Reduce motion or Barebones on).
++    val sweep = if (gold && !ThemeState.reduceMotion) {
++        androidx.compose.animation.core.rememberInfiniteTransition(label = "gold").animateFloat(
++            -1f, 2f,
++            androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2200, easing = androidx.compose.animation.core.LinearEasing)),
++            label = "sweep",
++        ).value
++    } else 0.5f
++    val fill = if (gold) {
++        val w = 40f * androidx.compose.ui.platform.LocalDensity.current.density
++        androidx.compose.ui.graphics.Brush.linearGradient(
++            0f to GoldDeep, (sweep - 0.25f).coerceIn(0f, 1f) to GoldMid, sweep.coerceIn(0f, 1f) to GoldShine,
++            (sweep + 0.25f).coerceIn(0f, 1f) to GoldMid, 1f to GoldDeep,
++            start = androidx.compose.ui.geometry.Offset(0f, 0f), end = androidx.compose.ui.geometry.Offset(w, w),
++        )
++    } else androidx.compose.ui.graphics.SolidColor(color.copy(alpha = 0.14f))
++    Box(
++        Modifier.size(40.dp).clip(shape).background(fill)
++            .border(1.dp, if (gold) GoldShine.copy(alpha = 0.9f) else color.copy(alpha = 0.55f), shape)
++            .semantics { contentDescription = "Health ${h.grade}" + if (h.live) ", checked live" else "" },
++        contentAlignment = Alignment.Center,
++    ) {
++        Text(
++            h.grade, color = if (gold) GoldInk else color, maxLines = 1,
++            style = MaterialTheme.typography.titleSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Black),
++        )
++        if (h.live) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(5.dp).clip(RoundedCornerShape(50)).background(if (gold) GoldInk else color))
++    }
++}
++
++private val GoldDeep = androidx.compose.ui.graphics.Color(0xFFB8860B)
++private val GoldMid = androidx.compose.ui.graphics.Color(0xFFE6B422)
++private val GoldLight = androidx.compose.ui.graphics.Color(0xFFFFD86B)
++private val GoldShine = androidx.compose.ui.graphics.Color(0xFFFFF6D0)
++private val GoldInk = androidx.compose.ui.graphics.Color(0xFF3A2600)
+diff --git a/shared/src/test/kotlin/io/github/aeradawn/riptide/SlowSwarmTest.kt b/shared/src/test/kotlin/io/github/aeradawn/riptide/SlowSwarmTest.kt
+new file mode 100644
+index 0000000..8038e40
+--- /dev/null
++++ b/shared/src/test/kotlin/io/github/aeradawn/riptide/SlowSwarmTest.kt
+@@ -0,0 +1,35 @@
++package io.github.aeradawn.riptide
++
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertNotNull
++import kotlin.test.assertNull
++import kotlin.test.assertTrue
++
++/** P53: telling when a swarm can't keep up, and how much to buffer first. */
++class SlowSwarmTest {
++    private val mb = 1024.0 * 1024
++
++    @Test fun keepsUpIsFine() =
++        assertNull(SlowSwarm.assess(2_000_000_000L, 50 * 60_000L, 0, 1.0 * mb, 0)) // needs ~0.64 MB/s
++
++    @Test fun arcaneRemuxIsSlow() {
++        // 29.5 GB, 41 min, 2 MB/s from the swarm (owner log 12-17).
++        val v = assertNotNull(SlowSwarm.assess(29_500_000_000L, 41 * 60_000L, 0, 2 * mb, 0))
++        assertTrue(v.bitrate > 11 * mb)
++        assertTrue(v.keepsUp < 0.2)
++        assertTrue(v.waitSec > 3600)
++    }
++
++    @Test fun enoughOnDiskMeansNoWait() {
++        val v = assertNotNull(SlowSwarm.assess(3_000_000_000L, 50 * 60_000L, 40 * 60_000L, 0.5 * mb, 3_000_000_000L))
++        assertEquals(0L, v.waitSec)
++    }
++
++    @Test fun meterAverages() {
++        val m = SlowSwarm.Meter(3)
++        m.add(1); m.add(2); m.add(3); m.add(6)
++        assertTrue(m.ready)
++        assertEquals(11.0 / 3, m.average)
++    }
++}
+diff --git a/shared/src/test/kotlin/io/github/aeradawn/riptide/SubtitlePicksTest.kt b/shared/src/test/kotlin/io/github/aeradawn/riptide/SubtitlePicksTest.kt
+index 9e12fd9..79bb6fa 100644
+--- a/shared/src/test/kotlin/io/github/aeradawn/riptide/SubtitlePicksTest.kt
++++ b/shared/src/test/kotlin/io/github/aeradawn/riptide/SubtitlePicksTest.kt
+@@ -14,4 +14,11 @@ class SubtitlePicksTest {
+     @Test fun placeMovedFallsBackToLanguage() = assertEquals(2, SubtitlePicks.match(Pick(false, "spa", null, 0), tracks))
+     @Test fun offMatchesNothing() = assertNull(SubtitlePicks.match(Pick(true, null, null, -1), tracks))
+     @Test fun goneTrack() = assertNull(SubtitlePicks.match(Pick(false, "fre", "French", 5), tracks))
++
++    @Test fun twoTracksWithTheSameNameKeepTheOnePicked() {
++        // Owner log 12-17 09:17 (Arcane): two "English" tracks; the second one picked must stay picked.
++        val tracks = listOf(SubtitlePicks.Track("en", "English"), SubtitlePicks.Track("en", "English"), SubtitlePicks.Track("ar", "العربية"))
++        kotlin.test.assertEquals(1, SubtitlePicks.match(SubtitlePicks.Pick(false, "en", "English", 1), tracks))
++        kotlin.test.assertEquals(0, SubtitlePicks.match(SubtitlePicks.Pick(false, "en", "English", 0), tracks))
++    }
+ }
+diff --git a/shared/src/test/kotlin/io/github/aeradawn/riptide/search/TorrentHealthTest.kt b/shared/src/test/kotlin/io/github/aeradawn/riptide/search/TorrentHealthTest.kt
+new file mode 100644
+index 0000000..807ee50
+--- /dev/null
++++ b/shared/src/test/kotlin/io/github/aeradawn/riptide/search/TorrentHealthTest.kt
+@@ -0,0 +1,76 @@
++package io.github.aeradawn.riptide.search
++
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertTrue
++import kotlin.test.assertFalse
++
++/** F3: grades from seeders and whether the swarm can keep up with the file. */
++class TorrentHealthTest {
++    private fun r(title: String, size: Long, seeders: Int, leechers: Int = 5, magnet: String? = null) =
++        TorrentSearch.Result(title, "Site", size, seeders, leechers, null, null, null, magnet)
++
++    private val gb = 1024L * 1024 * 1024
++
++    @Test fun manySeedersSmallEpisodeIsTopGrade() {
++        val h = TorrentHealth.of(r("Show.S01E01.1080p.WEB-DL", 2 * gb, 120), null)
++        assertTrue(h.grade == "SS" || h.grade == "S", h.toString())
++    }
++
++    @Test fun hugeRemuxWithFewSeedersIsLow() {
++        // Owner log 12-17 09:00: 29.5 GB 4K remux, 12 seeders, stalled every few seconds.
++        val h = TorrentHealth.of(r("Arcane.S01E01.2160p.UHD.BluRay.REMUX", (29.5 * gb).toLong(), 12), null)
++        assertTrue(TorrentHealth.GRADES.indexOf(h.grade) >= TorrentHealth.GRADES.indexOf("C"), h.toString())
++        assertTrue("too slow" in h.why, h.why)
++    }
++
++    @Test fun live4kEpisodeWithGoodSwarmIsHigh() {
++        // Owner logs 12-17: GoT 4K episode, 31 seeders, played without stalls.
++        val h = TorrentHealth.of(r("Game.of.Thrones.S04E01.2160p", (10.5 * gb).toLong(), 500), TorrentHealth.Live(31, 4, 900))
++        assertEquals(31, h.seeders)
++        assertTrue(TorrentHealth.GRADES.indexOf(h.grade) <= TorrentHealth.GRADES.indexOf("A"), h.toString())
++        assertTrue(h.live)
++    }
++
++    @Test fun liveCountBeatsTheSite() {
++        val h = TorrentHealth.of(r("Film.2020.1080p", 3 * gb, 900), TorrentHealth.Live(0, 0, 10))
++        assertEquals("F", h.grade)
++    }
++
++    @Test fun unknownSeeders() {
++        assertEquals("?", TorrentHealth.of(r("Film.2020.1080p", 3 * gb, -1), null).grade)
++    }
++
++    @Test fun gradeOrder() {
++        assertEquals(listOf("SS", "S", "A+", "A", "B", "C", "D", "F"), listOf(1.0, 0.93, 0.88, 0.81, 0.7, 0.55, 0.35, 0.1).map { TorrentHealth.gradeFor(it) })
++    }
++
++    @Test fun hashesAndTrackers() {
++        val hex = "c9e15763f722f23e98a29decdfae341b98d53056"
++        val m = "magnet:?xt=urn:btih:$hex&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fprivate.example%3A80%2Fabcdef0123456789abcdef%2Fannounce&tr=https%3A%2F%2Fx.org%2Fannounce"
++        val res = r("x", 1, 1, magnet = m)
++        assertEquals(hex, TorrentHealth.hashOf(res))
++        assertEquals(listOf("udp://tracker.opentrackr.org:1337/announce"), TorrentHealth.udpTrackers(res))
++        // Base32 form of the same hash.
++        assertEquals(hex, TorrentHealth.hashOf(r("x", 1, 1, magnet = "magnet:?xt=urn:btih:ZHQVOY7XELZD5GFCTXWN7LRUDOMNKMCW")))
++    }
++
++    private val mag = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=udp%3A%2F%2Ftracker.example.org%3A1337%2Fannounce"
++
++    @Test fun privateSourcesAreNeverChecked() {
++        // Owner: a private torrent's health never comes from public trackers or the DHT.
++        val pub = setOf("site")
++        assertTrue(TorrentHealth.mayCheck(r("A", 1, 5, magnet = mag), pub))
++        assertFalse(TorrentHealth.mayCheck(r("A", 1, 5, magnet = mag), emptySet()))              // unknown source = private
++        assertFalse(TorrentHealth.mayCheck(r("A", 1, 5, magnet = mag).copy(cookie = "uid=1"), pub)) // logged-in site
++        assertFalse(TorrentHealth.mayCheck(r("A", 1, 5, magnet = null), pub))                     // .torrent only
++        val withKey = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=https%3A%2F%2Ftracker.example.org%2Fa1b2c3d4e5f6a7b8c9d0%2Fannounce"
++        assertFalse(TorrentHealth.mayCheck(r("A", 1, 5, magnet = withKey), pub))                  // passkey tracker
++    }
++
++    @Test fun dhtCountStandsInForMissingScrape() {
++        val h = TorrentHealth.of(r("Show S01E01 1080p WEB-DL x264-GRP", 1_500_000_000L, -1, magnet = mag), TorrentHealth.Live(-1, -1, -1, dhtPeers = 40, scraped = false))
++        assertEquals(20, h.seeders)
++        assertTrue(h.live)
++    }
++}
