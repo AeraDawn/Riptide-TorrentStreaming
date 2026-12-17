@@ -3,6 +3,9 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-17
+- Next-episode prompt shows when a phone playback resumes inside the credits (P55); verbose log shows the saved credits time.
+- Search: grade sits above the add button as letters only (SS/S gold with a passing shine); Unix-second publish dates show as dates.
+- Beta CI: Windows only when "Build beta" is run by hand with "Also build Windows".
 - 4K resume no longer stalls at the end of the first big piece: the next piece is asked for before playback reaches it (P50).
 - Warm-up: Home/Library/Details connect the swarm before Play is pressed (P51).
 - Files bigger than the storage limit play: rolling window frees played parts, keeps header and index (P52).

@@ -296,7 +296,8 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         // Only once playback has been seen before the credits: right after the next episode is
         // sent to a TV, the TV still reports the last episode's position (past its credits) for a
         // moment, which marked the new episode watched and counted down to the one after it (P7).
-        if (!seenBeforeCredits) return
+        // On the phone the position is never stale that way, and a resume inside the credits must count (P55).
+        if (!seenBeforeCredits && castSuspended) return
         // A position past the end is a stale reading (e.g. right after coming back from the background).
         val dur = durationNow()
         if (dur > 0 && positionMs > dur) return

@@ -8,6 +8,10 @@ on:
       channel:
         type: string
         required: true
+      # Owner (12-17): Windows is off for beta pushes; run "Build beta" by hand with this ticked to get it.
+      windows:
+        type: boolean
+        default: false
 
 env:
   # Read by both Gradle builds: beta builds get their own app id, name, icon and update feed.
@@ -193,7 +197,7 @@ jobs:
   windows:
     runs-on: windows-latest
     needs: [meta, build]
-    if: ${{ !cancelled() && inputs.channel == 'beta' && needs.meta.result == 'success' && needs.meta.outputs.windows == 'true' && needs.build.result != 'failure' }}
+    if: ${{ !cancelled() && inputs.channel == 'beta' && inputs.windows && needs.meta.result == 'success' && needs.meta.outputs.windows == 'true' && needs.build.result != 'failure' }}
     env:
       RIPTIDE_VERSION_NAME: ${{ needs.meta.outputs.version }}
       FILES: ${{ needs.meta.outputs.files }}

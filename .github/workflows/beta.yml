@@ -6,6 +6,11 @@ on:
   push:
     branches: [Riptide-Beta]
   workflow_dispatch:
+    inputs:
+      windows:
+        description: Also build Windows
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -20,4 +25,5 @@ jobs:
     uses: ./.github/workflows/build-app.yml
     with:
       channel: beta
+      windows: ${{ github.event_name == 'workflow_dispatch' && inputs.windows || false }}
     secrets: inherit

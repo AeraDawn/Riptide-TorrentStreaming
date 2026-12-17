@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.semantics.contentDescription
@@ -455,69 +456,92 @@ private fun ResultRow(r: TorrentSearch.Result, health: TorrentHealth.Health, bus
                     Icon(Icons.Rounded.ArrowDownward, null, tint = Palette.TextFaint, modifier = Modifier.size(14.dp))
                     Text("${r.leechers.coerceAtLeast(0)}", style = MaterialTheme.typography.labelMedium, color = Palette.TextFaint)
                 }
-                r.published?.take(10)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint) }
+                publishedDay(r.published)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 1) }
             }
             // F3: why this grade (live or the site's seeders, and whether it keeps up with its size).
             Text(health.why, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(10.dp))
+        // Owner (12-17): grade above the add button, letters only.
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         HealthBadge(health)
-        Spacer(Modifier.width(8.dp))
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(r(12))).background(BrandGradient), contentAlignment = Alignment.Center) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = androidx.compose.ui.graphics.Color.White, strokeWidth = 2.dp)
             else androidx.compose.animation.Crossfade(done, label = "added") { d ->
                 Icon(if (d) Icons.Rounded.Check else Icons.Rounded.Add, if (d) "Added to library" else "Add to library", tint = androidx.compose.ui.graphics.Color.White)
             }
         }
+        }
     }
 }
 
-/** F3: the result's health grade (SS best … F worst, ? unknown), coloured from mint to coral. SS and S: shiny gold. */
+/** A site's publish date as yyyy-MM-dd; some sites send Unix seconds (shown as a tall column of digits before). */
+private fun publishedDay(p: String?): String? {
+    val t = p?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    t.toLongOrNull()?.let { n ->
+        val ms = if (n > 100_000_000_000L) n else n * 1000
+        return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(ms))
+    }
+    return t.take(10)
+}
+
+/** F3: the result's health grade (SS best … F worst, ? unknown): solid letters in the brand font (gold for SS/S)
+ *  (gold ones with a shine passing over them), no box. */
 @Composable
 private fun HealthBadge(h: TorrentHealth.Health) {
     val i = TorrentHealth.GRADES.indexOf(h.grade)
     val gold = h.grade == "SS" || h.grade == "S"
     val color = when {
-        gold -> GoldLight
+        gold -> GoldMid
         i < 0 -> Palette.TextFaint
         i <= 2 -> Palette.Mint
         i <= 4 -> Palette.Amber
         else -> Palette.Coral
     }
-    val shape = RoundedCornerShape(r(12))
-    // Owner (12-17): the top tiers get an animated gold sheen, a highlight sweeping across every
-    // ~2 s (still, with Reduce motion or Barebones on).
-    val sweep = if (gold && !ThemeState.reduceMotion) {
-        androidx.compose.animation.core.rememberInfiniteTransition(label = "gold").animateFloat(
-            -1f, 2f,
-            androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2200, easing = androidx.compose.animation.core.LinearEasing)),
-            label = "sweep",
+    // Owner (12-17): solid letters; SS/S gold with a soft shine band passing over them only
+    // (SrcAtop in its own layer). The band starts and ends fully off the letters, then rests, so
+    // the loop has no visible jump. Still with Reduce motion or Barebones on.
+    val pass = if (gold && !ThemeState.reduceMotion) {
+        androidx.compose.animation.core.rememberInfiniteTransition(label = "shine").animateFloat(
+            0f, 1f,
+            androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween(1400, delayMillis = 1800, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            ),
+            label = "pass",
         ).value
-    } else 0.5f
-    val fill = if (gold) {
-        val w = 40f * androidx.compose.ui.platform.LocalDensity.current.density
-        androidx.compose.ui.graphics.Brush.linearGradient(
-            0f to GoldDeep, (sweep - 0.25f).coerceIn(0f, 1f) to GoldMid, sweep.coerceIn(0f, 1f) to GoldShine,
-            (sweep + 0.25f).coerceIn(0f, 1f) to GoldMid, 1f to GoldDeep,
-            start = androidx.compose.ui.geometry.Offset(0f, 0f), end = androidx.compose.ui.geometry.Offset(w, w),
-        )
-    } else androidx.compose.ui.graphics.SolidColor(color.copy(alpha = 0.14f))
+    } else -1f
+    val style = MaterialTheme.typography.titleLarge.copy(
+        fontFamily = BrandFont, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = color,
+    )
     Box(
-        Modifier.size(40.dp).clip(shape).background(fill)
-            .border(1.dp, if (gold) GoldShine.copy(alpha = 0.9f) else color.copy(alpha = 0.55f), shape)
+        Modifier.widthIn(min = 40.dp)
             .semantics { contentDescription = "Health ${h.grade}" + if (h.live) ", checked live" else "" },
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            h.grade, color = if (gold) GoldInk else color, maxLines = 1,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Black),
+            h.grade, style = style, maxLines = 1, softWrap = false,
+            modifier = Modifier
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    if (pass < 0f) return@drawWithContent
+                    val band = size.width * 0.6f
+                    // From fully left of the letters to fully right of them.
+                    val x = -band + (size.width + 2 * band) * pass
+                    val clear = androidx.compose.ui.graphics.Color.White.copy(alpha = 0f)
+                    drawRect(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            0f to clear, 0.5f to androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f), 1f to clear,
+                            start = androidx.compose.ui.geometry.Offset(x - band / 2, 0f),
+                            end = androidx.compose.ui.geometry.Offset(x + band / 2, size.height * 0.35f),
+                        ),
+                        blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop,
+                    )
+                },
         )
-        if (h.live) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(5.dp).clip(RoundedCornerShape(50)).background(if (gold) GoldInk else color))
+        // Dot: counts checked live (F3).
+        if (h.live) Box(Modifier.align(Alignment.TopEnd).size(5.dp).clip(RoundedCornerShape(50)).background(color))
     }
 }
 
-private val GoldDeep = androidx.compose.ui.graphics.Color(0xFFB8860B)
 private val GoldMid = androidx.compose.ui.graphics.Color(0xFFE6B422)
-private val GoldLight = androidx.compose.ui.graphics.Color(0xFFFFD86B)
-private val GoldShine = androidx.compose.ui.graphics.Color(0xFFFFF6D0)
-private val GoldInk = androidx.compose.ui.graphics.Color(0xFF3A2600)

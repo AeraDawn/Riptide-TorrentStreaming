@@ -1,6 +1,8 @@
 # Current task
 
 Updated 2026-12-17 10:0x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
+Beta CI: Windows no longer builds on push (owner 12-17); run "Build beta" by hand with "Also build Windows" ticked to get it.
+Built 12-17 16:4x: P55 next-episode prompt on resume inside credits (phone), search grade above the add button (letters only, shine on SS/S), publish date from Unix seconds.
 This file is the only handoff: what's in flight and where the next group's code is.
 
 ## Built 2026-12-17 10:0x: P50, P51, P52, P53, P54, P54b, F3 (+ public-only checks, DHT, history)

@@ -62,7 +62,10 @@ object Credits {
         if (m == null || v == null || (m.tmdbId == null && m.imdbId == null)) return@withContext null
         load()
         val k = key(m, v)
-        cache[k]?.let { return@withContext it }
+        cache[k]?.let {
+            TorrentEngine.debug("PLAYER") { "TheIntroDB (saved): credits ${if (it.credits > 0) "at ${it.credits / 1000}s" else "unknown"}" }
+            return@withContext it
+        }
         val q = buildList {
             if (m.tmdbId != null) add("tmdb_id=${m.tmdbId}") else add("imdb_id=${m.imdbId}")
             if (v.episode != null) { add("season=${v.season ?: 1}"); add("episode=${v.episode}") }
