@@ -3,10 +3,14 @@
 Updated 2026-12-15 15:5x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
-## Released 2026-12-17 06:2x: main = 1.8 (build 129), from beta 79b7ffe (D7 + P47 fix 1)
-`build-app.yml`: `windows` job and `test` job only when channel is beta; old-release cleanup moved to its own `prune` job.
-Main has no tests, self-test (`shared/src/beta`), test workflows or `docs/ai` (see AI_INSTRUCTIONS). README rewritten (Android only;
-Windows from beta). Stable Windows 1.7 users get no more updates. Owner self-test 06:18 of D7/P47 build: all PASS, summaries fine.
+## Built 2026-12-17 06:5x: P48 fast start (fork riptide.8), P49 stutter log, torrent names in Upload log
+Fork AeraDawn/Libtorrent4j-block-request 8c183b5 (riptide.8: `requestSpanFast`, see TASKS P48); Riptide pins its maven 25ab05f in both settings.gradle.kts.
+Riptide: `TorrentEngine.requestBlocks` → requestSpanFast (`FAST_SPAN_*`), `VerboseLog.knowTorrent` keeps real names, P49
+`PlayerController.logSmoothness` + summary "frames: …". Fork code syntax-checked against libtorrent 24a3adf; Riptide never compiled before CI.
+Likely CI errors: `player.videoDecoderCounters`/`ensureUpdated` (UnstableApi), `RiptideExtra.requestSpanFast` if the fork's maven isn't the pinned one.
+Owner to test (verbose on): resume a 4K GoT episode: playing well under 8.7 s, log "stuck ones re-asked"; Upload log lists torrent names;
+play 4K a few minutes: "PLAYER: smoothness" lines every 10 s and the summary's "frames: … heat up to …"; try the AC-3 track vs TrueHD.
+F3 torrent health in search: research, write-up in chat 12-17 (tracker scrape + DHT live counts first), waiting on owner.
 
 ## Built 2026-12-17 06:0x: D7 (log split by playback/torrent) and P47 fix 1 (finished by files)
 Never compiled before CI. D7: `VerboseLog` `playbackStart`/`playbackEnd` (TorrentStream init/`release`), `play-N.log` +

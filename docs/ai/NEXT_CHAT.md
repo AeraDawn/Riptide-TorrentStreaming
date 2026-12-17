@@ -25,7 +25,7 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Released 2026-12-17: main = 1.8 build 129 (Android only, no tests); see `CURRENT_TASK.md`. First: CI of the main and beta pushes.
-D7 still needs a normal play + Diagnostics → Upload log check (Playback N / Torrent: pastes). Next work, owner to pick:
-W2 Windows parity fixes (list in `TASKS.md`), W3/R7 Linux build + mpv (research write-up `tasks/desktop-mpv.md`, approve first),
-P47 fix 2. Still open: owner tests of F1/F2/A8, compact search, P39/P40, P34-P38, S9/S10.
+Built 2026-12-17 06:5x: P48 (fork riptide.8, faster start), P49 (stutter log), torrent names in Upload log; see `CURRENT_TASK.md`.
+First: Riptide CI result (paste `e:` lines if it failed), then owner's Upload log: GoT resume start time, smoothness lines.
+Open, owner to pick: F3 torrent health in search (research, approve plan first), W2 Windows parity, W3/R7 Linux + mpv (research), P47 fix 2.
+Still open: owner tests of F1/F2/A8, compact search, P39/P40, P34-P38, S9/S10.

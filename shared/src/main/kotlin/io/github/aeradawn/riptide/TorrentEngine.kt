@@ -1307,13 +1307,21 @@ object TorrentEngine {
         val key = piece.toLong() shl 32 or fromBlock.toLong()
         val now = System.currentTimeMillis()
         val askedAt = recentBlockAsks[key]
-        if (askedAt != null && now - askedAt < 1000) return
+        // riptide.8 leaves blocks already on order alone unless they're stuck, so asking again
+        // soon is cheap and lets a stuck block move to a faster peer sooner (P48).
+        if (askedAt != null && now - askedAt < (if (fastSpan) FAST_SPAN_EVERY_MS else 1000L)) return
         if (recentBlockAsks.size > 32) recentBlockAsks.entries.removeIf { now - it.value >= 1000 }
         recentBlockAsks[key] = now
         try {
             // riptide.5: the next 1 MB, across pieces, each block from the peer that should deliver it
             // soonest (the first 4 from two peers). Older library: 16 blocks of this piece from 3 peers.
-            if (spanRequests) try {
+            // riptide.8 (P48): the first 256 KB from 2-3 peers, and blocks of the next 2 MB stuck at a
+            // slow or snubbed peer asked again from a faster one.
+            if (fastSpan) try {
+                org.libtorrent4j.swig.RiptideExtra.requestSpanFast(session.swig(), handle.swig(), piece, fromBlock, count, peers,
+                    FAST_SPAN_DUP, FAST_SPAN_COPIES, FAST_SPAN_RESCUE, FAST_SPAN_SLOW_MS)
+            } catch (e: UnsatisfiedLinkError) { fastSpan = false }
+            if (!fastSpan && spanRequests) try {
                 org.libtorrent4j.swig.RiptideExtra.requestSpan(session.swig(), handle.swig(), piece, fromBlock, count, peers, SPAN_DUP)
             } catch (e: UnsatisfiedLinkError) { spanRequests = false }
             if (!spanRequests) org.libtorrent4j.swig.RiptideExtra.requestBlocks(session.swig(), handle.swig(), piece, fromBlock, BLOCK_REQUEST_COUNT, BLOCK_REQUEST_PEERS)
@@ -1321,7 +1329,7 @@ object TorrentEngine {
                 prevBlockRequestLogged = lastBlockRequestLogged
                 lastBlockRequestLogged = piece
                 debug("STREAM") {
-                    if (spanRequests) "asking peers for the next $count blocks from block $fromBlock of piece $piece (spread by speed)"
+                    if (spanRequests) "asking peers for the next $count blocks from block $fromBlock of piece $piece (spread by speed${if (fastSpan) ", stuck ones re-asked" else ""})"
                     else "asking the fastest peers for blocks $fromBlock-${fromBlock + BLOCK_REQUEST_COUNT - 1} of piece $piece"
                 }
             }
@@ -1334,6 +1342,7 @@ object TorrentEngine {
     }
 
     @Volatile private var spanRequests = true
+    @Volatile private var fastSpan = true
     @Volatile private var exactOnlyOk = true
 
     /**
@@ -1439,6 +1448,12 @@ object TorrentEngine {
     private const val SPAN_BLOCKS = 64
     private const val SPAN_PEERS = 8
     private const val SPAN_DUP = 4
+    /** requestSpanFast (riptide.8, P48): first 256 KB on order from 2 peers (3 while none is fast yet); of the next 2 MB, blocks not due within 600 ms asked again. */
+    private const val FAST_SPAN_DUP = 16
+    private const val FAST_SPAN_COPIES = 2
+    private const val FAST_SPAN_RESCUE = 128
+    private const val FAST_SPAN_SLOW_MS = 600
+    private const val FAST_SPAN_EVERY_MS = 300L
     /**
      * How long a uTP connect may go unanswered before it's retried over TCP. P39: 700 ms cut far or
      * slow peers short, and a raced peer is marked TCP-only for good; 2 s still beats libtorrent's 3 s.

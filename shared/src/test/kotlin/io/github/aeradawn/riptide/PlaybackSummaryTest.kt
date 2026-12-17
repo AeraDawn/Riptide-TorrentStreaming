@@ -49,4 +49,14 @@ class PlaybackSummaryTest {
         )
         assertTrue("opened → playing 3.0 s" in s, s)
     }
+
+    @Test fun smoothness() {
+        val s = run(
+            "06:39:48.788 PLAYER: state ready @147044ms",
+            "06:39:48.788 PLAYER: playing=true @147053ms",
+            "06:39:58.800 PLAYER: smoothness 10s: shown=240 dropped=0 skipped=0 lead=21.0 ms underruns=0 heat=light screen=120Hz video=23.976fps @157000ms",
+            "06:40:08.800 PLAYER: smoothness 10s: shown=231 dropped=9 skipped=2 lead=3.5 ms underruns=1 heat=moderate screen=120Hz video=23.976fps @167000ms",
+        )
+        assertTrue("frames: 9 dropped, 2 skipped · 1 audio underrun(s) · heat up to moderate" in s, s)
+    }
 }

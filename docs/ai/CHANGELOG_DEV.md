@@ -3,6 +3,11 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-17
+- Faster start: blocks at the play position stuck at slow or snubbed peers are asked again from faster ones; the first 256 KB
+  from 2-3 peers (libtorrent4j riptide.8 `requestSpanFast`, P48).
+- Stutter log: a "smoothness" line every 10 s while playing (frames dropped/skipped, decoder lead, audio underruns, heat,
+  screen and video frame rates) and a frames/heat part in the playback summary (P49, Android).
+- Upload log names each torrent (the heartbeat no longer blanks it).
 - Released to main as 1.8 (build 129): Android only (Windows build is beta-only now), no tests or self-test on main;
   README rewritten.
 - Verbose log: a file per playback (with a summary: time to play, jump waits, stalls) and per torrent, each its own paste

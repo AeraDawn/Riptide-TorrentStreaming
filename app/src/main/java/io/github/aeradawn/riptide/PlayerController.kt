@@ -83,12 +83,15 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     private var audioDecoder: String? = null
     private var droppedFrames = 0
     private var timeoutRetries = 0
+    /** P49: audio underruns since the last smoothness line. */
+    @Volatile private var underruns = 0
 
     init {
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) { videoDecoder = decoderName }
             override fun onAudioDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) { audioDecoder = decoderName }
             override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) { this@PlayerController.droppedFrames += droppedFrames }
+            override fun onAudioUnderrun(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) { underruns++ }
         })
         if (TorrentEngine.verbose) player.addAnalyticsListener(VerbosePlayerLog)
         player.addListener(object : Player.Listener {
@@ -1368,6 +1371,17 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                 delay(1000)
             }
         }
+        // P49 (verbose only): every 10 s of playing, how smoothly frames came out, so a stutter
+        // log shows whether it's dropped or late frames, the audio, heat or the screen's rate.
+        if (TorrentEngine.verbose) scope.launch {
+            var last: IntArray? = null
+            var lastLead = 0L to 0
+            while (isActive) {
+                delay(10_000)
+                if (!isPlaying) { last = null; continue }
+                runCatching { logSmoothness(last, lastLead) }.getOrNull()?.let { (now, lead) -> last = now; lastLead = lead }
+            }
+        }
         scope.launch {
             while (isActive) {
                 delay(5000)
@@ -1375,6 +1389,37 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                 prefetchNextIfNear()
             }
         }
+    }
+
+    /**
+     * P49: one "PLAYER: smoothness" line for the last 10 s: frames shown, dropped (late past
+     * ExoPlayer's limit) and skipped, the decoder's average lead (how early frames were ready;
+     * near 0 or below means late), audio underruns, the phone's heat, the screen's and the video's
+     * frame rates. Returns the counters to diff against next time.
+     */
+    private fun logSmoothness(prev: IntArray?, prevLead: Pair<Long, Int>): Pair<IntArray, Pair<Long, Int>>? {
+        val c = player.videoDecoderCounters ?: return null
+        c.ensureUpdated()
+        val now = intArrayOf(c.renderedOutputBufferCount, c.droppedBufferCount, c.skippedOutputBufferCount)
+        val lead = c.totalVideoFrameProcessingOffsetUs to c.videoFrameProcessingOffsetCount
+        if (prev != null) {
+            val shown = now[0] - prev[0]; val dropped = now[1] - prev[1]; val skipped = now[2] - prev[2]
+            val n = lead.second - prevLead.second
+            val leadMs = if (n > 0) "%.1f ms".format(java.util.Locale.US, (lead.first - prevLead.first) / 1000.0 / n) else "?"
+            val heat = if (android.os.Build.VERSION.SDK_INT >= 29) {
+                when ((activity.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager).currentThermalStatus) {
+                    0 -> "none"; 1 -> "light"; 2 -> "moderate"; 3 -> "severe"; 4 -> "critical"; 5 -> "emergency"; 6 -> "shutdown"; else -> "?"
+                }
+            } else "?"
+            @Suppress("DEPRECATION")
+            val hz = runCatching { activity.windowManager.defaultDisplay.refreshRate }.getOrDefault(0f)
+            val fps = player.videoFormat?.frameRate ?: -1f
+            val u = underruns; underruns = 0
+            TorrentEngine.debug("PLAYER", "smoothness 10s: shown=$shown dropped=$dropped skipped=$skipped lead=$leadMs underruns=$u " +
+                "heat=$heat screen=${"%.0f".format(java.util.Locale.US, hz)}Hz video=${if (fps > 0) "%.3f".format(java.util.Locale.US, fps) else "?"}fps " +
+                "@${player.currentPosition}ms")
+        } else underruns = 0
+        return now to lead
     }
 }
 

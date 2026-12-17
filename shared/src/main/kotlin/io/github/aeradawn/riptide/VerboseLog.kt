@@ -126,6 +126,8 @@ object VerboseLog {
     fun knowTorrent(hash: String, name: String) {
         if (hash.length < 8 || !TorrentEngine.verbose) return
         val h = hash.lowercase()
+        // The heartbeat's status has no name (libtorrent fills it only when asked): keep a known one.
+        if (name.isBlank() || name == "?") { known.putIfAbsent(h.take(6), h.take(8) to "?"); return }
         known[h.take(6)] = h.take(8) to name
     }
 
@@ -234,6 +236,12 @@ object VerboseLog {
         private var stallAt = ""
         private val stalls = mutableListOf<Pair<String, Long>>()
         private var kicks = 0
+        private var dropped = 0
+        private var skipped = 0
+        private var underrunTotal = 0
+        private var maxHeat = "none"
+        private val HEAT = listOf("none", "light", "moderate", "severe", "critical", "emergency", "shutdown")
+        private var smooth = false
 
         fun section() = Section("play-$n", "Playback $n · $opened · ${title.take(60)}")
 
@@ -269,6 +277,15 @@ object VerboseLog {
                     endStall(t)
                 }
             }
+            // P49 (Android): "smoothness 10s: shown=.. dropped=.. skipped=.. lead=.. underruns=.. heat=.."
+            if (b.startsWith("player: smoothness")) {
+                smooth = true
+                fun num(k: String) = Regex("\\b$k=(-?\\d+)").find(b)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                dropped += num("dropped"); skipped += num("skipped"); underrunTotal += num("underruns")
+                val h = Regex("heat=(\\w+)").find(b)?.groupValues?.get(1)
+                if (h != null && HEAT.indexOf(h) > HEAT.indexOf(maxHeat)) maxHeat = h
+                return
+            }
             if ("playing=true" in b && playingSince < 0) { playingSince = t; if (firstPlay < 0) firstPlay = t }
             if ("playing=false" in b && playingSince >= 0) { played += t - playingSince; playingSince = -1 }
         }
@@ -290,6 +307,7 @@ object VerboseLog {
             val all = stalls + open
             parts += if (all.isEmpty()) "no stalls" else
                 "${all.size} stall(s), ${s(all.sumOf { it.second })} total: ${all.joinToString { "${it.first} ${s(it.second)}" }}"
+            if (smooth) parts += "frames: $dropped dropped, $skipped skipped · $underrunTotal audio underrun(s) · heat up to $maxHeat"
             return "Playback $n summary (${title.take(60)}): ${parts.joinToString(" · ")}"
         }
     }
