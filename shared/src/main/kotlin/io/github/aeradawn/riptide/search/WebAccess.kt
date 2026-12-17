@@ -94,6 +94,10 @@ internal object BotCheck {
     )
     fun isCheck(html: String): Boolean = markers.containsMatchIn(html.take(60_000)) && !isBlock(html)
 
+    /** A tab title that means a check (or block) page; read from outside so the page can't tell. */
+    fun isCheckTitle(title: String): Boolean = titleMarkers.containsMatchIn(title)
+    private val titleMarkers = Regex("(?i)^\\s*(just a moment|attention required|checking your browser|ddos-guard|please wait|one moment|verifying)")
+
     /**
      * Cloudflare's "Sorry, you have been blocked" page (the big red X, error 1005/1006/1020):
      * the site's own firewall turns this connection away. There's no check to pass; only

@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,6 +30,35 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 // The app's buttons: round icon, back, gradient (primary) and ghost (secondary).
+
+/**
+ * The player's round buttons each sit in a slot this wide, so a row beside the seek bar
+ * (back, play, forward) lines up with the row under it (subtitles, aspect, more): the play
+ * button is a little bigger than the others.
+ */
+@Composable
+fun ButtonSlot(content: @Composable () -> Unit) = Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) { content() }
+
+/** Space between slotted player buttons (same in both rows). */
+val ButtonSlotGap = 10.dp
+
+/** "Skip intro" over the video while the opening plays (P12). */
+@Composable
+fun SkipIntroButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.6f))
+            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .bouncyClickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.SkipNext, null, tint = Color.White, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Skip intro", color = Color.White, style = MaterialTheme.typography.labelLarge)
+    }
+}
 
 @Composable
 fun CircleIconButton(icon: ImageVector, contentDescription: String, modifier: Modifier = Modifier, onClick: () -> Unit) {

@@ -13,7 +13,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -90,7 +89,7 @@ class MainActivity : ComponentActivity() {
         }
 
         // Downloads you asked for carry on in the background after a restart.
-        runCatching { if (DownloadPins.hashes().isNotEmpty() || Settings.current.passiveSeeding) SeedService.start(this) }
+        runCatching { if (DownloadPins.hashes().isNotEmpty() || Settings.current.sharesCache) SeedService.start(this) }
         io.github.aeradawn.riptide.ui.AppVersion.name = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
         Updater.onLaunch()
         setContent {
@@ -176,7 +175,7 @@ private fun StreamApp() {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     LaunchedEffect(Unit) {
         Settings.flow.collect { st ->
-            if (st.passiveSeeding) runCatching { SeedService.start(appContext); TorrentEngine.seedCached() }
+            if (st.sharesCache) runCatching { SeedService.start(appContext); TorrentEngine.seedCached() }
         }
     }
 
@@ -186,7 +185,8 @@ private fun StreamApp() {
                 NavHost(
                     navController = nav,
                     startDestination = "library",
-                    enterTransition = { fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(220))) + slideInHorizontally(tween(io.github.aeradawn.riptide.ui.motionMs(270))) { it / 6 } },
+                    // A page opens by unfolding from the top (owner: fold-outs, sleek), not sliding in sideways.
+                    enterTransition = { fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(220))) + scaleIn(tween(io.github.aeradawn.riptide.ui.motionMs(280)), initialScale = 0.94f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)) },
                     exitTransition = { fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(150))) + scaleOut(tween(io.github.aeradawn.riptide.ui.motionMs(210)), targetScale = 0.96f) },
                     popEnterTransition = { fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(220))) + scaleIn(tween(io.github.aeradawn.riptide.ui.motionMs(220)), initialScale = 0.96f) },
                     popExitTransition = { fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(150))) + slideOutHorizontally(tween(io.github.aeradawn.riptide.ui.motionMs(210))) { it / 6 } },
@@ -233,9 +233,10 @@ private fun StreamApp() {
                             DetailsScreen(
                                 mediaId = id,
                                 onBack = { nav.popBackStack() },
-                                onFixMatch = { nav.navigate("match/$id") },
+                                onFixMatch = { mid -> nav.navigate("match/$mid") },
                                 onOpenSettings = { nav.navigate("settings") },
                                 onFind = { q -> nav.navigate("find?q=" + android.net.Uri.encode(q)) },
+                                onOpenTitle = { tid -> nav.navigate("media/$tid") },
                             )
                         }
                     }

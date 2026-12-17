@@ -180,6 +180,7 @@ private fun SearchStep(draft: androidx.compose.runtime.MutableState<io.github.ae
         SettingsDraft(
             state = draft, port = mutableStateOf(""), confirmReset = mutableStateOf(false),
             preview = { draft.value = it }, leave = { it() }, onStorage = {}, onDiagnostics = {},
+            sub = mutableStateOf(null),
         )
     }
     SearchSettings(d)

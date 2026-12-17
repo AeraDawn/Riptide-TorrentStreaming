@@ -87,6 +87,9 @@ object CastManager {
         val ctx = appContext ?: return
         val stream = media.stream ?: run { _state.value = State.Failed("Nothing to convert."); return }
         stopTranscoder()
+        // Self-test 2026-12-09: the earlier direct cast's 60 s timer was still running (it only checked
+        // "still connecting?"), and failed this conversion 3 s in with "didn't respond". New attempt, new timer.
+        newAttempt()
         converting = true
         offsetMs = fromMs
         positionMs.value = fromMs
@@ -186,16 +189,30 @@ object CastManager {
 
     /** Fail if the TV hasn't started playing within [ms]: no more endless spinners. */
     private var watchdog: Job? = null
+    /** Bumped on every new cast attempt, so an old attempt's timer can't fail the next one. */
+    private var attempt = 0
     private fun armWatchdog(ms: Long, message: String) {
         watchdog?.cancel()
+        val mine = attempt
         watchdog = main.launch {
             delay(ms)
-            if (_state.value is State.Connecting) {
+            if (mine == attempt && _state.value is State.Connecting) {
                 step("Timed out: $message")
                 stopTranscoder()
                 _state.value = State.Failed(message)
             }
         }
+    }
+
+    private fun newAttempt() {
+        attempt++
+        watchdog?.cancel()
+        watchdog = null
+    }
+
+    init {
+        // Once the TV plays (or casting fails or stops), the connect timer is done.
+        main.launch { _state.collect { if (it !is State.Connecting) { watchdog?.cancel(); watchdog = null } } }
     }
 
     private var pending: Media? = null
@@ -359,6 +376,7 @@ object CastManager {
         converting = false
         offsetMs = 0
         stopTranscoder()
+        newAttempt()
         step("Casting ${media.fileName.ifEmpty { "video" }} directly to ${device.name}")
         armWatchdog(60_000, "${device.name} didn't respond. Check the TV is on and on the same network, then try again.")
         // Leave any AirPlay session; a different Chromecast is swapped when its route is selected.

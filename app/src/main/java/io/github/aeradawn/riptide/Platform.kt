@@ -44,6 +44,13 @@ object Platform {
     /** Decrypts what [seal] made; null if it can't be (key reset, damaged file). */
     fun open(sealed: ByteArray): ByteArray? = KeystoreSeal.open(sealed)
 
+    /** A shader for the animated backgrounds (AGSL): null before Android 13, or if it won't compile. */
+    fun runtimeShader(source: String): io.github.aeradawn.riptide.ui.shaders.BackdropShader? =
+        if (android.os.Build.VERSION.SDK_INT < 33) null
+        else runCatching { AgslBackdropShader(source) }
+            .onFailure { android.util.Log.w("Riptide", "Backdrop shader didn't compile; using the Canvas one", it) }
+            .getOrNull()
+
     /**
      * App-private internal storage: libtorrent 2.x memory-maps files while writing, and mmap on
      * Android's shared/external storage (FUSE) can crash the app with SIGBUS.

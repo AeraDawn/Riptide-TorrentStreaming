@@ -1,6 +1,10 @@
 package io.github.aeradawn.riptide.ui
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 
@@ -58,6 +62,8 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -119,7 +125,7 @@ internal fun TopBar(c: PlayerController, onBack: () -> Unit, onCast: () -> Unit,
                 }
             }
         }
-        if (topStats) { StatsPill(c.stats); Spacer(Modifier.width(10.dp)) }
+        if (topStats) { StatsPill(c.stats, c.light); Spacer(Modifier.width(10.dp)) }
         CircleIconButton(Icons.Rounded.Cast, "Cast to TV", onClick = onCast)
         Spacer(Modifier.width(10.dp))
         val fs by WindowControl.fullscreen
@@ -136,6 +142,7 @@ internal fun BottomBar(
     onScrub: (Long) -> Unit,
     onSeek: (Long) -> Unit,
     onSpeed: () -> Unit,
+    onSettings: () -> Unit,
     onTracks: () -> Unit,
     onResize: () -> Unit,
     onNext: () -> Unit,
@@ -169,7 +176,8 @@ internal fun BottomBar(
             TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek, thicknessScale = look.seekThickness)
         } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             // Play (and skip) beside the seek bar when the times are beside it, as in the preview.
-            inlinePlay()
+            // Their own row with the same slots and gap as the buttons below, so the two rows line up.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ButtonSlotGap)) { inlinePlay() }
             Text(left, color = Color.White, style = MaterialTheme.typography.labelLarge)
             Box(Modifier.weight(1f)) { TorrentSeekBar(position, duration, buffered, c.pieces, onScrub, onSeek, thicknessScale = look.seekThickness) }
             Text(right, color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
@@ -177,19 +185,22 @@ internal fun BottomBar(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (look.timeLayout == "ABOVE") inlinePlay()
             if (look.buttonStyle == "ICONS") {
-                CircleIconButton(Icons.Rounded.Speed, if (c.speed == 1f) "Speed" else "${c.speed}×", onClick = onSpeed)
-                CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks)
-                CircleIconButton(Icons.Rounded.AspectRatio, c.resizeLabel, onClick = onResize)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ButtonSlotGap)) {
+                    ButtonSlot { CircleIconButton(Icons.Rounded.Subtitles, "Audio & subtitles", onClick = onTracks) }
+                    ButtonSlot { CircleIconButton(Icons.Rounded.AspectRatio, c.resizeLabel, onClick = onResize) }
+                    ButtonSlot { PlayerMenu(c, onSpeed, onSettings) }
+                }
                 if (c.speed != 1f) Text("${c.speed}×", color = Color.White, style = MaterialTheme.typography.labelLarge)
             } else {
-                PillButton(if (c.speed == 1f) "Speed" else "${c.speed}×", Icons.Rounded.Speed, onClick = onSpeed)
                 PillButton("Audio & subtitles", Icons.Rounded.Subtitles, onClick = onTracks)
                 PillButton(c.resizeLabel, Icons.Rounded.AspectRatio, onClick = onResize)
+                PlayerMenu(c, onSpeed, onSettings)
+                if (c.speed != 1f) Text("${c.speed}×", color = Color.White, style = MaterialTheme.typography.labelLarge)
             }
             Spacer(Modifier.weight(1f))
             c.next?.let { n ->
-                if (look.buttonStyle == "ICONS") CircleIconButton(Icons.Rounded.SkipNext, "Next · ${n.label}", onClick = onNext)
-                else PillButton("Next · ${n.label}", Icons.Rounded.SkipNext, highlight = true, onClick = onNext)
+                if (look.buttonStyle == "ICONS") CircleIconButton(Icons.Rounded.SkipNext, "Next · ${io.github.aeradawn.riptide.EpisodeGuide.label(n, c.media)}", onClick = onNext)
+                else PillButton("Next · ${io.github.aeradawn.riptide.EpisodeGuide.label(n, c.media)}", Icons.Rounded.SkipNext, highlight = true, onClick = onNext)
             }
         }
     }
@@ -269,6 +280,51 @@ internal fun TorrentSeekBar(
                     .background(BrandGradientH)
                     .padding(vertical = 5.dp),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}
+
+/**
+ * The player's "More" menu: playback speed, and what's shown over the video (the file details
+ * readout, download speed and peers), and keeping the current video settings for the show (P13).
+ * Changes are saved like the same switches in Settings.
+ */
+@Composable
+internal fun PlayerMenu(c: PlayerController, onSpeed: () -> Unit, onSettings: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val s by io.github.aeradawn.riptide.Settings.flow.collectAsState()
+    androidx.compose.foundation.layout.Box {
+        CircleIconButton(Icons.Rounded.MoreVert, "More", onClick = { open = true })
+        androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.Dusk) {
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("Playback speed · " + if (c.speed == 1f) "Normal" else "${c.speed}×") },
+                leadingIcon = { Icon(Icons.Rounded.Speed, null) },
+                onClick = { open = false; onSpeed() },
+            )
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("Player settings") },
+                leadingIcon = { Icon(androidx.compose.material.icons.Icons.Rounded.Settings, null) },
+                onClick = { open = false; onSettings() },
+            )
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("File details") },
+                leadingIcon = { Icon(Icons.Rounded.Info, null) },
+                trailingIcon = { if (s.player.fileInfo) Icon(Icons.Rounded.Check, null, tint = Palette.Mint) },
+                onClick = { io.github.aeradawn.riptide.Settings.update { it.copy(playerLook = it.player.copy(fileInfo = !it.player.fileInfo).toJson()) } },
+            )
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("Download speed & peers") },
+                leadingIcon = { Icon(Icons.Rounded.Groups, null) },
+                trailingIcon = { if (s.showPlayerStats) Icon(Icons.Rounded.Check, null, tint = Palette.Mint) },
+                onClick = { io.github.aeradawn.riptide.Settings.update { it.copy(showPlayerStats = !it.showPlayerStats) } },
+            )
+            // P13: this speed, picture, audio and subtitles for every episode of the show.
+            if (c.media != null) androidx.compose.material3.DropdownMenuItem(
+                text = { Text(if (c.showPrefs.isEmpty) "Keep these for this show" else "Update this show's settings") },
+                leadingIcon = { Icon(androidx.compose.material.icons.Icons.Rounded.Tune, null) },
+                trailingIcon = { if (!c.showPrefs.isEmpty) Icon(Icons.Rounded.Check, null, tint = Palette.Mint) },
+                onClick = { open = false; c.keepForShow() },
             )
         }
     }
@@ -399,12 +455,15 @@ internal fun SpinButton(icon: ImageVector, description: String, direction: Float
     }
 }
 
-/** Download speed and peer count, centred under the play button. */
+/**
+ * Download speed and peer count, centred under the play button. The light shows how the download
+ * is keeping up ([StreamLight]): red no peers, yellow/orange too slow, green fine, blue whole file.
+ */
 @Composable
-internal fun StatsPill(stats: TorrentStream.Stats?) {
+internal fun StatsPill(stats: TorrentStream.Stats?, light: io.github.aeradawn.riptide.StreamLight.State) {
     val t = rememberInfiniteTransition(label = "pulse")
-    val pulse by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(630), RepeatMode.Reverse), label = "p")
-    val active = (stats?.downloadRate ?: 0) > 0
+    // A soft, slow blink.
+    val pulse by t.animateFloat(0.3f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "p")
     Row(
         Modifier
             .clip(CircleShape)
@@ -416,9 +475,9 @@ internal fun StatsPill(stats: TorrentStream.Stats?) {
         Box(
             Modifier
                 .size(8.dp)
-                .graphicsLayer { alpha = if (active) pulse else 0.4f }
+                .graphicsLayer { alpha = if (light.blink) pulse else 1f }
                 .clip(CircleShape)
-                .background(if (active) Palette.Mint else Palette.TextFaint)
+                .background(Color(light.color))
         )
         Spacer(Modifier.width(10.dp))
         Icon(Icons.Rounded.CloudDownload, null, tint = videoFg(), modifier = Modifier.size(16.dp))
@@ -508,7 +567,7 @@ internal fun UpNext(c: PlayerController, modifier: Modifier = Modifier) {
     ) {
         SectionCaption("Up next")
         Text(
-            listOfNotNull(n.label, n.episodeTitle).joinToString(" · "),
+            listOfNotNull(io.github.aeradawn.riptide.EpisodeGuide.label(n, c.media), n.episodeTitle).joinToString(" · "),
             style = MaterialTheme.typography.titleSmall,
             color = Palette.Text,
             maxLines = 2,
@@ -554,6 +613,7 @@ internal fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () ->
                     SidePanel.SPEED -> "Playback speed"
                     SidePanel.TRACKS -> "Audio & subtitles"
                     SidePanel.CAST -> "Cast to a TV"
+                    SidePanel.SETTINGS -> "Player settings"
                 },
                 style = MaterialTheme.typography.titleLarge,
                 color = Palette.Text,
@@ -567,6 +627,7 @@ internal fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () ->
                 OptionRow(if (s == 1f) "Normal" else "$s×", selected = c.speed == s) { c.changeSpeed(s) }
             }
             SidePanel.CAST -> CastPicker(c, onClose)
+            SidePanel.SETTINGS -> PlayerSettingsPanel(c)
             SidePanel.TRACKS -> {
                 @Suppress("UNUSED_VARIABLE") val version = c.tracksVersion // recompose when tracks change
                 SectionCaption("Audio", Modifier.padding(vertical = 6.dp))
@@ -611,3 +672,45 @@ internal fun videoFg(): Color = if (LocalOverVideo.current) Color.White else Pal
 
 @Composable
 internal fun videoChip(): Color = if (LocalOverVideo.current) Color.Black.copy(alpha = 0.45f) else Palette.Night
+
+/**
+ * Settings → Player and Subtitles from inside the player: playback, subtitle look and controls.
+ * Saved like the same switches in Settings. Same panel as Android's, minus phone-only gestures.
+ */
+@Composable
+private fun PlayerSettingsPanel(c: PlayerController) {
+    val s by io.github.aeradawn.riptide.Settings.flow.collectAsState()
+    fun set(change: (io.github.aeradawn.riptide.AppSettings) -> io.github.aeradawn.riptide.AppSettings) = io.github.aeradawn.riptide.Settings.update(change)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionCaption("Playback", Modifier.padding(vertical = 6.dp))
+        Toggle("Resume where you left off", "Otherwise videos always start from the beginning.", s.resumeMode != "NEVER") { on -> set { it.copy(resumeMode = if (on) "ALWAYS" else "NEVER") } }
+        Toggle("Play next episode automatically", null, s.autoPlayNext) { on -> set { it.copy(autoPlayNext = on) } }
+        if (s.autoPlayNext) {
+            Toggle("Up next when the credits start", null, s.upNextAtCredits) { on -> set { it.copy(upNextAtCredits = on) } }
+            Steps("Countdown before next episode", listOf(3, 5, 8, 10, 15), s.upNextSeconds, { "${it}s" }) { v -> set { it.copy(upNextSeconds = v) } }
+        }
+        Label("Skip intro")
+        Choice(INTRO_CHOICES, s.skipIntro) { v -> set { it.copy(skipIntro = v) }; c.changeIntroMode(v) }
+        if (c.showPrefs.skipIntro != null || c.media?.anime == true) Hint("This show uses its own skip intro setting (its page's Video settings${if (c.media?.anime == true) " or Settings → Anime" else ""}).")
+
+        SectionCaption("Subtitle look", Modifier.padding(top = 12.dp, bottom = 6.dp))
+        Steps("Text size", listOf(0.75f, 0.9f, 1f, 1.2f, 1.4f, 1.7f), s.subtitleScale, { "${(it * 100).toInt()}%" }) { v -> set { it.copy(subtitleScale = v) } }
+        Label("Text colour")
+        ColorPicker(s.subtitleColor) { v -> set { it.copy(subtitleColor = v) } }
+        Toggle("Bold text", null, s.subtitleBold) { on -> set { it.copy(subtitleBold = on) } }
+        Label("Edge")
+        Choice(listOf("OUTLINE" to "Outline", "SHADOW" to "Shadow", "RAISED" to "Raised", "DEPRESSED" to "Depressed", "NONE" to "None"), s.subtitleEdge) { v -> set { it.copy(subtitleEdge = v) } }
+        if (s.subtitleEdge != "NONE") Steps("Edge thickness", listOf(0.5f, 1f, 1.5f, 2f, 3f), s.subtitleEdgeWidth, { when (it) { 0.5f -> "Thin"; 1f -> "Normal"; 1.5f -> "Thick"; 2f -> "Heavy"; else -> "Extra heavy" } }) { v -> set { it.copy(subtitleEdgeWidth = v) } }
+        Toggle("Box behind text", "Easier to read over bright scenes.", s.subtitleBackground) { on -> set { it.copy(subtitleBackground = on) } }
+        if (s.subtitleBackground) Steps("Box opacity", listOf(0.25f, 0.4f, 0.5f, 0.63f, 0.75f, 0.9f, 1f), s.subtitleBackgroundOpacity, { "${(it * 100).toInt()}%" }) { v -> set { it.copy(subtitleBackgroundOpacity = v) } }
+        // VLC takes the subtitle look when the player starts.
+        Hint("Subtitle look changes show from the next video. Styled (ASS) subtitles keep their own look.")
+
+        SectionCaption("Controls", Modifier.padding(top = 12.dp, bottom = 6.dp))
+        Label("Skip buttons and ← → keys")
+        Choice(listOf("5" to "5 s", "10" to "10 s", "30" to "30 s"), s.skipSeconds.toString()) { v -> set { it.copy(skipSeconds = v.toInt()) } }
+        Toggle("Scroll wheel changes volume", "Scroll over the video to turn it up or down.", s.gestureVolume) { on -> set { it.copy(gestureVolume = on) } }
+        Steps("Hide controls after", listOf(2, 3, 4, 6, 8, 12), s.controlsTimeoutSec, { "${it}s" }) { v -> set { it.copy(controlsTimeoutSec = v) } }
+        Toggle("Open videos full screen", "F or double-click toggles it.", s.orientation == "LANDSCAPE") { on -> set { it.copy(orientation = if (on) "LANDSCAPE" else "AUTO") } }
+    }
+}

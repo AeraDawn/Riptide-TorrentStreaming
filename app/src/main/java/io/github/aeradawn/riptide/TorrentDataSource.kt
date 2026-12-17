@@ -28,13 +28,17 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
     /** Seek index added on the fly for MKVs that lack one (see [MkvCues]). */
     private var patch: MkvCues.Patch? = null
     private val virtualLength get() = stream.length + (patch?.extra ?: 0L)
+    /** P31: an MKV's fonts still downloading: skipped by the player, handed to libass later. */
+    private var fontSkip: LongRange? = null
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
         closed = false
         transferInitializing(dataSpec)
 
+        stream.skipFonts = true
         patch = stream.seekIndexPatch()
+        fontSkip = stream.fontSkip()
         position = dataSpec.position
         if (position > virtualLength) {
             throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
@@ -44,7 +48,8 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
         } else {
             virtualLength - position
         }
-        stream.seekTo(realOffset(position))
+        // One player, one source at a time: a reopen is that reader moving (P43).
+        stream.seekTo(realOffset(position), reopen = true)
         TorrentEngine.debug("SOURCE") { "open ${dataSpec.uri.lastPathSegment} at $position len=${dataSpec.length} → $bytesRemaining (virtual ${virtualLength}, patch=${patch != null})" }
         opened = System.currentTimeMillis(); readTotal = 0
 
@@ -68,7 +73,11 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
             val real = realOffset(position)
             // Don't read across the point where the index is inserted.
             val cap = if (p != null && position < p.insertAt) min(want.toLong(), p.insertAt - position).toInt() else want
-            val available = stream.awaitData(real, cap) { closed }
+            val sk = fontSkip
+            // Inside the skipped fonts (past their element's ID and size): read what's on disk, no
+            // waiting; the player skips these bytes by the element's size.
+            val available = if (sk != null && real >= sk.first + 12 && real <= sk.last) min(cap.toLong(), sk.last + 1 - real).toInt()
+                else stream.awaitData(real, cap) { closed }
             val file = raf ?: RandomAccessFile(stream.file, "r").also { raf = it }
             file.seek(real)
             read = file.read(buffer, offset, available)
@@ -78,6 +87,12 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
                 for (i in p.headerPatch.indices) {
                     val at = p.headerPatchAt + i - real
                     if (at in 0 until read) buffer[offset + at.toInt()] = p.headerPatch[i]
+                }
+            }
+            if (sk != null) {
+                for (i in MkvCues.SKIPPED_ID.indices) {
+                    val at = sk.first + i - real
+                    if (at in 0 until read) buffer[offset + at.toInt()] = MkvCues.SKIPPED_ID[i]
                 }
             }
         }
@@ -100,7 +115,7 @@ class TorrentDataSource(private val stream: TorrentStream) : BaseDataSource(fals
     private var readTotal = 0L
 
     override fun close() {
-        if (!closed) TorrentEngine.debug("SOURCE") { "close at $position after ${readTotal}B in ${System.currentTimeMillis() - opened}ms" }
+        if (!closed && opened > 0) TorrentEngine.debug("SOURCE") { "close at $position after ${readTotal}B in ${System.currentTimeMillis() - opened}ms" }
         closed = true
         try {
             raf?.close()

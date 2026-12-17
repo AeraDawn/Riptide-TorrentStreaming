@@ -32,7 +32,9 @@ class SeedService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private val lastSessionUpload = mutableMapOf<String, Long>()
-    private var networkPaused = false
+    // Null until the first poll, so a recreated service reapplies the engine's network policy.
+    private var networkPaused: Boolean? = null
+    private var offWifiPolls = 0
     private var passiveTick = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -69,7 +71,8 @@ class SeedService : Service() {
             var down = 0L
 
             for ((hash, th) in TorrentEngine.managedTorrents()) {
-                val passive = s.passiveSeeding
+                // Never stopped: sharing the cache, or a private torrent with "seed private forever" (T2).
+                val passive = s.sharesCache || (s.seedPrivateForever && TorrentEngine.isPrivateHash(hash))
                 if (TorrentStore.isDone(hash) && !passive) continue
                 val st = runCatching { th.status() }.getOrNull() ?: continue
 
@@ -79,9 +82,10 @@ class SeedService : Service() {
                 if (sessionUp >= prev) TorrentStore.addUploaded(hash, sessionUp - prev)
                 lastSessionUpload[hash] = sessionUp
 
-                if (st.isFinished) {
+                // P47: by its files, not libtorrent's "finished" (a kick-start's few pieces in).
+                if (Transfers.isFinished(hash, th, st)) {
                     val start = TorrentStore.seedStart(hash) ?: now.also { TorrentStore.setSeedStart(hash, it) }
-                    val ratio = TorrentStore.uploaded(hash).toDouble() / max(1L, st.totalWantedDone())
+                    val ratio = TorrentStore.uploaded(hash).toDouble() / max(1L, Transfers.completion(hash, th, st).first)
                     val ratioMet = s.seedRatio > 0 && ratio >= s.seedRatio
                     val timeMet = s.seedHours > 0 && now - start >= s.seedHours * 3_600_000L
                     if ((ratioMet || timeMet) && hash != streamingHash && !passive) {
@@ -99,12 +103,23 @@ class SeedService : Service() {
 
             runCatching { TorrentEngine.enforceStorageLimit(keepHash = streamingHash) }
             // Passive seeding: pick up anything newly cached every few minutes.
-            if (s.passiveSeeding && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
+            if (s.sharesCache && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
 
-            // Wi-Fi only: pause on mobile data, pick up again on Wi-Fi.
-            val blocked = s.wifiOnly && !TorrentEngine.onUnmeteredNetwork()
+            // Wi-Fi only: pause on mobile data, pick up again on Wi-Fi. Apply the policy
+            // on the first poll too: the service may have been recreated while the engine lives on.
+            val unmetered = TorrentEngine.onUnmeteredNetwork()
+            // Only after ~10 s off Wi-Fi: a Wi-Fi blip of a few seconds (no active network) paused
+            // everything and the playing torrent lost all its peers (back after ~6 s). Wi-Fi back: at once.
+            offWifiPolls = if (s.wifiOnly && !unmetered) offWifiPolls + 1 else 0
+            val blocked = s.wifiOnly && (offWifiPolls >= 3 || (TorrentEngine.networkPaused && !unmetered))
             if (blocked != networkPaused) {
                 networkPaused = blocked
+                val policy = when {
+                    !s.wifiOnly -> "disabled"
+                    blocked -> "paused (network is metered or unavailable)"
+                    else -> "allowed (unmetered network)"
+                }
+                TorrentEngine.note("NETWORK", "Wi-Fi-only policy: $policy")
                 TorrentEngine.setNetworkPaused(blocked)
             }
 

@@ -51,7 +51,8 @@ object SeedService {
             var down = 0L
 
             for ((hash, th) in TorrentEngine.managedTorrents()) {
-                val passive = s.passiveSeeding
+                // Never stopped: sharing the cache, or a private torrent with "seed private forever" (T2).
+                val passive = s.sharesCache || (s.seedPrivateForever && TorrentEngine.isPrivateHash(hash))
                 if (TorrentStore.isDone(hash) && !passive) continue
                 val st = runCatching { th.status() }.getOrNull() ?: continue
                 val sessionUp = st.totalUpload()
@@ -59,9 +60,10 @@ object SeedService {
                 if (sessionUp >= prev) TorrentStore.addUploaded(hash, sessionUp - prev)
                 lastSessionUpload[hash] = sessionUp
 
-                if (st.isFinished) {
+                // P47: by its files, not libtorrent's "finished" (a kick-start's few pieces in).
+                if (Transfers.isFinished(hash, th, st)) {
                     val start = TorrentStore.seedStart(hash) ?: now.also { TorrentStore.setSeedStart(hash, it) }
-                    val ratio = TorrentStore.uploaded(hash).toDouble() / max(1L, st.totalWantedDone())
+                    val ratio = TorrentStore.uploaded(hash).toDouble() / max(1L, Transfers.completion(hash, th, st).first)
                     val ratioMet = s.seedRatio > 0 && ratio >= s.seedRatio
                     val timeMet = s.seedHours > 0 && now - start >= s.seedHours * 3_600_000L
                     if ((ratioMet || timeMet) && hash != streamingHash && !passive) {
@@ -78,7 +80,7 @@ object SeedService {
             }
             runCatching { TorrentEngine.enforceStorageLimit(keepHash = streamingHash) }
             // Passive seeding: pick up anything newly cached every few minutes.
-            if (s.passiveSeeding && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
+            if (s.sharesCache && ++passiveTick % 60 == 0) runCatching { TorrentEngine.seedCached() }
 
             if (active == 0 && streamingHash == null) {
                 status.value = null

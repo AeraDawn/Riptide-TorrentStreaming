@@ -77,7 +77,7 @@ import io.github.aeradawn.riptide.Settings
 import io.github.aeradawn.riptide.formatDuration
 import kotlinx.coroutines.delay
 
-internal enum class SidePanel { TRACKS, SPEED, CAST }
+internal enum class SidePanel { TRACKS, SPEED, CAST, PICTURE, SETTINGS }
 
 internal data class SeekFx(val forward: Boolean, val seconds: Int, val stamp: Long)
 
@@ -89,7 +89,8 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
     var panel by remember { mutableStateOf<SidePanel?>(null) }
     fun poke() { controls = true; poked = System.nanoTime() }
 
-    val prefs = Settings.current
+    // Followed live: the player's own menu changes some of these.
+    val prefs by Settings.flow.collectAsState()
     val look = prefs.player
     val skipMs = prefs.skipSeconds * 1000L
     val replayIcon = when (prefs.skipSeconds) { 5 -> Icons.Rounded.Replay5; 30 -> Icons.Rounded.Replay30; else -> Icons.Rounded.Replay10 }
@@ -155,9 +156,15 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     keepScreenOn = true
                     // Subtitle look from Settings → Subtitles & audio.
                     subtitleView?.applySubtitleSettings(prefs)
+                    // Styled ASS subtitles are drawn by libass in a layer of the subtitle view.
+                    c.ass?.let { a -> subtitleView?.let { v -> a.attach(v) } }
                 }
             },
-            update = { it.resizeMode = c.resizeMode },
+            update = {
+                it.resizeMode = c.resizeMode
+                // Subtitle look can change from the player's settings panel.
+                it.subtitleView?.applySubtitleSettings(prefs)
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -167,7 +174,8 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 .fillMaxSize()
                 .pointerInput(c.locked) {
                     detectTapGestures(
-                        onTap = { if (controls) controls = false else poke() },
+                        // An open side panel (tracks, speed, cast) closes first, as on Windows (P10).
+                        onTap = { if (panel != null) { panel = null; poke() } else if (controls) controls = false else poke() },
                         onDoubleTap = { o ->
                             if (c.locked || !prefs.doubleTapSeek) return@detectTapGestures
                             val forward = o.x > size.width / 2
@@ -251,7 +259,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                     }
                     if (look.skipButtons) SpinButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds", 1f) { c.seekBy(skipMs); poke() }
                 }
-                if (prefs.showPlayerStats && look.statsPlace == "CENTER") StatsPill(c.stats)
+                if (prefs.showPlayerStats && look.statsPlace == "CENTER") StatsPill(c.stats, c.light)
             }
         }
 
@@ -269,14 +277,16 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                 onScrub = { scrubTo = it; poke() },
                 onSeek = { c.seekTo(it); scrubTo = null; poke() },
                 onSpeed = { panel = SidePanel.SPEED; poke() },
+                onPicture = { panel = SidePanel.PICTURE; poke() },
+                onSettings = { panel = SidePanel.SETTINGS; poke() },
                 onTracks = { panel = SidePanel.TRACKS; poke() },
                 onResize = { toast = c.cycleResize(); poke() },
                 onNext = { c.playNext(); poke() },
                 inlinePlay = {
                     if (!look.centerControls) {
-                        if (look.skipButtons) CircleIconButton(replayIcon, "Back ${prefs.skipSeconds} seconds") { c.seekBy(-skipMs); poke() }
-                        BarPlayButton(c.isPlaying, ended = c.playbackState == Player.STATE_ENDED) { c.togglePlay(); poke() }
-                        if (look.skipButtons) CircleIconButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds") { c.seekBy(skipMs); poke() }
+                        if (look.skipButtons) ButtonSlot { CircleIconButton(replayIcon, "Back ${prefs.skipSeconds} seconds") { c.seekBy(-skipMs); poke() } }
+                        ButtonSlot { BarPlayButton(c.isPlaying, ended = c.playbackState == Player.STATE_ENDED) { c.togglePlay(); poke() } }
+                        if (look.skipButtons) ButtonSlot { CircleIconButton(forwardIcon, "Forward ${prefs.skipSeconds} seconds") { c.seekBy(skipMs); poke() } }
                     }
                 },
             )
@@ -286,7 +296,7 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
         AnimatedVisibility(buffering && !showUi && c.error == null, Modifier.align(Alignment.Center), enter = fadeIn(), exit = fadeOut()) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 LoadingRing(Modifier.size(64.dp))
-                if (prefs.showPlayerStats) StatsPill(c.stats)
+                if (prefs.showPlayerStats) StatsPill(c.stats, c.light)
             }
         }
 
@@ -355,6 +365,10 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
+        }
+
+        if (c.introMode != "OFF" && c.inIntro(position) && !c.locked) {
+            SkipIntroButton(Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = if (showUi) 150.dp else 32.dp)) { c.skipIntro(); poke() }
         }
 
         // At the end, or as soon as the end credits start (when their time is known).

@@ -23,6 +23,10 @@ private val components = listOf(
     Triple("JmDNS", "Apache-2.0", "Finding TVs on the network (Windows)"),
     Triple("JNA", "Apache-2.0 / LGPL-2.1", "Native access (Windows)"),
     Triple("JSON-java (org.json)", "Public domain", ""),
+    Triple("crt-lottes (Timothy Lottes)", "Public domain", "CRT · arcade effect (Android)"),
+    Triple("zfast_crt (Greg Hogan)", "GPL-2.0-or-later", "CRT · TV effect (Android)"),
+    Triple("FidelityFX CAS (AMD)", "MIT", "Sharpen effects (Android)"),
+    Triple("Anime4K (bloc97)", "MIT", "Anime4K effect (Android)"),
     Triple("Google Play services (Cast, Sign-In)", "Proprietary (Android SDK terms)", "Chromecast and Google Drive on Android; see the licence note"),
 )
 

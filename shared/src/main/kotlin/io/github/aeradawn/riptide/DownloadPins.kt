@@ -32,6 +32,8 @@ object DownloadPins {
 
     fun isPinned(hash: String, index: Int): Boolean { ensure(); return "$hash:$index" in pins }
     fun hashes(): Set<String> { ensure(); return pins.map { it.substringBefore(':') }.toSet() }
+    fun files(hash: String): List<Int> { ensure(); return pins.filter { it.startsWith("$hash:") }.mapNotNull { it.substringAfter(':').toIntOrNull() } }
+    fun all(): Set<String> { ensure(); return pins.toSet() }
     fun isPinnedTorrent(hash: String): Boolean { ensure(); return pins.any { it.startsWith("$hash:") } }
 
     fun pin(videos: List<VideoEntity>) { ensure(); videos.forEach { pins += "${it.infoHash}:${it.fileIndex}" }; save() }

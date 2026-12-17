@@ -6,7 +6,6 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -133,7 +132,7 @@ fun main(args: Array<String>) {
     VerboseLog.watchUiThread({ javax.swing.SwingUtilities.invokeLater(it) }) {
         Thread.getAllStackTraces().keys.firstOrNull { it.name.startsWith("AWT-EventQueue") }
     }
-    if ((Settings.current.keepSeeding || Settings.current.passiveSeeding || runCatching { DownloadPins.hashes().isNotEmpty() }.getOrDefault(false)) && !CrashLog.previousRunCrashed) SeedService.start()
+    if ((Settings.current.keepSeeding || Settings.current.sharesCache || runCatching { DownloadPins.hashes().isNotEmpty() }.getOrDefault(false)) && !CrashLog.previousRunCrashed) SeedService.start()
     SingleInstance.listen { handleArgs(it) }
     handleArgs(args.toList())
 
@@ -294,7 +293,7 @@ private fun StreamApp() {
                                 when {
                                     toTab -> fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(140))) togetherWith fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(110)))
                                     targetState is Screen.Media || initialState is Screen.Media -> fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(180))) togetherWith fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(130)))
-                                    else -> (fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(180))) + slideInHorizontally(tween(io.github.aeradawn.riptide.ui.motionMs(220))) { it / 12 }) togetherWith fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(130)))
+                                    else -> (fadeIn(tween(io.github.aeradawn.riptide.ui.motionMs(180))) + androidx.compose.animation.scaleIn(tween(io.github.aeradawn.riptide.ui.motionMs(240)), initialScale = 0.96f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f))) togetherWith fadeOut(tween(io.github.aeradawn.riptide.ui.motionMs(130)))
                                 }
                             },
                             contentKey = { it },
@@ -344,9 +343,10 @@ private fun ScreenContent(screen: Screen) {
         is Screen.Media -> DetailsScreen(
             mediaId = screen.id,
             onBack = { Nav.back() },
-            onFixMatch = { Nav.go(Screen.Match(screen.id)) },
+            onFixMatch = { id -> Nav.go(Screen.Match(id)) },
             onOpenSettings = { Nav.tab(Screen.Settings(SettingsSection.LIBRARY)) },
             onFind = { Nav.go(Screen.Find(it)) },
+            onOpenTitle = { Nav.go(Screen.Media(it)) },
         )
         is Screen.Match -> MatchScreen(
             mediaId = screen.id,

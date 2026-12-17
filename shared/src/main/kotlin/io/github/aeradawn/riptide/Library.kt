@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -40,17 +42,26 @@ object Library {
     fun init() {
         dao = openLibraryDao()
         scope.launch { runCatching { reparseEpisodes() }; runCatching { findAnime() } }
+        // Anime episode pictures: fetched in the background from when a show is in the library
+        // (added, matched or found to be anime), not only while its page is open (A4).
+        scope.launch {
+            dao.allMedia()
+                .map { l -> l.filter { it.anime && it.kind == Kind.SHOW && it.imdbId != null }.map { Triple(it.imdbId!!, it.title, it.year) }.toSet() }
+                .distinctUntilChanged()
+                .collect { shows -> shows.forEach { (id, title, year) -> AnimeStills.ensure(id, title, year) } }
+        }
     }
 
     /**
      * Videos added before the file-name reader understood a numbering (anime "Title - 01",
      * "[Group] Title 01", "第01話"…) were filed as extra videos: read their names again, and
-     * turn a "movie" made of numbered episodes into a show. Runs once per reader version.
+     * turn a "movie" made of numbered episodes into a show. Runs once per reader version
+     * (v3: anime episodes numbered like a resolution, "One Piece - 480", were left out).
      */
     private suspend fun reparseEpisodes() {
         val prefs = Prefs("library")
         val done = prefs.getInt("reparse", 0)
-        if (done >= 2) return
+        if (done >= 3) return
         if (done == 1) {
             // The first pass turned "movies" into shows but kept their movie match (e.g. a Death
             // Note pack matched to the 2006 film): look those up again as shows.
@@ -63,7 +74,6 @@ object Library {
                 }
             }
             prefs.edit().putInt("reparse", 2).apply()
-            return
         }
         val all = dao.allVideosNow()
         for ((mediaId, vids) in all.groupBy { it.mediaId }) {
@@ -84,7 +94,7 @@ object Library {
             }
             TorrentEngine.note("APP", "Recognised ${found.size} episode${if (found.size == 1) "" else "s"} of ${m.title}")
         }
-        prefs.edit().putInt("reparse", 2).apply()
+        prefs.edit().putInt("reparse", 3).apply()
     }
 
     /**
@@ -92,7 +102,7 @@ object Library {
      * replaces a romaji one ("Shingeki no Kyojin" → "Attack on Titan"). Only checked for titles
      * in the Animation genre, so nothing else waits on AniList.
      */
-    private suspend fun withAnime(m: MediaEntity, genres: List<String>, detected: String): MediaEntity {
+    internal suspend fun withAnime(m: MediaEntity, genres: List<String>, detected: String): MediaEntity {
         if (genres.none { it.equals("Animation", true) || it.equals("Anime", true) }) return m.copy(anime = false, nativeTitle = null)
         val a = Metadata.animeInfo(m.title, m.year)
             ?: detected.takeIf { NameParser.normalize(it) != NameParser.normalize(m.title) }?.let { Metadata.animeInfo(it, m.year) }
@@ -116,7 +126,11 @@ object Library {
     private const val MIN_EPISODE_BYTES = 30L * 1024 * 1024
 
     /** Add a torrent to the library and return the movie/show it belongs to. */
-    suspend fun add(t: LoadedTorrent): Long = withContext(Dispatchers.IO) {
+    /**
+     * Adds [t] to the library. [into]: the show it was searched for (from a show's missing
+     * episodes): it joins that show, whatever its name looks like.
+     */
+    suspend fun add(t: LoadedTorrent, into: Long? = null): Long = withContext(Dispatchers.IO) {
         val hash = TorrentStore.hashOf(t.info)
         val fs = t.info.files()
         val files = (0 until fs.numFiles())
@@ -131,7 +145,13 @@ object Library {
         val torrentName = t.info.name()
         val tp = NameParser.parse(torrentName)
         val parsed = files.associateWith { NameParser.parse(it.second) }
-        val isShow = tp.season != null || parsed.values.any { it.episode != null && (it.season != null || files.size > 1) }
+        // Searched for a show's missing episodes: it's that show's, even a single file named
+        // only by its number ("One Piece - 1085.mkv").
+        val intoShow = into?.let { dao.mediaNow(it) }?.takeIf { it.kind == Kind.SHOW }
+        // A lone file counts too when its episode is clearly marked ("[SubsPlease] One Piece - 1117" was
+        // matched to the 1999 film "One Piece!"), but not a bare trailing number ("[Grp] Ocean's 11").
+        val isShow = intoShow != null || tp.season != null || tp.marked ||
+            parsed.values.any { it.episode != null && (it.season != null || it.marked || files.size > 1) }
         val kind = if (isShow) Kind.SHOW else Kind.MOVIE
         val largest = files.maxBy { it.third }
         val main = parsed.getValue(largest)
@@ -141,9 +161,11 @@ object Library {
 
         // Another season pack of a show already in the library joins that show.
         val norm = NameParser.normalize(title)
-        val existing = dao.allMediaNow().firstOrNull {
+        // Shows too only by year when both have one: "One Piece" (1999) and "One Piece" (2023)
+        // are different shows (a first season can air the year after the show's year).
+        val existing = intoShow ?: dao.allMediaNow().firstOrNull {
             it.kind == kind && (NameParser.normalize(it.detectedTitle) == norm || NameParser.normalize(it.title) == norm) &&
-                (kind == Kind.SHOW || year == null || it.year == null || it.year == year)
+                (year == null || it.year == null || (if (kind == Kind.SHOW) kotlin.math.abs(it.year - year) <= 1 else it.year == year))
         }
         val mediaId = existing?.id ?: dao.insertMedia(
             MediaEntity(kind = kind, title = title, detectedTitle = title, year = year, addedAt = now)
@@ -167,6 +189,7 @@ object Library {
         })
 
         val knownId = existing?.imdbId
+        if (existing != null && kind == Kind.MOVIE) runCatching { WatchHistory.restore(existing.id) }
         if (existing != null && knownId != null) {
             scope.launch { runCatching { fetchEpisodes(existing.id, Metadata.details(knownId, existing.kind)) } }
         } else if (Settings.current.autoMatch) {
@@ -254,33 +277,56 @@ object Library {
             dao.updateMedia(updated)
             mediaId
         }
-        if (kind == Kind.SHOW) fetchEpisodes(targetId, d)
+        if (kind == Kind.SHOW) fetchEpisodes(targetId, d) else runCatching { WatchHistory.restore(targetId) }
         targetId
     }
 
-    private suspend fun fetchEpisodes(mediaId: Long, d: Metadata.Details) {
-        if (d.episodes.isEmpty()) return
+    private suspend fun fetchEpisodes(mediaId: Long, d: Metadata.Details): Unit = fillEpisodes(mediaId, d.episodes)
+
+    /**
+     * Gives a show's episodes their names, summaries and pictures from its listing (and
+     * numbers anime episodes counted straight through by season). Run when it's matched, when
+     * torrents join it, and whenever its page has the listing: a listing that didn't come at
+     * match time (long anime) is filled in later instead of staying blank until a re-match.
+     * Writes only what changed.
+     */
+    suspend fun fillEpisodes(mediaId: Long, episodes: List<Metadata.Episode>): Unit = withContext(Dispatchers.IO) {
+        if (episodes.isEmpty()) return@withContext
         // Anime is often numbered straight through ("- 87"), not by season: an episode 1 number
         // the show's first season doesn't have is counted through the seasons in order instead.
-        val inOrder = d.episodes.filter { it.season > 0 }.sortedWith(compareBy({ it.season }, { it.episode }))
-        dao.videosForNow(mediaId).filter { it.episode != null }.forEach { v0 ->
-            var v = v0
-            val season = v.season ?: 1
-            if (season == 1 && d.episodes.none { it.season == 1 && it.episode == v.episode }) {
-                inOrder.getOrNull((v.episode ?: 0) - 1)?.let { e ->
-                    v = v.copy(season = e.season, episode = e.episode)
-                    dao.updateVideo(v)
+        val inOrder = episodes.filter { it.season > 0 }.sortedWith(compareBy({ it.season }, { it.episode }))
+        val byKey = episodes.associateBy { it.season to it.episode }
+        val videos = dao.videosForNow(mediaId).filter { it.episode != null }
+        val shifts = if (dao.mediaNow(mediaId)?.anime == true) AnimeOrder.shifts(videos, inOrder.map { it.title }) else emptyMap()
+        libraryBatch {
+            videos.forEach { v0 ->
+                var v = v0
+                val season = v.season ?: 1
+                val shifted = shifts[v.infoHash]?.let { AnimeOrder.shifted(it, v) }
+                if (shifted != null) {
+                    inOrder.getOrNull(shifted - 1)?.let { e -> v = v.copy(season = e.season, episode = e.episode) }
+                } else if (season == 1 && (1 to v.episode!!) !in byKey) {
+                    inOrder.getOrNull(v.episode!! - 1)?.let { e -> v = v.copy(season = e.season, episode = e.episode) }
                 }
-            }
-            d.episodes.firstOrNull { it.season == (v.season ?: 1) && it.episode == v.episode }?.let { e ->
-                dao.updateVideo(v.copy(episodeTitle = e.title, episodeOverview = e.overview, stillUrl = e.stillUrl))
+                byKey[(v.season ?: 1) to v.episode!!]?.let { e ->
+                    v = v.copy(episodeTitle = e.title, episodeOverview = e.overview, stillUrl = e.stillUrl ?: v.stillUrl)
+                }
+                if (v != v0) dao.updateVideo(v)
             }
         }
+        // Episodes added again after their torrents were removed: watched marks and resume points back.
+        runCatching { WatchHistory.restore(mediaId) }
     }
+
+    /** [fillEpisodes] from a show's page listing. */
+    suspend fun fillEpisodesFromGuide(mediaId: Long, guide: List<EpisodeGuide.Entry>): Unit =
+        fillEpisodes(mediaId, guide.map { Metadata.Episode(it.season, it.episode, it.title, it.overview, it.stillUrl) })
 
     /** Remove a movie/show, its torrents (if nothing else uses them) and downloaded data. */
     suspend fun remove(mediaId: Long) = withContext(Dispatchers.IO) {
-        val hashes = dao.videosForNow(mediaId).map { it.infoHash }.distinct()
+        val vids = dao.videosForNow(mediaId)
+        WatchHistory.remember(dao.mediaNow(mediaId), vids)
+        val hashes = vids.map { it.infoHash }.distinct()
         dao.deleteVideosFor(mediaId)
         dao.deleteMedia(mediaId)
         for (hash in hashes) {
@@ -298,7 +344,9 @@ object Library {
      * unless [keepTitles] (the other device only took the torrent out of a title it kept).
      */
     suspend fun removeTorrent(hash: String, keepTitles: Boolean = false) = withContext(Dispatchers.IO) {
-        val mediaIds = dao.allVideosNow().filter { it.infoHash == hash }.map { it.mediaId }.distinct()
+        val gone = dao.allVideosNow().filter { it.infoHash == hash }
+        val mediaIds = gone.map { it.mediaId }.distinct()
+        for ((id, vs) in gone.groupBy { it.mediaId }) WatchHistory.remember(dao.mediaNow(id), vs)
         libraryBatch {
             dao.deleteVideosOfTorrent(hash)
             if (!keepTitles) for (id in mediaIds) if (dao.videosForNow(id).isEmpty()) dao.deleteMedia(id)
@@ -323,6 +371,8 @@ object Library {
             dao.touchTorrent(video.infoHash, now)
             dao.touchMedia(video.mediaId, now)
         }
+        // H2: the sitting this save belongs to, for the watch history viewer.
+        runCatching { PlayLog.record(video, dao.mediaNow(video.mediaId), positionMs, durationMs) }
         // Just finished: sync soon. Otherwise only resume points changed (Drive): no rush.
         io.github.aeradawn.riptide.sync.SyncManager.requestSync(if (watched && !video.watched) 3_000 else 60_000)
     }
@@ -349,6 +399,7 @@ object Library {
      * removed too, and a torrent nothing uses any more is deleted with its downloaded data.
      */
     suspend fun removeVideos(videos: Collection<VideoEntity>) = withContext(Dispatchers.IO) {
+        for ((id, vs) in videos.groupBy { it.mediaId }) WatchHistory.remember(dao.mediaNow(id), dao.videosForNow(id).filter { v -> vs.any { it.key == v.key } })
         libraryBatch {
             videos.forEach { dao.deleteVideo(it.infoHash, it.fileIndex) }
             for (id in videos.map { it.mediaId }.distinct()) if (dao.videosForNow(id).isEmpty()) dao.deleteMedia(id)
@@ -395,7 +446,9 @@ object Library {
      * deleted when nothing else in the library uses it.
      */
     suspend fun removeTorrentFrom(mediaId: Long, hash: String) = withContext(Dispatchers.IO) {
-        libraryBatch { dao.videosForNow(mediaId).filter { it.infoHash == hash }.forEach { dao.deleteVideo(hash, it.fileIndex) } }
+        val gone = dao.videosForNow(mediaId).filter { it.infoHash == hash }
+        WatchHistory.remember(dao.mediaNow(mediaId), gone)
+        libraryBatch { gone.forEach { dao.deleteVideo(hash, it.fileIndex) } }
         if (dao.videoCount(hash) == 0) {
             // Other devices remove it too: tell them to keep the title (only the torrent went).
             runCatching { io.github.aeradawn.riptide.sync.SyncStore.let { it.putSet(KEEP_TITLE, it.set(KEEP_TITLE) + hash) } }
@@ -485,13 +538,13 @@ object AddController {
      * Adds in the background without opening the add sheet or the show page, so torrent search
      * can keep adding. Waits until the torrent is in the library; returns its show/film id.
      */
-    suspend fun addQuietly(magnet: String? = null, bytes: ByteArray? = null): Long {
+    suspend fun addQuietly(magnet: String? = null, bytes: ByteArray? = null, into: Long? = null): Long {
         val t = when {
             bytes != null -> withContext(Dispatchers.IO) { TorrentEngine.parseTorrentFile(bytes) }
             magnet != null && magnet.trim().startsWith("magnet:?") -> TorrentEngine.fetchMetadata(magnet.trim())
             else -> throw IOException("That doesn't look like a torrent.")
         }
-        val id = Library.add(t)
+        val id = Library.add(t, into)
         if (Settings.current.autoRemoveDuplicates) runCatching {
             val plan = Duplicates.plan(id)
             if (!plan.isEmpty) Duplicates.apply(plan)

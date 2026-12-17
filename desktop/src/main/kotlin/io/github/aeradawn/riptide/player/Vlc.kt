@@ -47,8 +47,9 @@ object Vlc {
             "--network-caching=${(s.bufferSeconds.coerceIn(1, 30) * 1000).coerceAtMost(5000)}",
             "--freetype-rel-fontsize=$rel",
             "--freetype-color=$color",
-            "--freetype-bold",
         )
+        // Forcing bold on everything hid the subtitles' own bold (S5): only when asked for.
+        if (s.subtitleBold) list += "--freetype-bold"
         if (s.subtitleBackground) {
             list += listOf(
                 "--freetype-background-opacity=${(s.subtitleBackgroundOpacity.coerceIn(0f, 1f) * 255).toInt()}",
@@ -56,10 +57,14 @@ object Vlc {
             )
         }
         val edgeColor = SubtitleColors.rgb(s.subtitleEdgeColor, 0)
+        // Edge thickness (S6): VLC's outline is 0-50 (normal 4), its shadow distance 0-1.
+        val w = s.subtitleEdgeWidth.coerceIn(0.25f, 4f)
+        val outline = (4 * w).toInt().coerceIn(1, 16)
+        val shadow = "%.2f".format(java.util.Locale.US, (0.06f * w).coerceIn(0.02f, 0.25f))
         list += when (s.subtitleEdge) {
             "NONE" -> listOf("--freetype-outline-thickness=0", "--freetype-shadow-opacity=0")
-            "SHADOW", "RAISED", "DEPRESSED" -> listOf("--freetype-outline-thickness=0", "--freetype-shadow-opacity=200", "--freetype-shadow-color=$edgeColor", "--freetype-shadow-distance=0.06")
-            else -> listOf("--freetype-outline-thickness=4", "--freetype-outline-color=$edgeColor", "--freetype-outline-opacity=255", "--freetype-shadow-opacity=0")
+            "SHADOW", "RAISED", "DEPRESSED" -> listOf("--freetype-outline-thickness=0", "--freetype-shadow-opacity=200", "--freetype-shadow-color=$edgeColor", "--freetype-shadow-distance=$shadow")
+            else -> listOf("--freetype-outline-thickness=$outline", "--freetype-outline-color=$edgeColor", "--freetype-outline-opacity=255", "--freetype-shadow-opacity=0")
         }
         if (!s.verboseLog) list += "--quiet"
         if (forConverter) list += listOf("--sout-keep", "--no-sout-display")

@@ -54,7 +54,9 @@ import androidx.compose.material.icons.rounded.LocalMovies
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Settings as CogIcon
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Visibility
@@ -96,7 +98,7 @@ import io.github.aeradawn.riptide.VideoEntity
 /** LIBRARY: shows, movies and anime as swipeable sections of one tab (CombinedLibrary). */
 enum class LibraryMode { HOME, SEARCH, SHOWS, MOVIES, ANIME, LIBRARY }
 
-private enum class SortBy(val label: String) { RECENT("Recently added"), WATCHED("Last watched"), TITLE("Title"), RATING("Rating"), YEAR("Year") }
+internal enum class SortBy(val label: String) { RECENT("Recently added"), WATCHED("Last watched"), TITLE("Title"), RATING("Rating"), YEAR("Year") }
 
 /** Ids already animated in, so scrolling back doesn't replay entrances. */
 private val introduced = mutableSetOf<Long>()
@@ -143,7 +145,10 @@ private fun LibraryScreenContent(
     val matching by Library.matching.collectAsState()
     val settings by Settings.flow.collectAsState()
 
-    var chosenKind by rememberSaveable { mutableStateOf("ALL") }
+    // The Search page keeps its text, filters and scroll in SearchMemory, so coming back from a
+    // title's page finds it as it was (rememberSaveable alone is lost on Windows and for browsing).
+    val remembered = mode == LibraryMode.SEARCH
+    var chosenKind by if (remembered) SearchMemory.kind else rememberSaveable { mutableStateOf("ALL") }
     val kind = when (mode) { LibraryMode.SHOWS -> Kind.SHOW; LibraryMode.MOVIES -> Kind.MOVIE; LibraryMode.ANIME -> "ALL"; else -> chosenKind }
     // With the Anime tab on, anime lives there and not under Shows or Movies.
     val animeTab = settings.animeCategory
@@ -151,11 +156,41 @@ private fun LibraryScreenContent(
     if (mode == LibraryMode.SEARCH) {
         androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
     }
-    var genre by rememberSaveable { mutableStateOf<String?>(null) }
+    var genre by if (remembered) SearchMemory.genre else rememberSaveable { mutableStateOf<String?>(null) }
     // Home: most recently played first when the home look asks for it.
-    var sort by rememberSaveable(settings.home.recentFirst) { mutableStateOf(if (mode == LibraryMode.HOME && settings.home.recentFirst) SortBy.WATCHED else SortBy.RECENT) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var unwatchedOnly by rememberSaveable { mutableStateOf(false) }
+    var sort by if (remembered) SearchMemory.sort else rememberSaveable(settings.home.recentFirst) { mutableStateOf(if (mode == LibraryMode.HOME && settings.home.recentFirst) SortBy.WATCHED else SortBy.RECENT) }
+    var query by if (remembered) SearchMemory.query else rememberSaveable { mutableStateOf("") }
+    var unwatchedOnly by if (remembered) SearchMemory.unwatchedOnly else rememberSaveable { mutableStateOf(false) }
+    // Search page: shows and films from the catalogue too, not only what's in the library.
+    // Opening one doesn't add it; its page has "Add to library".
+    var catalogue by remember { mutableStateOf<List<io.github.aeradawn.riptide.Metadata.SearchResult>>(emptyList()) }
+    var catalogueLoading by remember { mutableStateOf(false) }
+    if (mode == LibraryMode.SEARCH) androidx.compose.runtime.LaunchedEffect(query, kind) {
+        val q = query.trim()
+        if (q.length < 2) { catalogue = emptyList(); catalogueLoading = false; return@LaunchedEffect }
+        val k = if (kind == "ALL") null else kind
+        val inLibrary = Library.media.value.orEmpty().mapNotNull { it.imdbId }.toSet()
+        // F2: a query seen before shows at once; otherwise a short pause, and each key press
+        // cancels the last search (this effect restarts on every change of query).
+        io.github.aeradawn.riptide.Metadata.cachedSuggest(q, k)?.let { hit ->
+            catalogue = hit.filter { it.id !in inLibrary }.sortedByDescending { it.rank }.take(30)
+            catalogueLoading = false
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(150)
+        catalogueLoading = true
+        val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { io.github.aeradawn.riptide.Metadata.suggest(q, k) }.getOrDefault(emptyList())
+        }
+        catalogue = found.filter { it.id !in inLibrary }.sortedByDescending { it.rank }.take(30)
+        catalogueLoading = false
+    }
+
+    // F2: an empty search box browses the catalogue (genre, sort, year, rating) instead of listing the library.
+    val browsing = mode == LibraryMode.SEARCH && query.isBlank()
+    val browse = if (mode == LibraryMode.SEARCH) rememberBrowseState(SearchMemory.browse, kind, browsing) else null
+    // Search page: just the search bar; the filters (kind, sort, genres…) open from a button beside it.
+    var filtersOpen by SearchMemory.filtersOpen
 
     val all = media.orEmpty()
     val byMedia = remember(videos) { videos.groupBy { it.mediaId } }
@@ -229,6 +264,7 @@ private fun LibraryScreenContent(
         Aurora(Modifier.backdropArea(380.dp))
 
         LazyVerticalGrid(
+            state = if (remembered) SearchMemory.grid else androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
             columns = if (home.layout == "LIST") GridCells.Adaptive(if (Platform.isDesktop) 440.dp else 320.dp) else GridCells.Adaptive(posterWidth),
             modifier = Modifier.fillMaxSize(),
             contentPadding = if (Platform.isDesktop) PaddingValues(start = 36.dp, end = 36.dp, bottom = 110.dp + bottomInset)
@@ -310,31 +346,34 @@ private fun LibraryScreenContent(
                     HeroBanner(h, continueWatching.firstOrNull()?.takeIf { it.second.id == h.id }?.first) { onOpen(h.id) }
                 }
             }
-            if (all.isNotEmpty() && (home.search || mode == LibraryMode.SEARCH)) {
-                item(span = { GridItemSpan(maxLineSpan) }) { SearchField(query, searchFocus) { query = it } }
-            }
             if (mode == LibraryMode.SEARCH) {
+                // The search field, and a menu with "Find torrents" (searching your sites by text).
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(r(18)))
-                            .background(Palette.Night)
-                            .aeroGloss(0.3f)
-                            .bouncyClickable(pressedScale = 0.98f) { onFind(query) }
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(38.dp).clip(RoundedCornerShape(r(12))).background(BrandGradient), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.TravelExplore, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { SearchField(query, searchFocus, placeholder = "Search") { query = it } }
+                        Spacer(Modifier.width(8.dp))
+                        // A dot on the button when a filter is set while they're hidden.
+                        val filterSet = chosenKind != "ALL" || (if (browsing) browse?.changed == true else genre != null || unwatchedOnly)
+                        Box {
+                            CircleIconButton(Icons.Rounded.Tune, if (filtersOpen) "Hide filters" else "Filters") { filtersOpen = !filtersOpen }
+                            if (filterSet && !filtersOpen) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(9.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Palette.Coral))
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(if (query.isBlank()) "Find new torrents" else "Find torrents for “${query.trim()}”", style = MaterialTheme.typography.titleSmall)
-                            Text("Search your sites through Jackett or Prowlarr", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                        Spacer(Modifier.width(8.dp))
+                        Box {
+                            var menu by remember { mutableStateOf(false) }
+                            CircleIconButton(Icons.Rounded.MoreVert, "More") { menu = true }
+                            androidx.compose.material3.DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = Palette.Dusk) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(if (query.isBlank()) "Find new torrents" else "Find torrents for “${query.trim()}”") },
+                                    leadingIcon = { Icon(Icons.Rounded.TravelExplore, null) },
+                                    onClick = { menu = false; onFind(query) },
+                                )
+                            }
                         }
                     }
                 }
+            } else if (all.isNotEmpty() && home.search) {
+                item(span = { GridItemSpan(maxLineSpan) }) { SearchField(query, searchFocus) { query = it } }
             }
             if (mode == LibraryMode.HOME && home.continueWatching && continueWatching.isNotEmpty() && query.isBlank()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -351,7 +390,10 @@ private fun LibraryScreenContent(
                     }
                 }
             }
-            if (all.isNotEmpty() && (home.filters || home.genres || mode == LibraryMode.SEARCH)) {
+            if (browsing && browse != null) {
+                browseItems(browse, kind, showFilters = filtersOpen, onKind = { chosenKind = it }) { r -> onOpen(io.github.aeradawn.riptide.Previews.open(r)) }
+            }
+            if (!browsing && all.isNotEmpty() && (if (mode == LibraryMode.SEARCH) filtersOpen else home.filters || home.genres)) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (home.filters || mode == LibraryMode.SEARCH) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -394,9 +436,17 @@ private fun LibraryScreenContent(
                     }
                 }
             }
+            // Search: library matches first under their own heading, catalogue results below (F2).
+            if (mode == LibraryMode.SEARCH && query.isNotBlank() && filtered.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "library-caption") { SectionCaption("In your library") }
+            }
             when {
-                media == null -> Unit
+                media == null || browsing -> Unit
+                all.isEmpty() && mode == LibraryMode.SEARCH -> Unit
                 all.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) { EmptyLibrary(onAdd) }
+                filtered.isEmpty() && mode == LibraryMode.SEARCH -> if (query.isNotBlank()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text("Nothing in your library by that name.", color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
+                }
                 filtered.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
                         "Nothing matches those filters.",
@@ -450,6 +500,21 @@ private fun LibraryScreenContent(
                     ) { selection.click(m.id) { onOpen(m.id) } }
                 }
             }
+            // From the catalogue: shows and films not in the library.
+            if (mode == LibraryMode.SEARCH && query.trim().length >= 2) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "catalogue-caption") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SectionCaption(if (catalogue.isEmpty() && !catalogueLoading) "Not found elsewhere either" else "More to add")
+                        if (catalogueLoading) {
+                            Spacer(Modifier.width(10.dp))
+                            androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), color = Palette.Coral, strokeWidth = 2.dp)
+                        }
+                    }
+                }
+                itemsIndexed(catalogue, key = { _, r -> "cat-${r.id}" }) { i, r ->
+                    CatalogueTile(r, Modifier.entrance(i)) { onOpen(io.github.aeradawn.riptide.Previews.open(r)) }
+                }
+            }
             // More than the Home tab's limit: a button for the rest.
             val hidden = if (shelves.isNotEmpty()) shelves.sumOf { (it.second.size - homeLimit).coerceAtLeast(0) } else (rest.size - homeLimit).coerceAtLeast(0)
             if (hidden > 0 && homeLimit != Int.MAX_VALUE) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -491,8 +556,26 @@ private fun LibraryScreenContent(
     }
 }
 
+/** A show or film from the catalogue (not in the library): its poster, title and year. */
 @Composable
-private fun SearchField(value: String, focus: androidx.compose.ui.focus.FocusRequester, onChange: (String) -> Unit) {
+internal fun CatalogueTile(hit: io.github.aeradawn.riptide.Metadata.SearchResult, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(modifier.bouncyClickable(pressedScale = 0.96f, onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        NetImage(hit.posterUrl, Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(r(14))).background(Palette.Night))
+        Text(hit.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(
+            listOfNotNull(hit.year?.toString(), if (hit.kind == Kind.SHOW) "Show" else "Film").joinToString(" · "),
+            style = MaterialTheme.typography.labelSmall, color = Palette.TextDim,
+        )
+    }
+}
+
+@Composable
+internal fun SearchField(
+    value: String,
+    focus: androidx.compose.ui.focus.FocusRequester,
+    placeholder: String = "Search titles, genres, years…",
+    onChange: (String) -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -506,7 +589,8 @@ private fun SearchField(value: String, focus: androidx.compose.ui.focus.FocusReq
         Icon(Icons.Rounded.Search, null, tint = Palette.TextDim)
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text("Search titles, genres, years…", color = Palette.TextFaint)
+            // One line: a long hint is cut, never wrapped (typed text scrolls sideways, singleLine).
+            if (value.isEmpty()) Text(placeholder, color = Palette.TextFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
                 value = value,
                 onValueChange = onChange,
@@ -527,7 +611,7 @@ private fun SearchField(value: String, focus: androidx.compose.ui.focus.FocusReq
 
 /** All / Movies / Shows with a sliding gradient indicator. */
 @Composable
-private fun KindSwitch(selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
+internal fun KindSwitch(selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
     val options = listOf(
         Triple("ALL", "All", Icons.Rounded.LocalMovies),
         Triple(Kind.MOVIE, "Movies", Icons.Rounded.Movie),
@@ -735,7 +819,7 @@ private fun HeroBanner(media: MediaEntity, resume: VideoEntity?, onOpen: () -> U
             Text(if (resume != null) "Continue watching" else "Recently added", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
             Text(media.title, style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             resume?.let { v ->
-                Text(v.label, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
+                Text(io.github.aeradawn.riptide.EpisodeGuide.label(v, media), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
                 ProgressLine(v.progress, Modifier.fillMaxWidth(0.4f))
             }
         }
@@ -784,7 +868,7 @@ private fun ContinueCard(video: VideoEntity, media: MediaEntity, modifier: Modif
                 Text(media.title, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (media.kind == Kind.SHOW) {
                     Text(
-                        listOfNotNull(video.label, video.episodeTitle).joinToString(" · "),
+                        listOfNotNull(io.github.aeradawn.riptide.EpisodeGuide.label(video, media), video.episodeTitle).joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.8f),
                         maxLines = 1,
@@ -870,4 +954,16 @@ private fun ViewChip(text: String, on: Boolean, onClick: () -> Unit) {
             .bouncyClickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) { Text(text, style = MaterialTheme.typography.labelLarge, color = if (on) Palette.Text else Palette.TextDim) }
+}
+
+/** The Search page's state for the app's run: text, filters, browse results and scroll position. */
+internal object SearchMemory {
+    val query = androidx.compose.runtime.mutableStateOf("")
+    val kind = androidx.compose.runtime.mutableStateOf("ALL")
+    val genre = androidx.compose.runtime.mutableStateOf<String?>(null)
+    val sort = androidx.compose.runtime.mutableStateOf(SortBy.RECENT)
+    val unwatchedOnly = androidx.compose.runtime.mutableStateOf(false)
+    val filtersOpen = androidx.compose.runtime.mutableStateOf(false)
+    val browse = BrowseState()
+    val grid = androidx.compose.foundation.lazy.grid.LazyGridState()
 }

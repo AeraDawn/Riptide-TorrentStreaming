@@ -41,7 +41,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.aeradawn.riptide.DownloadPins
 import io.github.aeradawn.riptide.Library
+import io.github.aeradawn.riptide.VideoEntity
 import io.github.aeradawn.riptide.Settings
 import io.github.aeradawn.riptide.TorrentEngine
 import io.github.aeradawn.riptide.formatBytes
@@ -58,18 +60,37 @@ fun StorageScreen(onBack: () -> Unit) {
     var refresh by remember { mutableIntStateOf(0) }
     var lifetime by remember { mutableStateOf(Triple(LifetimeStats.downloaded, LifetimeStats.uploaded, LifetimeStats.ratio)) }
     var confirm by remember { mutableStateOf<Pair<String, String>?>(null) } // hash/"ALL" to label
-    LaunchedEffect(refresh) {
+    // T4: your downloads ("hash:index" → bytes here), apart from the viewing cache.
+    var downloads by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    // How far each download is (null when its torrent isn't loaded): files are full size on disk from the start.
+    var progress by remember { mutableStateOf<Map<String, Float?>>(emptyMap()) }
+    var confirmRemove by remember { mutableStateOf<VideoEntity?>(null) }
+    val pinsVersion by DownloadPins.version.collectAsState()
+    val videos by Library.videos.collectAsState()
+    val media by Library.media.collectAsState()
+    LaunchedEffect(refresh, pinsVersion) {
         while (true) {
             usage = withContext(Dispatchers.IO) { TorrentEngine.diskUsage() }
+            downloads = withContext(Dispatchers.IO) {
+                DownloadPins.all().associateWith { k -> k.substringAfter(':').toIntOrNull()?.let { TorrentEngine.fileBytes(k.substringBefore(':'), it) } ?: 0L }
+            }
+            progress = withContext(Dispatchers.IO) {
+                downloads.keys.associateWith { k -> k.substringAfter(':').toIntOrNull()?.let { TorrentEngine.fileProgress(k.substringBefore(':'), it) } }
+            }
             lifetime = Triple(LifetimeStats.downloaded, LifetimeStats.uploaded, LifetimeStats.ratio)
             delay(3000)
         }
     }
     val names = torrents.associate { it.infoHash to it.name }
     val total = usage.values.sum()
+    val downloadTotal = downloads.values.sum().coerceAtMost(total)
+    val cacheTotal = total - downloadTotal
+    val keepDownloads = Settings.current.keepDownloads
+    // With "Keep downloads" on, only the viewing cache counts against the limit.
+    val counted = if (keepDownloads) cacheTotal else total
     val limit = Settings.current.storageLimitBytes
     val fraction by animateFloatAsState(
-        if (limit > 0) (total.toFloat() / limit).coerceIn(0f, 1f) else 0f,
+        if (limit > 0) (counted.toFloat() / limit).coerceIn(0f, 1f) else 0f,
         spring(dampingRatio = 0.7f, stiffness = 192f),
         label = "usage",
     )
@@ -92,9 +113,13 @@ fun StorageScreen(onBack: () -> Unit) {
                 Panel {
                     Text(formatBytes(total), style = MaterialTheme.typography.displaySmall)
                     Text(
-                        if (limit > 0) "used of your ${formatBytes(limit)} limit" else "used · no limit set (Settings → Storage)",
+                        if (limit > 0) "used · ${if (keepDownloads) "viewing cache: " else ""}${formatBytes(counted)} of your ${formatBytes(limit)} limit" else "used · no limit set (Settings → Storage)",
                         color = Palette.TextDim,
                     )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        LifetimeFigure("Your downloads", formatBytes(downloadTotal), Palette.Amber)
+                        LifetimeFigure("Viewing cache", formatBytes(cacheTotal), Palette.Sky)
+                    }
                     if (limit > 0) {
                         Box(Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).background(Palette.Haze)) {
                             Box(Modifier.fillMaxWidth(fraction).height(12.dp).clip(CircleShape).background(BrandGradientH))
@@ -127,6 +152,30 @@ fun StorageScreen(onBack: () -> Unit) {
             }
             item { Text("Nothing downloaded yet.", color = Palette.TextDim, modifier = Modifier.padding(8.dp)) }
             }
+            if (downloads.isNotEmpty()) {
+                item { SectionCaption("Your downloads") }
+                val byKey = videos.associateBy { "${it.infoHash}:${it.fileIndex}" }
+                val titles = media.orEmpty().associate { it.id to it.title }
+                val rows = downloads.entries.mapNotNull { (k, b) -> byKey[k]?.let { it to b } }
+                    .sortedWith(compareBy({ titles[it.first.mediaId].orEmpty() }, { it.first.season ?: 0 }, { it.first.episode ?: 0 }))
+                itemsIndexed(rows, key = { _, r -> "dl:${r.first.infoHash}:${r.first.fileIndex}" }) { i, (v, bytes) ->
+                    Row(
+                        Modifier.fillMaxWidth().animateItem().entrance(i).clip(RoundedCornerShape(r(16))).background(Palette.Night).padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(titles[v.mediaId] ?: v.fileName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                (if (v.season != null || v.episode != null) "${v.label} · " else "") +
+                                    formatBytes(bytes) + (progress["${v.infoHash}:${v.fileIndex}"]?.takeIf { it < 0.999f }?.let { " · downloading, ${(it * 100).toInt()}%" } ?: ""),
+                                style = MaterialTheme.typography.labelMedium, color = Palette.Amber,
+                            )
+                        }
+                        CircleIconButton(Icons.Rounded.Delete, "Remove download") { confirmRemove = v }
+                    }
+                }
+                item { SectionCaption("By torrent (downloads and cache)") }
+            }
             itemsIndexed(usage.entries.sortedByDescending { it.value }.toList(), key = { _, e -> e.key }) { i, (hash, bytes) ->
                 val name = names[hash] ?: "Older download (${hash.take(12)})"
                 Row(
@@ -147,6 +196,22 @@ fun StorageScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    confirmRemove?.let { v ->
+        AlertDialog(
+            onDismissRequest = { confirmRemove = null },
+            containerColor = Palette.Dusk,
+            title = { Text("Remove this download?") },
+            text = { Text("${v.label} is deleted from this ${io.github.aeradawn.riptide.Platform.deviceName} and no longer kept. It stays in your library and streams when you play it.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRemove = null
+                    scope.launch { TorrentEngine.removeDownload(v); refresh++ }
+                }) { Text("Remove", color = Palette.Coral) }
+            },
+            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } },
+        )
     }
 
     confirm?.let { (target, label) ->

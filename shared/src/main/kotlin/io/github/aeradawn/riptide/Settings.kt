@@ -27,7 +27,7 @@ private const val ALERT_MASK = (1 shl 0) or (1 shl 1) or (1 shl 2) or (1 shl 3) 
 data class AppSettings(
     // ---- Appearance ----
     /** Colour theme (a key of the themes in ui/Theme.kt). */
-    val themeMode: String = "AERO",
+    val themeMode: String = "GALAXY",
     /** LIGHT, DARK or BLACK (pure black for OLED), for any theme. Independent of the system setting. */
     val brightness: String = "DARK",
     /** No animations, and only the plain theme. */
@@ -66,6 +66,8 @@ data class AppSettings(
     val searchDisabled: String = "",
     val searchVideoOnly: Boolean = true,
     val searchMinSeeders: Int = 0,
+    /** Resolution to prefer when Riptide picks torrents for missing episodes: one of ReleaseInfo.CHOICES. */
+    val preferredResolution: Int = 1080,
     /** Sites searched directly by the app (JSON list); empty = the built-in defaults. */
     val searchSites: String = "",
     /** SMALL, MEDIUM, LARGE posters in the library. */
@@ -74,6 +76,9 @@ data class AppSettings(
     val showRatings: Boolean = true,
     /** Show pages with several seasons: LIST (season cards) or TABS (chips above the episodes). */
     val seasonStyle: String = "LIST",
+    /** Anime episodes in groups of [animeGroupSize] (1–50, 51–100…) instead of seasons. */
+    val animeEpisodeGroups: Boolean = true,
+    val animeGroupSize: Int = 50,
     /** Opening a title's page gets its next episode's torrent moving (peers, first pieces). */
     val warmUp: Boolean = true,
     /** Show pages list the episodes and seasons no torrent has, and ones still to air, greyed out. */
@@ -84,6 +89,8 @@ data class AppSettings(
     val homeLook: String = "",
     /** Read a piece's finished blocks before the whole piece is in (faster starts and seeks). */
     val partialPieces: Boolean = true,
+    /** ASS/SSA subtitles drawn by libass, as the file styles them (Android; the PC's VLC always does). */
+    val styledAss: Boolean = true,
     /** Ask the fastest peers directly for the blocks the player is waiting on. */
     val blockRequests: Boolean = true,
     /** Save libtorrent's resume data, so cached files aren't checked again at each launch. */
@@ -109,12 +116,18 @@ data class AppSettings(
     val upNextSeconds: Int = 5,
     /** Offer the next episode as soon as the end credits start (when their time is known). */
     val upNextAtCredits: Boolean = true,
+    /** The opening (times from TheIntroDB): OFF, BUTTON (a "Skip intro" button) or AUTO. */
+    val skipIntro: String = "BUTTON",
     /** ALWAYS or NEVER resume from the last position. */
     val resumeMode: String = "ALWAYS",
     val skipSeconds: Int = 10,
     val defaultSpeed: Float = 1f,
     /** FIT, ZOOM, STRETCH. */
     val defaultResize: String = "FIT",
+    /** R1: colour look for every video (PictureLooks preset id), Android only. */
+    val defaultLook: String = "OFF",
+    /** Shader effect for every video (PictureEffects id), Android only. */
+    val defaultEffect: String = "OFF",
     /** LANDSCAPE, AUTO (any rotation), DEVICE (follow the phone's rotation lock). */
     val orientation: String = if (Platform.isDesktop) "AUTO" else "LANDSCAPE",
     val gestureBrightness: Boolean = false,
@@ -152,6 +165,22 @@ data class AppSettings(
     /** NONE, OUTLINE, SHADOW, RAISED or DEPRESSED. */
     val subtitleEdge: String = "OUTLINE",
     val subtitleEdgeColor: String = "#000000",
+    /** Edge thickness, 1 = normal (S6). */
+    val subtitleEdgeWidth: Float = 1f,
+    /** All subtitle text bold. Off, so bold and italic in the subtitles themselves show (S5). */
+    val subtitleBold: Boolean = false,
+    /** S9: an imported font's file name ([FontStore]) for plain subtitles; "" = the system's (Android). */
+    val subtitleFont: String = "",
+    /** Among subtitles in your language, pick styled ASS/SSA ones (anime/fansubs) first (S4). */
+    val preferAss: Boolean = true,
+    /** S10: skip forced / Signs / Songs tracks for full ones, and prefer a "Full" label. Off: the file's default wins. */
+    val preferFullSubtitles: Boolean = true,
+    /** Anime only (S7): audio and subtitle language ("" = as for other videos); subtitles SAME, ON or OFF. */
+    val animeAudioLanguage: String = "",
+    val animeSubtitleLanguage: String = "",
+    val animeSubtitles: String = "SAME",
+    /** Anime only (P14): skip intro SAME (as [skipIntro]), OFF, BUTTON or AUTO. */
+    val animeSkipIntro: String = "SAME",
 
     // ---- Streaming engine ----
     val readaheadMb: Int = 16,
@@ -178,6 +207,18 @@ data class AppSettings(
     val listenPort: Int = 0,
     /** Tracker hosts whose torrents are treated as private even without the private flag. */
     val privateTrackerHosts: String = "",
+    /**
+     * U2: a proxy of your own for torrent traffic: NONE, SOCKS5 or HTTP. [proxyPeers]: peer
+     * connections go through it too (not only trackers). [proxyWeb]: the app's other web requests
+     * (search sites, artwork, subtitles) too. Per device; never synced.
+     */
+    val proxyType: String = "NONE",
+    val proxyHost: String = "",
+    val proxyPort: Int = 0,
+    val proxyUser: String = "",
+    val proxyPassword: String = "",
+    val proxyPeers: Boolean = true,
+    val proxyWeb: Boolean = false,
 
     // ---- Seeding ----
     val keepSeeding: Boolean = true,
@@ -187,6 +228,12 @@ data class AppSettings(
     val seedHours: Int = 0,
     /** Delete the download once its seeding target is reached. */
     val deleteAfterSeeding: Boolean = false,
+    /** T1: share everything cached, never stop at the ratio/time target, more upload slots, no upload cap. */
+    val aggressiveSeeding: Boolean = false,
+    /** T2: private-tracker torrents keep seeding (no ratio/time stop, not deleted afterwards). */
+    val seedPrivateForever: Boolean = false,
+    /** T5: stream only; what's viewed is deleted when the player closes, nothing is shared afterwards. */
+    val pureStream: Boolean = false,
 
     // ---- Library ----
     val omdbKey: String = "",
@@ -205,6 +252,26 @@ data class AppSettings(
     /** First-run setup finished or skipped (saved settings from before it existed count as done). */
     val setupDone: Boolean = false,
 ) {
+    /** Audio/subtitle choices for one video: anime can have its own (S7). */
+    data class Languages(val audio: String, val subtitle: String, val subtitlesOn: Boolean)
+
+    fun languagesFor(anime: Boolean): Languages =
+        if (!anime) Languages(audioLanguage.trim(), subtitleLanguage.trim(), subtitlesOn)
+        else Languages(
+            animeAudioLanguage.trim().ifBlank { audioLanguage.trim() },
+            animeSubtitleLanguage.trim().ifBlank { subtitleLanguage.trim() },
+            when (animeSubtitles) { "ON" -> true; "OFF" -> false; else -> subtitlesOn },
+        )
+
+    /** Skip-intro mode for one video: anime can have its own (P14). */
+    fun introModeFor(anime: Boolean): String = if (anime && animeSkipIntro != "SAME") animeSkipIntro else skipIntro
+
+    /** A proxy is set up and complete. */
+    val proxyOn get() = proxyType != "NONE" && proxyHost.isNotBlank() && proxyPort in 1..65535
+
+    /** Share what's cached (passive or aggressive seeding), unless streaming only. */
+    val sharesCache get() = (passiveSeeding || aggressiveSeeding) && !pureStream
+
     val storageLimitBytes: Long get() = storageLimitGb.toLong() * 1024 * 1024 * 1024
     val dhtOn get() = enableDht && !privateOnlyMode
     val lsdOn get() = enableLsd && !privateOnlyMode
@@ -234,15 +301,15 @@ data class AppSettings(
         // performance warnings, piece progress (needed for tracker messages and PIECE_FINISHED).
         sp.setInteger(settings_pack.int_types.alert_mask.swigValue(), if (verboseLog) VERBOSE_ALERT_MASK else ALERT_MASK)
 
-        sp.setInteger(settings_pack.int_types.upload_rate_limit.swigValue(), uploadLimitKBps * 1024)
+        sp.setInteger(settings_pack.int_types.upload_rate_limit.swigValue(), if (aggressiveSeeding) 0 else uploadLimitKBps * 1024)
         sp.setInteger(settings_pack.int_types.download_rate_limit.swigValue(), downloadLimitKBps * 1024)
         sp.setInteger(settings_pack.int_types.connections_limit.swigValue(), maxConnections.coerceAtLeast(10))
         // Queue limits: libtorrent's defaults (3 downloading, 5 seeding) are meant for a desktop
         // client with many queued torrents; here restored downloads and passive seeding would
         // fill them and leave new torrents paused. Connections stay capped by connections_limit.
         sp.setInteger(settings_pack.int_types.active_downloads.swigValue(), 12)
-        sp.setInteger(settings_pack.int_types.active_seeds.swigValue(), 60)
-        sp.setInteger(settings_pack.int_types.active_limit.swigValue(), 100)
+        sp.setInteger(settings_pack.int_types.active_seeds.swigValue(), if (aggressiveSeeding) 200 else 60)
+        sp.setInteger(settings_pack.int_types.active_limit.swigValue(), if (aggressiveSeeding) 250 else 100)
 
         // More peers, sooner: try connections faster and give up on dead ones quicker, remember
         // more candidate peers, let a new torrent open more connections at once, accept peers on
@@ -252,7 +319,8 @@ data class AppSettings(
         sp.setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 6000)
         sp.setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 80)
         sp.setBoolean(settings_pack.bool_types.no_connect_privileged_ports.swigValue(), false)
-        sp.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), 20)
+        // Aggressive seeding: more peers get uploaded to at once.
+        sp.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), if (aggressiveSeeding) 60 else 20)
 
         // Streaming: urgent pieces must not wait on one slow peer. (Self-test log: after a seek,
         // half of a needed piece sat with two peers that never sent it; the piece took 21 s at
@@ -287,6 +355,23 @@ data class AppSettings(
         if (listenPort in 1..65535) {
             sp.setString(settings_pack.string_types.listen_interfaces.swigValue(), "0.0.0.0:$listenPort,[::]:$listenPort")
         }
+
+        // U2: your own proxy. Always written (also "none"), so turning it off takes effect.
+        val auth = proxyUser.isNotBlank()
+        val type = when {
+            !proxyOn -> settings_pack.proxy_type_t.none
+            proxyType == "HTTP" -> if (auth) settings_pack.proxy_type_t.http_pw else settings_pack.proxy_type_t.http
+            else -> if (auth) settings_pack.proxy_type_t.socks5_pw else settings_pack.proxy_type_t.socks5
+        }
+        sp.setInteger(settings_pack.int_types.proxy_type.swigValue(), type.swigValue())
+        sp.setString(settings_pack.string_types.proxy_hostname.swigValue(), if (proxyOn) proxyHost.trim() else "")
+        sp.setInteger(settings_pack.int_types.proxy_port.swigValue(), if (proxyOn) proxyPort else 0)
+        sp.setString(settings_pack.string_types.proxy_username.swigValue(), if (proxyOn) proxyUser else "")
+        sp.setString(settings_pack.string_types.proxy_password.swigValue(), if (proxyOn) proxyPassword else "")
+        // Names are looked up by the proxy, not here, so they don't leak through local DNS.
+        sp.setBoolean(settings_pack.bool_types.proxy_hostnames.swigValue(), true)
+        sp.setBoolean(settings_pack.bool_types.proxy_peer_connections.swigValue(), proxyPeers)
+        sp.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), true)
         return sp
     }
 
@@ -300,16 +385,16 @@ data class AppSettings(
         put("auroraGlow", auroraGlow); put("customHue", customHue); put("glowLevel", glowLevel.toDouble())
         put("fontStyle", fontStyle); put("textScale", textScale.toDouble()); put("cornerScale", cornerScale.toDouble()); put("headingStyle", headingStyle); put("opaqueButtons", opaqueButtons); put("passiveSeeding", passiveSeeding); put("keepDownloads", keepDownloads); put("iconFollowsTheme", iconFollowsTheme); put("backgroundStyle", backgroundStyle); put("seekBarStyle", seekBarStyle); put("castDimSeconds", castDimSeconds)
         put("searchBackend", searchBackend); put("searchUrl", searchUrl); put("searchApiKey", searchApiKey)
-        put("searchDisabled", searchDisabled); put("searchVideoOnly", searchVideoOnly); put("searchMinSeeders", searchMinSeeders)
+        put("searchDisabled", searchDisabled); put("searchVideoOnly", searchVideoOnly); put("searchMinSeeders", searchMinSeeders); put("preferredResolution", preferredResolution)
         put("searchSites", searchSites)
         put("gridSize", gridSize); put("showContinueWatching", showContinueWatching)
-        put("showRatings", showRatings); put("seasonStyle", seasonStyle); put("showMissingEpisodes", showMissingEpisodes); put("warmUp", warmUp)
+        put("showRatings", showRatings); put("seasonStyle", seasonStyle); put("animeEpisodeGroups", animeEpisodeGroups); put("animeGroupSize", animeGroupSize); put("showMissingEpisodes", showMissingEpisodes); put("warmUp", warmUp)
         put("playerLook", playerLook); put("homeLook", homeLook)
-        put("partialPieces", partialPieces); put("blockRequests", blockRequests); put("resumeData", resumeData); put("keepMagnetPeers", keepMagnetPeers); put("webPeers", webPeers); put("rememberPeers", rememberPeers); put("prepareAhead", prepareAhead); put("prepareCount", prepareCount)
+        put("partialPieces", partialPieces); put("styledAss", styledAss); put("blockRequests", blockRequests); put("resumeData", resumeData); put("keepMagnetPeers", keepMagnetPeers); put("webPeers", webPeers); put("rememberPeers", rememberPeers); put("prepareAhead", prepareAhead); put("prepareCount", prepareCount)
         put("combinedLibrary", combinedLibrary)
         put("animeCategory", animeCategory); put("animeJapaneseTitle", animeJapaneseTitle)
-        put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("upNextAtCredits", upNextAtCredits); put("resumeMode", resumeMode)
-        put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize)
+        put("autoPlayNext", autoPlayNext); put("upNextSeconds", upNextSeconds); put("upNextAtCredits", upNextAtCredits); put("skipIntro", skipIntro); put("resumeMode", resumeMode)
+        put("skipSeconds", skipSeconds); put("defaultSpeed", defaultSpeed.toDouble()); put("defaultResize", defaultResize); put("defaultLook", defaultLook); put("defaultEffect", defaultEffect)
         put("orientation", orientation); put("gestureBrightness", gestureBrightness); put("gestureVolume", gestureVolume)
         put("doubleTapSeek", doubleTapSeek); put("controlsTimeoutSec", controlsTimeoutSec)
         put("showPlayerStats", showPlayerStats); put("preferFfmpegAudio", preferFfmpegAudio); put("bufferSeconds", bufferSeconds)
@@ -320,14 +405,19 @@ data class AppSettings(
         put("subtitleScale", subtitleScale.toDouble()); put("subtitleBackground", subtitleBackground); put("subtitleColor", subtitleColor)
         put("subtitleBackgroundColor", subtitleBackgroundColor); put("subtitleBackgroundOpacity", subtitleBackgroundOpacity.toDouble())
         put("subtitleEdge", subtitleEdge); put("subtitleEdgeColor", subtitleEdgeColor)
+        put("subtitleEdgeWidth", subtitleEdgeWidth.toDouble()); put("subtitleBold", subtitleBold); put("subtitleFont", subtitleFont); put("preferAss", preferAss); put("preferFullSubtitles", preferFullSubtitles)
+        put("animeAudioLanguage", animeAudioLanguage); put("animeSubtitleLanguage", animeSubtitleLanguage); put("animeSubtitles", animeSubtitles); put("animeSkipIntro", animeSkipIntro)
         put("readaheadMb", readaheadMb); put("sequential", sequential); put("prioritizeEdges", prioritizeEdges)
         put("maxConnections", maxConnections); put("maxConnectionsPerTorrent", maxConnectionsPerTorrent)
         put("uploadLimitKBps", uploadLimitKBps); put("downloadLimitKBps", downloadLimitKBps); put("wifiOnly", wifiOnly)
         put("privateOnlyMode", privateOnlyMode); put("enableDht", enableDht); put("enableLsd", enableLsd)
         put("enableUpnp", enableUpnp); put("enableUtp", enableUtp); put("announceAllTrackers", announceAllTrackers); put("addPublicTrackers", addPublicTrackers); put("peerTuning", 1)
         put("encryption", encryption.name); put("listenPort", listenPort); put("privateTrackerHosts", privateTrackerHosts)
+        put("proxyType", proxyType); put("proxyHost", proxyHost); put("proxyPort", proxyPort); put("proxyUser", proxyUser); put("proxyPassword", proxyPassword)
+        put("proxyPeers", proxyPeers); put("proxyWeb", proxyWeb)
         put("keepSeeding", keepSeeding); put("seedRatio", seedRatio.toDouble()); put("seedHours", seedHours)
-        put("deleteAfterSeeding", deleteAfterSeeding)
+        put("deleteAfterSeeding", deleteAfterSeeding); put("aggressiveSeeding", aggressiveSeeding)
+        put("seedPrivateForever", seedPrivateForever); put("pureStream", pureStream)
         put("omdbKey", omdbKey); put("autoMatch", autoMatch); put("autoRemoveDuplicates", autoRemoveDuplicates); put("storageLimitGb", storageLimitGb)
         put("showDiagnostics", showDiagnostics); put("verboseLog", verboseLog); put("hideAdult", hideAdult); put("setupDone", setupDone)
     }.toString()
@@ -371,15 +461,19 @@ data class AppSettings(
                 searchDisabled = j.optString("searchDisabled", d.searchDisabled),
                 searchVideoOnly = j.optBoolean("searchVideoOnly", d.searchVideoOnly),
                 searchMinSeeders = j.optInt("searchMinSeeders", d.searchMinSeeders),
+                preferredResolution = j.optInt("preferredResolution", d.preferredResolution),
                 searchSites = j.optString("searchSites", d.searchSites),
                 gridSize = j.optString("gridSize", d.gridSize),
                 showContinueWatching = j.optBoolean("showContinueWatching", d.showContinueWatching),
                 showRatings = j.optBoolean("showRatings", d.showRatings),
                 seasonStyle = j.optString("seasonStyle", d.seasonStyle),
+                animeEpisodeGroups = j.optBoolean("animeEpisodeGroups", d.animeEpisodeGroups),
+                animeGroupSize = j.optInt("animeGroupSize", d.animeGroupSize),
                 showMissingEpisodes = j.optBoolean("showMissingEpisodes", d.showMissingEpisodes),
                 warmUp = j.optBoolean("warmUp", d.warmUp),
                 playerLook = j.optString("playerLook", d.playerLook),
                 partialPieces = j.optBoolean("partialPieces", d.partialPieces),
+                styledAss = j.optBoolean("styledAss", d.styledAss),
                 blockRequests = j.optBoolean("blockRequests", d.blockRequests),
                 resumeData = j.optBoolean("resumeData", d.resumeData),
                 keepMagnetPeers = j.optBoolean("keepMagnetPeers", d.keepMagnetPeers),
@@ -394,10 +488,13 @@ data class AppSettings(
                 autoPlayNext = j.optBoolean("autoPlayNext", d.autoPlayNext),
                 upNextSeconds = j.optInt("upNextSeconds", d.upNextSeconds),
                 upNextAtCredits = j.optBoolean("upNextAtCredits", d.upNextAtCredits),
+                skipIntro = j.optString("skipIntro", d.skipIntro).takeIf { it in setOf("OFF", "BUTTON", "AUTO") } ?: d.skipIntro,
                 resumeMode = j.optString("resumeMode", d.resumeMode),
                 skipSeconds = j.optInt("skipSeconds", d.skipSeconds),
                 defaultSpeed = j.optDouble("defaultSpeed", d.defaultSpeed.toDouble()).toFloat(),
                 defaultResize = j.optString("defaultResize", d.defaultResize),
+                defaultLook = j.optString("defaultLook", d.defaultLook),
+                defaultEffect = j.optString("defaultEffect", d.defaultEffect),
                 orientation = j.optString("orientation", d.orientation),
                 gestureBrightness = j.optBoolean("gestureBrightness", d.gestureBrightness),
                 gestureVolume = j.optBoolean("gestureVolume", d.gestureVolume),
@@ -424,6 +521,15 @@ data class AppSettings(
                 subtitleBackgroundOpacity = j.optDouble("subtitleBackgroundOpacity", d.subtitleBackgroundOpacity.toDouble()).toFloat(),
                 subtitleEdge = j.optString("subtitleEdge", d.subtitleEdge),
                 subtitleEdgeColor = j.optString("subtitleEdgeColor", d.subtitleEdgeColor),
+                subtitleEdgeWidth = j.optDouble("subtitleEdgeWidth", d.subtitleEdgeWidth.toDouble()).toFloat().coerceIn(0.25f, 4f),
+                subtitleBold = j.optBoolean("subtitleBold", d.subtitleBold),
+                subtitleFont = j.optString("subtitleFont", d.subtitleFont),
+                preferAss = j.optBoolean("preferAss", d.preferAss),
+                preferFullSubtitles = j.optBoolean("preferFullSubtitles", d.preferFullSubtitles),
+                animeAudioLanguage = j.optString("animeAudioLanguage", d.animeAudioLanguage),
+                animeSubtitleLanguage = j.optString("animeSubtitleLanguage", d.animeSubtitleLanguage),
+                animeSubtitles = j.optString("animeSubtitles", d.animeSubtitles).takeIf { it in setOf("SAME", "ON", "OFF") } ?: d.animeSubtitles,
+                animeSkipIntro = j.optString("animeSkipIntro", d.animeSkipIntro).takeIf { it in setOf("SAME", "OFF", "BUTTON", "AUTO") } ?: d.animeSkipIntro,
                 readaheadMb = j.optInt("readaheadMb", d.readaheadMb),
                 sequential = j.optBoolean("sequential", d.sequential),
                 prioritizeEdges = j.optBoolean("prioritizeEdges", d.prioritizeEdges),
@@ -443,10 +549,20 @@ data class AppSettings(
                 encryption = runCatching { Encryption.valueOf(j.optString("encryption")) }.getOrDefault(d.encryption),
                 listenPort = j.optInt("listenPort", d.listenPort),
                 privateTrackerHosts = j.optString("privateTrackerHosts", d.privateTrackerHosts),
+                proxyType = j.optString("proxyType", d.proxyType).takeIf { it in setOf("NONE", "SOCKS5", "HTTP") } ?: d.proxyType,
+                proxyHost = j.optString("proxyHost", d.proxyHost),
+                proxyPort = j.optInt("proxyPort", d.proxyPort),
+                proxyUser = j.optString("proxyUser", d.proxyUser),
+                proxyPassword = j.optString("proxyPassword", d.proxyPassword),
+                proxyPeers = j.optBoolean("proxyPeers", d.proxyPeers),
+                proxyWeb = j.optBoolean("proxyWeb", d.proxyWeb),
                 keepSeeding = j.optBoolean("keepSeeding", d.keepSeeding),
                 seedRatio = j.optDouble("seedRatio", d.seedRatio.toDouble()).toFloat(),
                 seedHours = j.optInt("seedHours", d.seedHours),
                 deleteAfterSeeding = j.optBoolean("deleteAfterSeeding", d.deleteAfterSeeding),
+                aggressiveSeeding = j.optBoolean("aggressiveSeeding", d.aggressiveSeeding),
+                seedPrivateForever = j.optBoolean("seedPrivateForever", d.seedPrivateForever),
+                pureStream = j.optBoolean("pureStream", d.pureStream),
                 omdbKey = j.optString("omdbKey", d.omdbKey),
                 autoMatch = j.optBoolean("autoMatch", d.autoMatch),
                 autoRemoveDuplicates = j.optBoolean("autoRemoveDuplicates", d.autoRemoveDuplicates),
@@ -471,6 +587,7 @@ object Settings {
         val json = prefs.getString("all", null)
         _flow.value = if (json != null) runCatching { AppSettings.fromJson(json) }.getOrDefault(AppSettings()) else legacy()
         applyTheme(_flow.value)
+        WebProxy.apply(_flow.value)
     }
 
     /** Settings saved by earlier versions, one key per option. */
@@ -511,6 +628,7 @@ object Settings {
         _flow.value = clean
         applyTheme(clean)
         TorrentEngine.applySettings(clean)
+        WebProxy.apply(clean)
         io.github.aeradawn.riptide.sync.SettingsSync.noteLocalChange()
     }
 

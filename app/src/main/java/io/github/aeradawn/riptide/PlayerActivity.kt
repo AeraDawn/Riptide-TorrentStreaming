@@ -26,20 +26,20 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private var player: ExoPlayer? = null
+    private var assSupport: AssSupport? = null
     private var controller: PlayerController? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val stream = TorrentEngine.currentStream ?: run { finish(); return }
-        val hash = intent.getStringExtra(EXTRA_HASH) ?: stream.infoHash
-        val index = intent.getIntExtra(EXTRA_INDEX, stream.fileIndex)
+        // After Next episode the intent still names the first video: a screen rebuilt in the background
+        // (app switch, low memory) must reopen the one that was playing, not go back to that.
+        val saved = savedInstanceState?.getString(EXTRA_HASH)
+        val hash = saved ?: intent.getStringExtra(EXTRA_HASH) ?: stream.infoHash
+        val index = if (saved != null) savedInstanceState.getInt(EXTRA_INDEX, stream.fileIndex) else intent.getIntExtra(EXTRA_INDEX, stream.fileIndex)
 
         val prefs = Settings.current
-        requestedOrientation = when (prefs.orientation) {
-            "AUTO" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-            "DEVICE" -> ActivityInfo.SCREEN_ORIENTATION_USER
-            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
+        requestedOrientation = playerOrientation(prefs.orientation)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {
@@ -52,9 +52,11 @@ class PlayerActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
-        // Torrent throughput is bursty, so buffer more than the default.
+        // Torrent throughput is bursty, so buffer more than the default. Start (and resume after a
+        // seek) once 1 s is in, not 2.5 s: with 32 MB pieces seeks took 7-8 s (owner, 12-09).
+        // A stall mid-play still waits for 5 s.
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(prefs.bufferSeconds * 1000, maxOf(prefs.bufferSeconds * 4, 120) * 1000, 2_500, 5_000)
+            .setBufferDurationsMs(prefs.bufferSeconds * 1000, maxOf(prefs.bufferSeconds * 4, 120) * 1000, 1_000, 5_000)
             .build()
         // Hardware decoders first; FFmpeg for audio the phone can't decode (E-AC3, AC3, DTS, TrueHD).
         val renderers = DefaultRenderersFactory(this)
@@ -63,8 +65,14 @@ class PlayerActivity : ComponentActivity() {
                 else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             )
             .setEnableDecoderFallback(true)
-        val exo = ExoPlayer.Builder(this, renderers)
+        // Styled ASS subtitles: libass times them in its own renderer and draws them over the video.
+        val ass = if (AssSupport.enabled) runCatching { AssSupport.forPlayer() }.getOrNull() else null
+        assSupport = ass
+        val exo = ExoPlayer.Builder(this, ass?.renderers(renderers) ?: renderers)
             .setLoadControl(loadControl)
+            // A colour look's GL pipeline can take over the default 2 s to let go of the surface
+            // when the app is left (ERROR_CODE_TIMEOUT). Give it longer.
+            .setDetachSurfaceTimeoutMs(6_000)
             // Audio focus: pauses music/podcast apps when a video starts, and pauses the video
             // for calls. Also pause if headphones are unplugged or Bluetooth disconnects.
             .setAudioAttributes(
@@ -77,7 +85,8 @@ class PlayerActivity : ComponentActivity() {
             .setHandleAudioBecomingNoisy(true)
             .build()
             .also { player = it }
-        val c = PlayerController(this, exo).also { controller = it }
+        ass?.attach(exo)
+        val c = PlayerController(this, exo, ass).also { controller = it }
         c.open(stream, hash, index)
 
         setContent {
@@ -86,6 +95,14 @@ class PlayerActivity : ComponentActivity() {
     }
 
 
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        controller?.takeIf { it.openedHash.isNotEmpty() }?.let {
+            outState.putString(EXTRA_HASH, it.openedHash)
+            outState.putInt(EXTRA_INDEX, it.openedIndex)
+        }
+    }
 
     override fun onStop() {
         super.onStop()
@@ -98,6 +115,8 @@ class PlayerActivity : ComponentActivity() {
         controller?.detachTestProbe()
         player?.release()
         player = null
+        assSupport?.release()
+        assSupport = null
         if (isFinishing) {
             // Casting is served from this screen's stream, so it ends with it.
             if (io.github.aeradawn.riptide.cast.CastManager.state.value !is io.github.aeradawn.riptide.cast.CastManager.State.Idle) {
@@ -106,7 +125,17 @@ class PlayerActivity : ComponentActivity() {
             io.github.aeradawn.riptide.cast.StreamServer.stream = null
             val stream = TorrentEngine.currentStream
             TorrentEngine.clearCurrentStream()
-            if (stream != null && !Settings.current.keepSeeding && !Settings.current.passiveSeeding) TorrentEngine.stopSharing(stream.infoHash)
+            if (stream != null && !Settings.current.keepSeeding && !Settings.current.sharesCache) TorrentEngine.stopSharing(stream.infoHash)
+            // Pure stream mode: delete what was viewed (T5).
+            if (stream != null) TorrentEngine.afterViewing(stream)
+            runCatching { io.github.aeradawn.riptide.PlayLog.flush() }
         }
     }
+}
+
+/** Settings' rotation choice as an Activity orientation (also set live from the player's settings panel). */
+internal fun playerOrientation(o: String): Int = when (o) {
+    "AUTO" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+    "DEVICE" -> ActivityInfo.SCREEN_ORIENTATION_USER
+    else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 }

@@ -36,7 +36,7 @@ object TorrentStore {
     /** Forget a torrent completely: its .torrent and everything noted about it. */
     fun forget(hash: String) {
         deleteTorrentFile(hash)
-        prefs.edit().remove("files_$hash").remove("done_$hash").apply()
+        prefs.edit().remove("files_$hash").remove("done_$hash").remove("last_$hash").apply()
         forgetSeeding(hash)
     }
 
@@ -54,6 +54,10 @@ object TorrentStore {
         val left = files(hash) - indices.map { it.toString() }.toSet()
         prefs.edit().putStringSet("files_$hash", left).apply()
     }
+
+    /** The file last opened to play from [hash]: with Keep seeding, the one that finishes in the background. */
+    fun lastFile(hash: String): Int? = prefs.getInt("last_$hash", -1).takeIf { it >= 0 }
+    fun setLastFile(hash: String, index: Int) = prefs.edit().putInt("last_$hash", index).apply()
 
     fun files(hash: String): Set<String> = prefs.getStringSet("files_$hash", emptySet())!!.toSet()
 
@@ -80,7 +84,7 @@ object TorrentStore {
 
     /** Forget seeding state for one torrent (its data was deleted); the .torrent is kept. */
     fun forgetSeeding(hash: String) {
-        prefs.edit().remove("files_$hash").remove("done_$hash").remove("up_$hash").remove("seed_$hash").apply()
+        prefs.edit().remove("files_$hash").remove("done_$hash").remove("up_$hash").remove("seed_$hash").remove("last_$hash").apply()
     }
 
     /** Forget all seeding state; .torrent files (the library) are kept. */

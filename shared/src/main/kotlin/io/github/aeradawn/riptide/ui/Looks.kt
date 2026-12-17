@@ -181,10 +181,11 @@ data class HomeLook(
     private fun matchingPreset(): String = PRESETS.entries.firstOrNull { (_, p) -> p == copy(preset = p.preset) }?.key ?: "CUSTOM"
 
     companion object {
-        /** [gridSize] and [continueRow] are the older settings, used until a look is chosen. */
+        /** [gridSize] and [continueRow]: the older settings, filling in fields a saved look lacks. No saved look = Showcase. */
         fun parse(text: String, gridSize: String = "MEDIUM", continueRow: Boolean = true): HomeLook {
             val d = HomeLook(posterSize = gridSize, continueWatching = continueRow)
-            if (text.isBlank()) return d.edited { this }
+            // Never chosen: Showcase (the default since 2026-12-11).
+            if (text.isBlank()) return PRESETS.getValue("SHOWCASE")
             return runCatching {
                 val j = JSONObject(text)
                 HomeLook(
@@ -210,7 +211,10 @@ data class HomeLook(
         /** The presets. STANDARD is the home screen as it has always looked. */
         val PRESETS: Map<String, HomeLook> = linkedMapOf(
             "STANDARD" to HomeLook(),
-            "SHOWCASE" to HomeLook(preset = "SHOWCASE", layout = "SHELVES", posterSize = "LARGE", spacing = "ROOMY", hero = true, genres = false, recentFirst = true),
+            // The default (owner's pick, 2026-12-11): banner, poster grid, no search/continue/filters/genres rows.
+            "SHOWCASE" to HomeLook(
+                preset = "SHOWCASE", hero = true, search = false, continueWatching = false, filters = false, genres = false, recentFirst = true,
+            ),
             "COMPACT" to HomeLook(preset = "COMPACT", posterSize = "SMALL", spacing = "TIGHT", header = false, genres = false, posterCorners = 0.6f),
             "LIST" to HomeLook(preset = "LIST", layout = "LIST", posterSize = "SMALL", header = false),
             "WALL" to HomeLook(
@@ -319,31 +323,34 @@ fun HomeLookPreview(look: HomeLook, modifier: Modifier = Modifier, wide: Boolean
     val poster = Brush.verticalGradient(listOf(Palette.Coral.copy(alpha = 0.75f), Palette.Sky.copy(alpha = 0.55f)))
     BoxWithConstraints(
         modifier
-            .aspectRatio(if (wide) 16f / 10f else 9f / 16f)
+            .aspectRatio(if (wide) 4f / 3f else 9f / 16f)
             .clip(RoundedCornerShape(r(10)))
             .background(Palette.Night)
             .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(10)))
     ) {
         val u = maxWidth / 100
         val full = maxWidth
+        // Wide (Windows): a short canvas, so heights shrink; sized for a phone, the parts above
+        // pushed the posters out of the preview.
+        val k = if (wide) 0.6f else 1f
         val gap = when (look.spacing) { "TIGHT" -> u * 1.5f; "ROOMY" -> u * 5; else -> u * 3 }
         val cols = (if (wide) 2 else 1) * when (look.posterSize) { "SMALL" -> 4; "LARGE" -> 2; else -> 3 }
         val corner = u * 2 * look.posterCorners
-        Column(Modifier.fillMaxSize().padding(u * 5), verticalArrangement = Arrangement.spacedBy(u * 3)) {
-            if (look.header) Box(Modifier.width(u * 45).height(u * 5).clip(RoundedCornerShape(u)).background(Palette.Text.copy(alpha = 0.7f)))
+        Column(Modifier.fillMaxSize().padding(u * 5 * k), verticalArrangement = Arrangement.spacedBy(u * 3 * k)) {
+            if (look.header) Box(Modifier.width(u * 45 * k).height(u * 5 * k).clip(RoundedCornerShape(u)).background(Palette.Text.copy(alpha = 0.7f)))
             // Its own row, inside the margins, rounded like the app's corners.
-            if (look.hero) Box(Modifier.fillMaxWidth().aspectRatio(if (wide) 3f else 4f / 3f).clip(RoundedCornerShape(r(10) * 0.6f)).background(Brush.linearGradient(listOf(Palette.Coral, Palette.Sky)))) {
+            if (look.hero) Box(Modifier.fillMaxWidth().aspectRatio(if (wide) 5.5f else 4f / 3f).clip(RoundedCornerShape(r(10) * 0.6f)).background(Brush.linearGradient(listOf(Palette.Coral, Palette.Sky)))) {
                 Box(Modifier.align(Alignment.BottomStart).padding(u * 3).width(u * 30).height(u * 3).clip(RoundedCornerShape(u)).background(Color.White.copy(alpha = 0.85f)))
             }
-            if (look.search) Box(Modifier.fillMaxWidth().height(u * 6).clip(RoundedCornerShape(u * 2)).background(dim))
+            if (look.search) Box(Modifier.fillMaxWidth().height(u * 6 * k).clip(RoundedCornerShape(u * 2 * k)).background(dim))
             if (look.continueWatching) Row(horizontalArrangement = Arrangement.spacedBy(u * 2)) {
-                repeat(2) { Box(Modifier.width(u * 40).aspectRatio(16f / 9f).clip(RoundedCornerShape(u * 2)).background(Palette.Sky.copy(alpha = 0.45f))) }
+                repeat(if (wide) 3 else 2) { Box(Modifier.width(u * 40 * k).aspectRatio(16f / 9f).clip(RoundedCornerShape(u * 2)).background(Palette.Sky.copy(alpha = 0.45f))) }
             }
             if (look.filters) Row(horizontalArrangement = Arrangement.spacedBy(u * 2)) {
-                Box(Modifier.weight(1f).height(u * 5).clip(RoundedCornerShape(u * 2)).background(dim))
-                Box(Modifier.size(u * 5).clip(CircleShape).background(dim)); Box(Modifier.size(u * 5).clip(CircleShape).background(dim))
+                Box(Modifier.weight(1f).height(u * 5 * k).clip(RoundedCornerShape(u * 2 * k)).background(dim))
+                Box(Modifier.size(u * 5 * k).clip(CircleShape).background(dim)); Box(Modifier.size(u * 5 * k).clip(CircleShape).background(dim))
             }
-            if (look.genres) Row(horizontalArrangement = Arrangement.spacedBy(u * 1.5f)) { repeat(4) { Box(Modifier.width(u * 14).height(u * 3.5f).clip(CircleShape).background(dim)) } }
+            if (look.genres) Row(horizontalArrangement = Arrangement.spacedBy(u * 1.5f)) { repeat(if (wide) 6 else 4) { Box(Modifier.width(u * 14 * k).height(u * 3.5f * k).clip(CircleShape).background(dim)) } }
             // Clipped: a row given less height than its posters need (near the bottom of the
             // preview) drew them over the row above.
             val tile: @Composable (Modifier) -> Unit = { m ->
