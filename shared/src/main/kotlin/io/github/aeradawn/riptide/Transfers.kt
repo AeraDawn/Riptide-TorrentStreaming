@@ -94,6 +94,22 @@ object Transfers {
     private val progressMethod by lazy { org.libtorrent4j.TorrentHandle::class.java.methods.firstOrNull { it.name == "fileProgress" && it.parameterCount == 0 } }
     private val prioritiesMethod by lazy { org.libtorrent4j.TorrentHandle::class.java.methods.firstOrNull { it.name == "filePriorities" && it.parameterCount == 0 } }
 
+    /**
+     * P47: bytes done and wanted, by the files set to download for the torrent being streamed. Kick-start
+     * wants only a few pieces, so libtorrent says "finished" every few seconds while it streams (owner log
+     * 12-17 05:14: ~15 flips in 2 min); the seeding clock and ratio must not start from that.
+     * Every other torrent: libtorrent's own wanted/done.
+     */
+    fun completion(hash: String, th: org.libtorrent4j.TorrentHandle, st: org.libtorrent4j.TorrentStatus): Pair<Long, Long> =
+        (if (hash == TorrentEngine.currentStream?.infoHash) wantedFiles(th) else null) ?: (st.totalWantedDone() to st.totalWanted())
+
+    /** Really finished (P47): its wanted files are all here, not just the pieces a kick-start wants right now. */
+    fun isFinished(hash: String, th: org.libtorrent4j.TorrentHandle, st: org.libtorrent4j.TorrentStatus): Boolean {
+        if (hash != TorrentEngine.currentStream?.infoHash) return st.isFinished
+        val (done, wanted) = wantedFiles(th) ?: return st.isFinished
+        return wanted > 0 && done >= wanted
+    }
+
     /** Bytes here and total size of the files set to download (file priorities, which focus leaves alone); null if unknown. */
     private fun wantedFiles(th: org.libtorrent4j.TorrentHandle): Pair<Long, Long>? = runCatching {
         val fs = th.torrentFile()?.files() ?: return null

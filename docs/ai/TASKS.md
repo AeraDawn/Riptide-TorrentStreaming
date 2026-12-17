@@ -50,6 +50,7 @@ Last reviewed: 2026-12-09, Riptide-Beta at d4516ed. Older finished items: `TASKS
 | P44 | Resume: header and index by exact blocks (not whole head pieces), then only bytes from the resume spot | built, test (2026-12-15) |
 | P45 | Resume/seek stall: pieces after the exact seek piece filled peers' queues, seek piece got 1 MB/s; now asleep until its rest is nearly in | built, test (2026-12-15) |
 | P46 | Kick-start the same for every resume/seek to a spot not here: seek piece from the spot (exact, any size), then pieces to the run-ahead in read order, then normal; P42 recent spots dropped; tail pieces asleep once the index is here | built, test (2026-12-17) |
+| P47 | Torrent flips finished/downloading every few seconds while streaming | fix 1 built, test (2026-12-17) | Owner log 12-17 05:14 (pastes QDSiriOlsz, GoT S03E09 resume, build cc02de8): each time the kick-start's few wanted pieces are in, libtorrent says "finished", focus lifts, next kick-start → "downloading" (~15 flips in 2 min). Peers unharmed (`close_redundant_connections` off; 29-34 peers through it). Harm: both `SeedService`s took `st.isFinished` → seed clock (`TorrentStore.setSeedStart`) started at the first flip, ratio on kick-start bytes, counted as seeding while watching. Fix 1: `Transfers.isFinished`/`completion` (streamed torrent by its wanted files, `wantedFiles`; others unchanged) in both SeedServices; HEARTBEAT `progress=` by files + `kick=` libtorrent's. Not fixed: libtorrent's own flips/alerts (fix 2 if wanted: during kick-start keep one far missing piece wanted + exact-only so nothing requests it; touches `TorrentStream` setExactOnly calls). Seed start times already set early on existing installs stay. |
 | R6 | Aero bubbles: cleaner, white outlines, straight up | built, test | `AeroBubblesShader` rewritten: each column rises at its own steady speed (no wobble), ~1.5 px anti-aliased white rim, faint tinted body, sharp highlight; `uSpeed` 1. Canvas fallback (Android 12-) same idea. Rendered here (numpy port), not on a phone. |
 
 ## Anime and metadata
@@ -62,6 +63,8 @@ Last reviewed: 2026-12-09, Riptide-Beta at d4516ed. Older finished items: `TASKS
 | # | Item | Status | Notes |
 |---|---|---|---|
 | W1 | Layout previews broken on Windows | built, test (home) / later (player) | Home: wide (16:10) preview was sized for a phone, so its parts overflowed and pushed the posters out; now 4:3 with heights scaled (`HomeLookPreview`, `k`). Player: cause not found from code; need a screenshot. |
+| W2 | Windows parity fixes (code check 2026-12-17) | todo | Hide on Windows (read only on Android): "Pause other audio", "Always decode audio with FFmpeg" (`PlayerSettings.kt`); player panel's "Up next when the credits start" (desktop `ui/PlayerControls.kt` 689, no credits logic on Windows). Casting hint says "phone" (`PlayerSettings.kt` 112). Settings search lists Android-only rows on Windows (`SettingsIndex.kt`). Port: subtitle font (`--freetype-font` in `player/Vlc.kt`), "Load subtitle file…" (desktop already uses `addSlave`). Medium: online subtitles (`app/SubtitleSearch.kt` → `shared/`, 3 Android refs). Big: Picture panel, credits countdown (see W3). |
+| W3 | Linux desktop build, then mpv as the desktop player | research | Write-up: `tasks/desktop-mpv.md`. |
 
 ## Player and playback
 | # | Item | Status | Notes |
@@ -100,6 +103,7 @@ Last reviewed: 2026-12-09, Riptide-Beta at d4516ed. Older finished items: `TASKS
 | # | Item | Status | Notes |
 |---|---|---|---|
 | D6 | Fewer files and lines overall | partly | Done (in the patch): `SettingsSections.kt` split into 3, `DetailsScreen.kt` into 2, show/anime rules shared (`VideoChoices`). Left: `TorrentEngine.kt` (1475), both `PlayerController.kt`s; merge duplicated app/desktop player code into `shared/` (ExoPlayer vs VLC: only the logic around the player can be shared). One area at a time. |
+| D7 | Verbose log split by playback and by torrent | built, test (2026-12-17) | Owner 12-17. `VerboseLog`: `playbackStart` (TorrentStream init) / `playbackEnd` (`release`) → `play-N.log` (app lines + that torrent's state lines, not block traffic), last 5 kept; `torrent-<hash8>.log` per torrent (any line naming its short hash; names via `knowTorrent` from the heartbeat), last 6, 20 MB each; `Playback.summary()`: opened → playing, played, jumps' waits (Android `PLAYER: jump … reason=1`, intro skip), exact kick-starts after playing, stalls with times; written to the file and as a `PLAYBACK:` line in app.log. Upload log: one paste each, listed with summaries (`sections()`). Desktop: no jump lines (seeks count as stalls) and the stream isn't released on player close (summary at the next open/upload). Test `PlaybackSummaryTest`. |
 
 ## Search
 | # | Item | Status | Notes |
@@ -111,5 +115,6 @@ Last reviewed: 2026-12-09, Riptide-Beta at d4516ed. Older finished items: `TASKS
 - R1 Full shader + LUT support — Android **built, test** (2026-12-08). Shader effects (CRT ×2, VHS, film grain, CAS sharpen ×2, Anime4K) **built, test** (2026-12-09). Rebuilt on shader files + import, NTSC effect, 480-line CRTs **built, test** (`app/VideoFx.kt`, More → Picture → Effect). colour presets (one RgbMatrix pass) + .cube LUT import, More → Picture panel, per show + Settings default. See `CURRENT_TASK.md`. Not yet: custom GLSL shaders (sharpen, Anime4K). Windows stays research.
 - R2 Frame generation to a preferred frame rate (60 fps) — what it would take.
 - R3 Watch profiles (H3) — **approved** (2026-12-08): build per `tasks/storage-history.md` "Watch profiles".
+- R7 Linux desktop build + mpv player (W3) — write-up in `tasks/desktop-mpv.md`, waiting on the owner.
 - R4 Suggested free proxies sorted by ping (U2).
 - R5 Better background animations — **implemented** (owner, 2026-12-11). (was P15; `ui/Backdrops.kt`) — owner wants **replacements made by real artists, free to use (credits OK)**, with options shown **per background**. Must work exactly like the current ones. Ported 2026-12-08 (built, test): shaders in `shared/ui/shaders/`, wired in `ui/ShaderBackdrops.kt` (Android 13+ AGSL, PC SkSL; older Androids keep the Canvas ones). CI test `BackdropShaderTest` compiles every shader.

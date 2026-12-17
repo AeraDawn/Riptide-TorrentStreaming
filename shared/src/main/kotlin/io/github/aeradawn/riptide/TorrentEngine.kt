@@ -325,8 +325,11 @@ object TorrentEngine {
                         // A torrent being removed right now answers with no status: skip it
                         // (it ended the whole heartbeat with a NullPointerException).
                         val st: org.libtorrent4j.TorrentStatus = runCatching { th.status() }.getOrNull() ?: continue
+                        VerboseLog.knowTorrent(hash, runCatching { st.name() }.getOrDefault("?"))
                         log("HEARTBEAT", "${hash.take(8)} state=${st.state()} paused=${flag(th, "PAUSED")} auto=${flag(th, "AUTO_MANAGED")} seq=${flag(th, "SEQUENTIAL_DOWNLOAD")} " +
-                            "progress=${"%.4f".format(st.progress())} " +
+                            // P47: the streamed torrent's progress by its files; "kick" = libtorrent's, of the pieces wanted now.
+                            Transfers.completion(hash, th, st).let { (d, w) -> "progress=${"%.4f".format(if (w > 0) d.toDouble() / w else 0.0)} " } +
+                            (if (hash == currentStream?.infoHash) "kick=${"%.4f".format(st.progress())} " else "") +
                             "down=${st.downloadRate()} up=${st.uploadRate()} peers=${st.numPeers()} seeds=${st.numSeeds()} connects=${call(st, "numConnections")} " +
                             "wanted=${st.totalWanted()} wantedDone=${st.totalWantedDone()} pieces=${st.numPieces()} error=${call(call(st, "errorCode"), "message")}")
                     }

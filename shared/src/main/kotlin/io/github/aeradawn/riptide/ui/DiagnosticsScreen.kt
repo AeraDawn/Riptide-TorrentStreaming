@@ -89,6 +89,8 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
                     try {
                         val result = withContext(Dispatchers.IO) {
                             VerboseLog.flushAndWait()
+                            // D7: each playback and each torrent as its own paste, listed with its summary.
+                            val sections = VerboseLog.sections()
                             PublicLogUploader.upload(
                                 "diagnostics",
                                 { links ->
@@ -99,6 +101,14 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
                                         appendLine(links["peers"]?.let { "peers.log: $it" } ?: "peers.log: not available")
                                         appendLine(links["torrent"]?.let { "torrent.log: $it" } ?: "torrent.log: not available")
                                         appendLine()
+                                        if (sections.isNotEmpty()) {
+                                            appendLine("Playbacks and torrents (this run):")
+                                            sections.forEach { (sec, summary) ->
+                                                appendLine("${sec.label}: ${links[sec.name] ?: "not available"}")
+                                                summary?.let { appendLine("  $it") }
+                                            }
+                                            appendLine()
+                                        }
                                         append(TorrentEngine.diagnostics())
                                         links["app"]?.let { appendLine("app.log: $it") }
                                     }
@@ -107,7 +117,7 @@ fun DiagnosticsScreen(onClose: () -> Unit) {
                                     "app" to VerboseLog.readPart("app"),
                                     "peers" to VerboseLog.readPart("peers"),
                                     "torrent" to VerboseLog.readPart("torrent"),
-                                ),
+                                ) + sections.associate { (sec, _) -> sec.name to VerboseLog.readSection(sec.name) },
                             )
                         }
                         uploadLink = result.url

@@ -25,8 +25,8 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Built 2026-12-17 04:2x: P46 (kick-start for every resume/seek, all peers, tail asleep once index here) and U12 (pause dismisses
-the up-next countdown); see `CURRENT_TASK.md`. First: CI result (paste `e:` lines if it failed), then owner's test logs:
-resume, fresh start, skip intro: no pause after playing starts. If a P45 hold still slows down: native `request_span` re-asking
-blocks stuck at a slow peer, or end the hold when the seek piece's rate falls. Still open: owner tests of F1/F2/A8, compact
-search, P39/P40, P34-P38, S9/S10; then release to main (1.8 build 129).
+Built 2026-12-17 06:0x: D7 (verbose log split per playback and per torrent, with a playback summary) and P47 fix 1 (streamed
+torrent finished by its files: seeding clock/ratio, heartbeat progress); see `CURRENT_TASK.md`. First: CI result (paste `e:`
+lines if it failed), then owner's Upload log with verbose on: check the playback summaries. Next work, owner to pick:
+W2 Windows parity fixes (list in `TASKS.md`), W3/R7 Linux build + mpv (research write-up `tasks/desktop-mpv.md`, approve first),
+P47 fix 2. Still open: owner tests of F1/F2/A8, compact search, P39/P40, P34-P38, S9/S10; then release to main (1.8 build 129).

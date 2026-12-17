@@ -60,9 +60,10 @@ object SeedService {
                 if (sessionUp >= prev) TorrentStore.addUploaded(hash, sessionUp - prev)
                 lastSessionUpload[hash] = sessionUp
 
-                if (st.isFinished) {
+                // P47: by its files, not libtorrent's "finished" (a kick-start's few pieces in).
+                if (Transfers.isFinished(hash, th, st)) {
                     val start = TorrentStore.seedStart(hash) ?: now.also { TorrentStore.setSeedStart(hash, it) }
-                    val ratio = TorrentStore.uploaded(hash).toDouble() / max(1L, st.totalWantedDone())
+                    val ratio = TorrentStore.uploaded(hash).toDouble() / max(1L, Transfers.completion(hash, th, st).first)
                     val ratioMet = s.seedRatio > 0 && ratio >= s.seedRatio
                     val timeMet = s.seedHours > 0 && now - start >= s.seedHours * 3_600_000L
                     if ((ratioMet || timeMet) && hash != streamingHash && !passive) {

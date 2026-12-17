@@ -11,6 +11,9 @@ import java.util.concurrent.Executors
  *  - app.log: what the app did (streaming, player, casting, conversion, self-test, heartbeats)
  *  - peers.log: peer connections, piece and block traffic
  *  - torrent.log: everything else libtorrent reports (trackers, DHT, torrent state)
+ * D7: also one file per playback (play-N.log: app lines + that torrent's state lines while a stream
+ * is open, ending with a one-line summary) and one per torrent (torrent-<hash8>.log: every line
+ * naming it, peers included). The last few of each are kept.
  */
 object VerboseLog {
     private const val MAX_BYTES = 50L * 1024 * 1024
@@ -53,6 +56,8 @@ object VerboseLog {
                         File(d, "verbose.log").takeIf { it.length() > 0 }?.let { prev ->
                             File(d, "previous.log").delete(); prev.renameTo(File(d, "previous.log"))
                         }
+                        // The last run's playback and torrent files go: this run numbers its own.
+                        d.listFiles()?.filter { it.name.startsWith("play-") || it.name.startsWith("torrent-") }?.forEach { it.delete() }
                     }
                     File(d, "verbose.1.log").delete()
                     written = 0
@@ -63,6 +68,7 @@ object VerboseLog {
                 out!!.write(line); out!!.write("\n")
                 lastPart = partOf(line)
                 parts[lastPart]?.let { it.write(line); it.write("\n") }
+                runCatching { sectionsWrite(d, line, lastPart) }
                 written += line.length + 1
                 if (written > MAX_BYTES) {
                     // At 50 MB, start the files over.
@@ -86,12 +92,207 @@ object VerboseLog {
     }.getOrNull()
 
     private fun flushNow() {
-        writer.submit { runCatching { out?.flush() }; parts.values.forEach { runCatching { it.flush() } } }
-            .get(10, java.util.concurrent.TimeUnit.SECONDS)
+        writer.submit { flushAll() }.get(10, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    private fun flushAll() {
+        runCatching { out?.flush() }; parts.values.forEach { runCatching { it.flush() } }
+        runCatching { playback?.w?.flush() }; torrentParts.values.forEach { runCatching { it.w.flush() } }
     }
 
     /** Push buffered lines to disk (called every few seconds while verbose). */
-    fun flush() { writer.execute { runCatching { out?.flush() }; parts.values.forEach { runCatching { it.flush() } } } }
+    fun flush() { writer.execute { flushAll() } }
+
+    // ---- D7: a file per playback and per torrent (all state below is touched on the writer thread only) ----
+
+    private const val KEEP_PLAYBACKS = 5
+    private const val KEEP_TORRENTS = 6
+    private const val SECTION_MAX = 20L * 1024 * 1024
+    private val hexWord = Regex("""\b[0-9a-f]{6,8}\b""")
+
+    /** A file of this run besides verbose.log and the three parts: name (no ".log") and what it holds. */
+    data class Section(val name: String, val label: String)
+
+    /** Torrents the log has seen: first 6 hex chars → (8-char hash, name). Written from any thread. */
+    private val known = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+    private class TorrentPart(val hash8: String, val file: File, var w: Writer, var bytes: Long = 0)
+    private val torrentParts = LinkedHashMap<String, TorrentPart>() // oldest first
+    private var lastTorrent: String? = null
+    private var playback: Playback? = null
+    private var playCount = 0
+    private val endedPlaybacks = ArrayDeque<Pair<Section, String>>() // section, summary
+
+    /** Name the torrent in its file and let lines with its short hash find it (heartbeat, stream open). */
+    fun knowTorrent(hash: String, name: String) {
+        if (hash.length < 8 || !TorrentEngine.verbose) return
+        val h = hash.lowercase()
+        known[h.take(6)] = h.take(8) to name
+    }
+
+    /** A stream was opened (TorrentStream): a new play-N.log until [playbackEnd] or the next start. */
+    fun playbackStart(hash: String, title: String) {
+        val d = dir ?: return
+        if (!TorrentEngine.verbose) return
+        knowTorrent(hash, title)
+        val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        writer.execute {
+            runCatching {
+                playback?.let { endPlayback(d, it) }
+                val n = ++playCount
+                val f = File(d, "play-$n.log")
+                d.mkdirs()
+                val w = java.io.FileOutputStream(f, false).bufferedWriter()
+                w.write("Playback $n · $title (${hash.take(8)}) · opened $stamp\n\n")
+                playback = Playback(n, hash.lowercase().take(8), title, stamp, f, w)
+                File(d, "play-${n - KEEP_PLAYBACKS}.log").delete()
+                while (endedPlaybacks.size >= KEEP_PLAYBACKS) endedPlaybacks.removeFirst()
+            }
+        }
+    }
+
+    /** The stream was released: the playback's summary goes into its file and the main log. */
+    fun playbackEnd() {
+        val d = dir ?: return
+        writer.execute { runCatching { playback?.let { endPlayback(d, it) } } }
+    }
+
+    /** This run's playback and torrent files, oldest first, and a summary line per playback. */
+    fun sections(): List<Pair<Section, String?>> = runCatching {
+        writer.submit(java.util.concurrent.Callable<List<Pair<Section, String?>>> {
+            flushAll()
+            endedPlaybacks.toList() +
+                listOfNotNull(playback?.let { it.section() to it.summary() + " (still open)" }) +
+                torrentParts.values.map { Section("torrent-${it.hash8}", "Torrent: ${known[it.hash8.take(6)]?.second ?: "?"} (${it.hash8})") to null }
+        }).get(10, java.util.concurrent.TimeUnit.SECONDS)
+    }.getOrDefault(emptyList())
+
+    fun readSection(name: String): String? = runCatching { dir?.let { File(it, "$name.log") }?.takeIf { it.exists() }?.readText() }.getOrNull()
+
+    private fun endPlayback(d: File, p: Playback) {
+        val sum = p.summary()
+        runCatching { p.w.write("\n$sum\n"); p.w.close() }
+        val line = "${p.lastStamp} PLAYBACK: $sum"
+        runCatching { out?.write(line); out?.write("\n") }
+        parts["app"]?.let { runCatching { it.write(line); it.write("\n") } }
+        endedPlaybacks.addLast(p.section() to sum)
+        while (endedPlaybacks.size > KEEP_PLAYBACKS) endedPlaybacks.removeFirst()
+        playback = null
+    }
+
+    /** Copies a line into the current playback's file and the file of the torrent it names. */
+    private fun sectionsWrite(d: File, line: String, part: String) {
+        val continuation = line.substringAfter(' ', "").substringBefore(':', "").let { it.isEmpty() || it.contains(' ') }
+        val hash8 = if (continuation) lastTorrent else hexWord.findAll(line).firstNotNullOfOrNull { known[it.value.take(6)]?.first }
+        if (!continuation) lastTorrent = hash8
+        playback?.let { p ->
+            // App lines (but not another torrent's heartbeat) and this torrent's own state lines; block traffic stays out.
+            val mine = if (part == "app") hash8 == null || hash8 == p.hash8 else part == "torrent" && hash8 == p.hash8
+            if (mine) {
+                p.see(line)
+                if (p.bytes < SECTION_MAX) { p.w.write(line); p.w.write("\n"); p.bytes += line.length + 1 }
+            }
+        }
+        if (hash8 != null) {
+            val t = torrentParts[hash8] ?: run {
+                val f = File(d, "torrent-$hash8.log")
+                TorrentPart(hash8, f, java.io.FileOutputStream(f, false).bufferedWriter()).also {
+                    it.w.write("Torrent: ${known[hash8.take(6)]?.second ?: "?"} ($hash8)\n\n")
+                    torrentParts[hash8] = it
+                    while (torrentParts.size > KEEP_TORRENTS) {
+                        val old = torrentParts.values.firstOrNull { o -> o.hash8 != hash8 && o.hash8 != playback?.hash8 } ?: break
+                        runCatching { old.w.close() }; old.file.delete(); torrentParts.remove(old.hash8)
+                    }
+                }
+            }
+            if (t.bytes > SECTION_MAX) {
+                // Start this torrent's file over rather than grow without end.
+                runCatching { t.w.close() }
+                t.w = java.io.FileOutputStream(t.file, false).bufferedWriter()
+                t.w.write("Torrent: ${known[hash8.take(6)]?.second ?: "?"} ($hash8), started over at 20 MB\n\n")
+                t.bytes = 0
+            }
+            t.w.write(line); t.w.write("\n"); t.bytes += line.length + 1
+        }
+    }
+
+    /**
+     * One playback's numbers, from its PLAYER/STREAM lines: time to play, each jump's wait,
+     * stalls (waits after playing started that no jump caused), time played.
+     */
+    internal class Playback(val n: Int, val hash8: String, val title: String, val opened: String, val file: File, val w: Writer) {
+        var bytes = 0L
+        var lastStamp = opened
+        private var day = 0L
+        private var last = -1L
+        private var start = -1L
+        private var firstPlay = -1L
+        private var playingSince = -1L
+        private var played = 0L
+        private var jumpAt = -1L           // a jump (seek, skip) waiting for the player to be ready again
+        private val jumpWaits = mutableListOf<Long>()
+        private var stallSince = -1L
+        private var stallAt = ""
+        private val stalls = mutableListOf<Pair<String, Long>>()
+        private var kicks = 0
+
+        fun section() = Section("play-$n", "Playback $n · $opened · ${title.take(60)}")
+
+        private fun timeOf(line: String): Long? {
+            if (line.length < 12 || line[2] != ':' || line[5] != ':' || line[8] != '.') return null
+            val ms = runCatching {
+                line.substring(0, 2).toLong() * 3_600_000 + line.substring(3, 5).toLong() * 60_000 +
+                    line.substring(6, 8).toLong() * 1000 + line.substring(9, 12).toLong()
+            }.getOrNull() ?: return null
+            if (last >= 0 && ms + day < last - 43_200_000) day += 86_400_000 // past midnight
+            return ms + day
+        }
+
+        fun see(line: String) {
+            val t = timeOf(line) ?: return
+            last = t; lastStamp = line.substring(0, 12)
+            if (start < 0) start = t
+            val body = line.substring(13)
+            if (body.startsWith("STREAM: kick-start: piece ") && " only from " in body && firstPlay >= 0) kicks++
+            if (!body.startsWith("PLAYER:")) return
+            val b = body.lowercase()
+            when {
+                // Android: "jump a→b ms reason=1" (1 = seek); intro skips log their own line. Desktop: none yet.
+                b.startsWith("player: jump ") && "reason=1" in b || b.startsWith("player: skipped the intro") -> {
+                    if (firstPlay >= 0) { jumpAt = t; endStall(t) }
+                }
+                "state buffering" in b || "state=buffering" in b -> {
+                    if (jumpAt >= 0 && t - jumpAt > 30_000) jumpAt = -1 // a jump that never logged "ready"
+                    if (firstPlay >= 0 && jumpAt < 0 && stallSince < 0) { stallSince = t; stallAt = line.substring(0, 12) }
+                }
+                "state ready" in b || "state=playing" in b -> {
+                    if (jumpAt >= 0) { jumpWaits += t - jumpAt; jumpAt = -1 }
+                    endStall(t)
+                }
+            }
+            if ("playing=true" in b && playingSince < 0) { playingSince = t; if (firstPlay < 0) firstPlay = t }
+            if ("playing=false" in b && playingSince >= 0) { played += t - playingSince; playingSince = -1 }
+        }
+
+        private fun endStall(t: Long) {
+            if (stallSince >= 0) { stalls += stallAt to (t - stallSince); stallSince = -1 }
+        }
+
+        fun summary(): String {
+            fun s(ms: Long) = "%.1f s".format(java.util.Locale.US, ms / 1000.0)
+            fun mins(ms: Long) = if (ms >= 60_000) "${ms / 60_000}m${(ms / 1000) % 60}s" else "${ms / 1000}s"
+            val playedNow = played + if (playingSince >= 0 && last >= 0) last - playingSince else 0
+            val parts = mutableListOf<String>()
+            parts += if (firstPlay >= 0) "opened → playing ${s(firstPlay - start)}" else "never played"
+            parts += "played ${mins(playedNow)}"
+            if (jumpWaits.isNotEmpty()) parts += "${jumpWaits.size} jump(s), ready in ${jumpWaits.joinToString { s(it) }}"
+            if (kicks > 0) parts += "$kicks exact kick-start(s) after playing"
+            val open = if (stallSince >= 0 && last >= 0) listOf(stallAt to (last - stallSince)) else emptyList()
+            val all = stalls + open
+            parts += if (all.isEmpty()) "no stalls" else
+                "${all.size} stall(s), ${s(all.sumOf { it.second })} total: ${all.joinToString { "${it.first} ${s(it.second)}" }}"
+            return "Playback $n summary (${title.take(60)}): ${parts.joinToString(" · ")}"
+        }
+    }
 
     /** Wait until all queued log writes and buffers have reached disk before exporting. */
     fun flushAndWait() { flushNow() }

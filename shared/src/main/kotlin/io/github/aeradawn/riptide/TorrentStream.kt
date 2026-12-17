@@ -25,6 +25,9 @@ class TorrentStream(
     private val fileOffset = files.fileOffset(fileIndex) // offset within the whole torrent
 
     val fileName: String = files.fileName(fileIndex)
+
+    // D7: this stream's lines also go to their own play-N.log (verbose only).
+    init { VerboseLog.playbackStart(infoHash, fileName) }
     val length: Long = files.fileSize(fileIndex)
     val file = File(saveDir, files.filePath(fileIndex))
 
@@ -1385,6 +1388,7 @@ class TorrentStream(
     }
 
     fun release() {
+        VerboseLog.playbackEnd()
         if ((kickIndex || seekExactPiece >= 0) && handle.isValid) { TorrentEngine.setExactOnly(handle, IntArray(0)); seekExactPiece = -1 }
         if (focused) { released = false; setFocus(false, 0) }
         released = true

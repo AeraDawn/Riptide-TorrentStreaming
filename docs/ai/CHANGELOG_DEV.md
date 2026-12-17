@@ -3,6 +3,10 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-17
+- Verbose log: a file per playback (with a summary: time to play, jump waits, stalls) and per torrent, each its own paste
+  in Upload log (D7).
+- The streamed torrent counts as finished by its files, not by the kick-start's pieces: seeding clock and ratio start at
+  real completion; heartbeat progress by files + `kick=` (P47 fix 1).
 - Kick-start for every resume/seek to a spot not here: the spot's piece from the spot on, then the run-ahead in read order,
   then normal; asks over all peers; end pieces asleep once the index is here; P42 recent spots dropped (P46).
 - Pausing during the credits' up-next countdown stops and dismisses it, phone and casting (U12).

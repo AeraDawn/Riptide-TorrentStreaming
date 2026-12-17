@@ -3,6 +3,16 @@
 Updated 2026-12-15 15:5x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
+## Built 2026-12-17 06:0x: D7 (log split by playback/torrent) and P47 fix 1 (finished by files)
+Never compiled before CI. D7: `VerboseLog` `playbackStart`/`playbackEnd` (TorrentStream init/`release`), `play-N.log` +
+`torrent-<hash8>.log`, `Playback.summary()`, `sections()` in DiagnosticsScreen upload; test `PlaybackSummaryTest`.
+P47: `Transfers.isFinished`/`completion` in both SeedServices; HEARTBEAT `progress=` by files + `kick=`.
+Likely CI errors: `writer.submit(Callable…)` generic, internal `Playback` nested in `VerboseLog`, `"%.1f".format(Locale, …)`.
+Owner to test: verbose on, play/resume/seek, Upload log: report lists "Playback N" + "Torrent:" pastes with a summary line
+("opened → playing … · no stalls"); heartbeat progress steady (not 95% → 10%); Transfers/seeding notification not "seeding" while watching.
+Also open: W2 Windows parity fixes (todo), W3/R7 Linux + mpv (research, `tasks/desktop-mpv.md`, waiting on OK); P47 fix 2 if the flips still matter.
+Owner log 12-17 05:14 (QDSiriOlsz, P46 build): GoT S03E09 resume, playing 9.9 s after open (header 2.2 s with 0 peers at first), no stall in 2.5 min.
+
 ## Built 2026-12-17 04:2x: P46 (owner's kick-start design for every resume/seek) and U12
 Owner log 12-15 19:56 (pastes 2J2LUI7Jol, build e73469f, CI passed): resume steps fine (header 1.3 s, index 0.45 s); seek piece
 7962 rest (~11 MB) in 6.2 s at ~1.8 MB/s (swarm 3-5 MB/s, warming up), then "wanted again"; owner jumped back 10 s before
