@@ -281,6 +281,11 @@ internal fun CastingOverlay(c: PlayerController, state: CastManager.State, onBac
         // The TV reached the end credits: mark watched and offer the next episode on the TV.
         LaunchedEffect(position) { c.checkCredits(position) }
         val castContext = androidx.compose.ui.platform.LocalContext.current
+        // Paused on the TV during the credits countdown: the countdown stops and goes away (owner
+        // 12-17). Not when the video just ended (the TV stops by itself there).
+        LaunchedEffect(playing) {
+            if (!playing && c.castUpNextAt != null && (duration <= 0 || position < duration - 2_000)) c.cancelCastUpNext()
+        }
         // The countdown itself runs in the controller (the phone's screen is often off while casting).
         c.castUpNextAt?.let { at ->
             if (!connecting) UpNext(

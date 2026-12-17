@@ -418,13 +418,6 @@ class TorrentStream(
     private fun headerRange() = firstPiece..pieceAt(min(length, headerBytes) - 1)
     /** P44: [p] is the header's or the index's while a resume starts: exact bytes only, no kick-start. */
     private fun resumeEnd(p: Int) = resumeStart && (p in headerRange() || p >= resumeTailFrom)
-    /**
-     * P42: spots kicked in the last 10 s, with when. Moving the focus keeps their missing pieces
-     * wanted: resuming GoT at 45%, the player read piece 6239 (kicked), then briefly 6232 to find a
-     * frame to start from; focus moved there and 6239 sat ignored for 13 s while playback stalled
-     * (owner log 12-12 05:29).
-     */
-    private val recentKicks = java.util.concurrent.CopyOnWriteArrayList<Pair<IntRange, Long>>()
 
     private fun setFocus(on: Boolean, around: Int): Unit = synchronized(focusLock) {
         if (on == focused || released || !handle.isValid) return
@@ -435,7 +428,11 @@ class TorrentStream(
                 // Kick-start (P19): wanted is only what the player needs next. Whole head pieces
                 // only when blocks can't be read early (then the header needs its whole piece).
                 val keepHead = if (exactRanges) IntRange.EMPTY else firstPiece..min(lastPiece, firstPiece + headPieces - 1)
-                val keepTail = if ((indexHidden && !indexFetching) || mp4Tail != Mp4Tail.PIECES) IntRange.EMPTY else max(firstPiece, lastPiece - 1)..lastPiece
+                // P46: not once the index fetched by its exact bytes is here: the last two 32 MB pieces
+                // came in whole during a resume's kick-start and took ~46 MB of 60 from the seek piece
+                // (10.7 s stall, owner log 12-15 20:47).
+                val indexDone = indexRange != null && indexReady()
+                val keepTail = if (indexDone || (indexHidden && !indexFetching) || mp4Tail != Mp4Tail.PIECES) IntRange.EMPTY else max(firstPiece, lastPiece - 1)..lastPiece
                 // Pieces holding an index being fetched by exact bytes: wanted (libtorrent
                 // won't take block requests for a piece it isn't downloading), but at low
                 // priority, so libtorrent doesn't go after the rest of them first. Once the
@@ -461,18 +458,15 @@ class TorrentStream(
                 kickLast = if (atEnd) around else kickEnd(around)
                 val keepNear = if (kickIndex) IntRange.EMPTY else around..kickLast
                 val now = System.currentTimeMillis()
-                recentKicks.removeAll { now - it.second > RECENT_KICK_MS }
-                // Only a spot just ahead of the new one (the player looked back a little for a frame to
-                // start from, then plays on into it); not the header or index it has finished with (P43).
-                val keepRecent = recentKicks.map { it.first }.filter { r ->
-                    r.first > around && (r.first - around).toLong() * pieceLength <= RECENT_KICK_AHEAD &&
-                        r.any { it !in keepNear && !handle.havePiece(it) }
-                }
-                // P45: with the seek piece by exact bytes, the pieces after it sleep until its bytes
-                // ahead of the play position are in. Wanted, they filled every peer's queue first and the exact asks waited behind
+                // P45 (owner 12-15, every resume or seek to a spot not here yet): all else asleep; the
+                // seek piece from the play position to its end first, by exact bytes at top priority;
+                // then the pieces up to the run-ahead point; then focus lifts (normal). The spots kept
+                // from just before (P42) are gone: the run-ahead from the new spot covers a player
+                // looking back a little and playing on. Before, the pieces after the seek piece
+                // were wanted at once. Wanted, they filled every peer's queue first and the exact asks waited behind
                 // them: 1 MB/s for the seek piece at 8 MB/s down, stall 2 s after a resume (owner log 12-15 15:31).
                 val hold = if (!atEnd && seekExactFrom(around) >= 0 && around < kickLast) (around + 1)..kickLast else IntRange.EMPTY
-                val kept = { p: Int -> p !in hold && (p in keepHead || p in keepTail || p in keepNear || keepRecent.any { p in it }) }
+                val kept = { p: Int -> p !in hold && (p in keepHead || p in keepTail || p in keepNear) }
                 // First and last piece too: if shared with a neighbouring file, lifting focus
                 // gives it back its priority.
                 for (p in firstPiece..lastPiece) {
@@ -504,13 +498,6 @@ class TorrentStream(
                 // Seek piece not taken by exact bytes after all: wanted again at once.
                 if (!hold.isEmpty()) wakeHeld(seekExactPiece != around)
                 for (p in keepNear) if (!handle.havePiece(p) && p != seekExactPiece && p !in heldAfterSeek) handle.setPieceDeadline(p, (p - around) * 120)
-                // The spots kept from before: right after the new one.
-                keepRecent.forEach { r -> r.forEachIndexed { i, p -> if (p !in keepNear && !handle.havePiece(p)) handle.setPieceDeadline(p, 300 + i * 120) } }
-                if (!kickIndex && !atEnd) {
-                    recentKicks.add(keepNear to now)
-                    while (recentKicks.size > 3) recentKicks.removeAt(0)
-                }
-                if (keepRecent.isNotEmpty()) TorrentEngine.debug("STREAM") { "kick-start: still wanted from just before: ${keepRecent.joinToString { "${it.first}..${it.last}" }}" }
                 TorrentEngine.debug("STREAM") {
                     if (kickIndex) "kick-start: only the header and index of $fileName, the rest asleep"
                     else "kick-start: pieces $around..$kickLast (next ${kickAhead / 1048576} MB), rest of $fileName asleep"
@@ -593,13 +580,13 @@ class TorrentStream(
     }
 
     /**
-     * P26c: where in the file the seek piece [around] is fetched from by exact bytes, or -1: only
-     * big pieces, with block requests, not the header's or an index's piece. Also in its first MB:
+     * P26c: where in the file the seek piece [around] is fetched from by exact bytes, or -1: with
+     * block requests, not an index's piece; any piece size and the head too since P45 (owner 12-15). Also in its first MB:
      * GoT 49% seek 304 KB into a 32 MB piece waited 4 s for libtorrent's picker (owner log 12-09 15:20).
      */
     private fun seekExactFrom(around: Int): Long {
-        if (kickIndex || !exactRanges || pieceLength < SEEK_EXACT_MIN_PIECE) return -1
-        if (pieceAt(playPosition) != around || around < firstPiece + headPieces || handle.havePiece(around)) return -1
+        if (kickIndex || !exactRanges) return -1
+        if (pieceAt(playPosition) != around || handle.havePiece(around)) return -1
         if (indexRange?.let { around in pieceAt(it.first)..pieceAt(it.last) } == true) return -1
         return playPosition
     }
@@ -710,20 +697,24 @@ class TorrentStream(
                 if (done) { setFocus(false, focusAround); break }
                 // Keep asking for the first missing block ahead, so the 16 MB fills in order
                 // from the fastest peers, not in whatever order libtorrent picks inside a piece.
-                // P45: every 0.25 s while the pieces after the seek piece sleep: only these asks feed the peers then.
+                // P45: every 0.25 s and up to 8 MB ahead for the whole kick-start, so the run-ahead fills
+                // in read order: with the next two pieces both wanted, the one after the player's came
+                // in as fast and the player waited 8 s on its piece (owner log 12-15 19:56).
                 val holding = !heldAfterSeek.isEmpty()
-                if (!kickIndex && now - lastPump >= (if (holding) 250 else 1_000)) runCatching {
+                if (!kickIndex && now - lastPump >= 250) runCatching {
                     lastPump = now
                     val at = focusPos + readyAhead(focusPos)
                     if (at < length) {
                         val p = pieceAt(at)
                         val block = ((fileOffset + at - p.toLong() * pieceLength) / (16 * 1024)).toInt()
-                        if (holding && p == seekExactPiece) {
-                            // The rest of the seek piece, up to 8 MB, spread over the peers by speed.
-                            val pieceEnd = min(length, (p + 1L) * pieceLength - fileOffset)
-                            val blocks = ((min(pieceEnd - at, SEEK_HOLD_ASK) + 16 * 1024 - 1) / (16 * 1024)).toInt()
-                            TorrentEngine.requestBlocks(handle, p, block, blocks)
-                        } else TorrentEngine.requestBlocks(handle, p, block)
+                        // Spread over the peers by speed; while the rest sleeps, only to the seek piece's end.
+                        val upTo = if (holding && p == seekExactPiece) min(length, (p + 1L) * pieceLength - fileOffset) else length
+                        val blocks = ((min(upTo - at, KICK_ASK) + 16 * 1024 - 1) / (16 * 1024)).toInt()
+                        // P46: every peer, not the 8 fastest: with the seek piece by exact bytes the only
+                        // thing wanted, these asks are all the peers get, and 8 peers' worth fell from
+                        // 13 MB/s to 0.6 MB/s while playback stalled 10 s after skipping the intro (owner
+                        // log 12-17 04:01). Each block still goes to the peer that should send it soonest.
+                        TorrentEngine.requestBlocks(handle, p, block, blocks, KICK_PEERS)
                         if (p == seekExactPiece) askSeekExact(at)
                     }
                     if (holding) {
@@ -1114,10 +1105,6 @@ class TorrentStream(
     }
 
     companion object {
-        /** P42: how long a kicked spot stays wanted after the focus moves. */
-        private const val RECENT_KICK_MS = 10_000L
-        /** P42/P43: …and only when it starts at most this far ahead of the new spot. */
-        private const val RECENT_KICK_AHEAD = 256L * 1024 * 1024
 
         /** Hold back MKV seek indexes (set by the Android app, whose player can reload to use them). */
         @Volatile var hideMkvIndex = false
@@ -1137,12 +1124,12 @@ class TorrentStream(
         private const val KICK_AHEAD_MAX = 64L * 1024 * 1024
         /** An MP4 index found this close to the end is asked for whole with its header (P27). */
         private const val MP4_TAIL_GUESS = 8L * 1024 * 1024
-        /** Pieces this big get the seek piece by exact bytes from the play position (P26c). */
-        private const val SEEK_EXACT_MIN_PIECE = 8L * 1024 * 1024
         /** P26c: bytes asked for ahead of the play position in the seek piece, each second. */
         private const val SEEK_EXACT_AHEAD = 4L * 1024 * 1024
-        /** P45: asked for at a time from the seek piece while the pieces after it sleep. */
-        private const val SEEK_HOLD_ASK = 8L * 1024 * 1024
+        /** P45: asked for ahead of the first missing byte, every 0.25 s while focused. */
+        private const val KICK_ASK = 8L * 1024 * 1024
+        /** P46: peers those asks are spread over (all of them, in practice). */
+        private const val KICK_PEERS = 64
         /** P45: the pieces after the seek piece wake if nothing more of it came in for this long. */
         private const val SEEK_HOLD_STUCK_MS = 4_000L
         /** Header parts past this are left to the player (a Tags element after the video, say). */

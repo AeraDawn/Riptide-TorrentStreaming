@@ -586,6 +586,11 @@ internal fun UpNext(
             }
         }
     }
+    // Paused during the credits countdown: the countdown stops and goes away (owner 12-17). Not at
+    // the very end (the player stops by itself there), and not while buffering (still playing).
+    LaunchedEffect(n, c.playWhenReady) {
+        if (deadlineMs == null && !c.playWhenReady && c.playbackState != androidx.media3.common.Player.STATE_ENDED) cancelled = true
+    }
     if (cancelled) return
     val left = kotlin.math.ceil(seconds * (1f - countdown.value)).toInt().coerceAtLeast(0)
     Column(

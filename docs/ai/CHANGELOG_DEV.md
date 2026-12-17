@@ -2,6 +2,11 @@
 
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
+## 2026-12-17
+- Kick-start for every resume/seek to a spot not here: the spot's piece from the spot on, then the run-ahead in read order,
+  then normal; asks over all peers; end pieces asleep once the index is here; P42 recent spots dropped (P46).
+- Pausing during the credits' up-next countdown stops and dismisses it, phone and casting (U12).
+
 ## 2026-12-15
 - Resume/seek in big pieces: only the bytes ahead in the seek piece first, then the next pieces up to the run-ahead, then
   normal (P45): the pieces after it no longer starve it (stall 2 s after a resume).

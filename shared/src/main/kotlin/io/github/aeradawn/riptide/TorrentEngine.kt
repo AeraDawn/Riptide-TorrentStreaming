@@ -1296,7 +1296,7 @@ object TorrentEngine {
     /** Recent asks (piece + block → when): two readers taking turns (TV converter) beat a one-entry memory (owner log 12-09 09:46). */
     private val recentBlockAsks = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
-    internal fun requestBlocks(handle: TorrentHandle, piece: Int, fromBlock: Int, count: Int = SPAN_BLOCKS) {
+    internal fun requestBlocks(handle: TorrentHandle, piece: Int, fromBlock: Int, count: Int = SPAN_BLOCKS, peers: Int = SPAN_PEERS) {
         if (!blockRequests || !Settings.current.blockRequests) return
         // Reading a piece early means many short waits on it (one per small read): ask once a
         // second at most, not on every read. Asking on every read flooded peers with the same
@@ -1311,7 +1311,7 @@ object TorrentEngine {
             // riptide.5: the next 1 MB, across pieces, each block from the peer that should deliver it
             // soonest (the first 4 from two peers). Older library: 16 blocks of this piece from 3 peers.
             if (spanRequests) try {
-                org.libtorrent4j.swig.RiptideExtra.requestSpan(session.swig(), handle.swig(), piece, fromBlock, count, SPAN_PEERS, SPAN_DUP)
+                org.libtorrent4j.swig.RiptideExtra.requestSpan(session.swig(), handle.swig(), piece, fromBlock, count, peers, SPAN_DUP)
             } catch (e: UnsatisfiedLinkError) { spanRequests = false }
             if (!spanRequests) org.libtorrent4j.swig.RiptideExtra.requestBlocks(session.swig(), handle.swig(), piece, fromBlock, BLOCK_REQUEST_COUNT, BLOCK_REQUEST_PEERS)
             if (lastBlockRequestLogged != piece && prevBlockRequestLogged != piece) {

@@ -3,6 +3,27 @@
 Updated 2026-12-15 15:5x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
+## Built 2026-12-17 04:2x: P46 (owner's kick-start design for every resume/seek) and U12
+Owner log 12-15 19:56 (pastes 2J2LUI7Jol, build e73469f, CI passed): resume steps fine (header 1.3 s, index 0.45 s); seek piece
+7962 rest (~11 MB) in 6.2 s at ~1.8 MB/s (swarm 3-5 MB/s, warming up), then "wanted again"; owner jumped back 10 s before
+playing → 7961 tail, 7962/7963 woke together; ready 4.1 s after the jump, played 1 s, then 8.4 s waiting for 7962's first
+21 MB while 7963 filled in parallel (21.9 MB ready when reached). Owner's design (12-15): every resume/seek to a spot not
+here: all else asleep; seek piece from the spot to its end at top priority; then pieces to the run-ahead; then normal.
+`TorrentStream`: `seekExactFrom` no piece-size (`SEEK_EXACT_MIN_PIECE` gone) or head limit; P42 `recentKicks`/`keepRecent`
+removed (`RECENT_KICK_*` gone); `watchFocus` pump every 0.25 s for the whole kick-start, `requestBlocks(…, count)` up to
+8 MB (`KICK_ASK`) from the first missing byte (to the seek piece's end while the rest sleeps) so the run-ahead fills in order.
+Owner log 12-15 20:47 (pastes 2bmX7M5Rlt, build e73469f, GoT S03E07 resume after delete): during the P45 hold 3 pieces were
+wanted, not 1: `keepTail` (last 2 pieces, 8209..8210) stayed TOP in `setFocus` though the MKV index was already here; they
+came whole (tail=true 20:47:52) while the seek piece's 13.8 MB took 9.4 s at 6-8 MB/s; stall 10.7 s after 1.8 s of play.
+Fix: `keepTail` empty once `indexRange` is ready (`indexDone`).
+Owner log 12-17 04:01 (pastes LFMIkxoRVV): fresh start, same `keepTail` cause (8792..8793 came first, 9.7 s stall at 3.3 s).
+Owner log 12-17 04:01 (pastes aTWitshJ5S): skip intro → seek piece 8526 exact, 8527 held (P45); torrent fell 13 → 5.6 → 1.8 →
+0.6 MB/s with only 8526 wanted; 10.2 s stall. The exact asks (`requestSpan`) went to the 8 fastest peers only (SPAN_PEERS) and
+libtorrent's picker skips an exact-only piece, so 8 peers were all it got. Fix: pump passes `KICK_PEERS` = 64 (new `peers`
+param of `TorrentEngine.requestBlocks`). If a hold still slows down, next idea: native `request_span` re-asking blocks stuck at
+a slow peer (`is_requested` blocks are skipped now), or end the hold when the seek piece's rate falls.
+Owner to test: resume and seeks (big and small pieces, start of file): no pause after playing starts.
+
 ## Built 2026-12-15 17:2x: P45 (stall 2 s after resume)
 Owner log 12-15 15:31 (pastes wHGw2rzy3D, build 97c39a5, 4K GoT, 32 MB pieces): resume steps fine (header, index 301 ms),
 playing 8.4 s after open, then stalls (2 s play, 8 s wait, 1.7 s play). Seek piece 7921 by exact bytes (P26c) came at ~1 MB/s

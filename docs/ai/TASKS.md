@@ -49,6 +49,7 @@ Last reviewed: 2026-12-09, Riptide-Beta at d4516ed. Older finished items: `TASKS
 | P43 | Resume: header/index reads kept focus at the file start; resume spot waited 25 s (Android) | built, test (2026-12-15) |
 | P44 | Resume: header and index by exact blocks (not whole head pieces), then only bytes from the resume spot | built, test (2026-12-15) |
 | P45 | Resume/seek stall: pieces after the exact seek piece filled peers' queues, seek piece got 1 MB/s; now asleep until its rest is nearly in | built, test (2026-12-15) |
+| P46 | Kick-start the same for every resume/seek to a spot not here: seek piece from the spot (exact, any size), then pieces to the run-ahead in read order, then normal; P42 recent spots dropped; tail pieces asleep once the index is here | built, test (2026-12-17) |
 | R6 | Aero bubbles: cleaner, white outlines, straight up | built, test | `AeroBubblesShader` rewritten: each column rises at its own steady speed (no wobble), ~1.5 px anti-aliased white rim, faint tinted body, sharp highlight; `uSpeed` 1. Canvas fallback (Android 12-) same idea. Rendered here (numpy port), not on a phone. |
 
 ## Anime and metadata
@@ -93,6 +94,7 @@ Last reviewed: 2026-12-09, Riptide-Beta at d4516ed. Older finished items: `TASKS
 | U9 | Submenu buttons in Settings didn't match the other buttons | built, test | `NavRow` (`SettingsControls.kt`) now uses the Settings home card (Night, `aeroGloss(0.4f)`, border, r20), without the coloured icon. |
 | U10 | Fewer Settings pages: new "Torrent options" (`TORRENT`, `TorrentSettings` in NetworkSettings.kt) holds Streaming & downloads, Seeding and Torrent search (Network & privacy stays a main page); Library & artwork is a submenu of Appearance; Watch history is its own main button | built, test | `SettingsSection.parent`/`asSub`/`home` (SettingsScreen.kt): old links (`settings:streaming`, `seeding`, `search`, `library`, desktop's Library/Search links) open the submenu on its parent page; the home list highlights the parent. `Sub` nests (open submenu is a path joined by `SUB_SEP`; Back goes up one level), used by Torrent search's submenus. Transfers and Storage stay on the main list. |
 | U11 | Search bar in Settings | built, test (2026-12-09) | `SettingsResults` in SettingsScreen.kt over generated `SettingsIndex.kt` (`scripts/settings-index.py`); opens the submenu via `SettingsJump`. |
+| U12 | Pausing during the credits' up-next countdown stops and dismisses it (phone and casting) | built, test (2026-12-17) | `PlayerController.playWhenReady` (onPlayWhenReadyChanged); `UpNext` (app PlayerControls.kt) sets `cancelled` when paused, not at STATE_ENDED; `CastingOverlay` (PlayerCasting.kt) calls `cancelCastUpNext()` when the TV pauses more than 2 s before the end. Desktop has no credits countdown (only at the end). |
 
 ## Workflow and token use
 | # | Item | Status | Notes |

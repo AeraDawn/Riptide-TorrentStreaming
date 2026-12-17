@@ -46,6 +46,9 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         private set
     var isPlaying by mutableStateOf(false)
         private set
+    /** Play pressed (true) or paused (false); unlike [isPlaying], stays true while buffering. */
+    var playWhenReady by mutableStateOf(false)
+        private set
     var playbackState by mutableIntStateOf(Player.STATE_IDLE)
         private set
     var error by mutableStateOf<String?>(null)
@@ -92,6 +95,10 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 if (playing) fetchSkippedFonts()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                this@PlayerController.playWhenReady = playWhenReady
             }
 
             override fun onPlaybackStateChanged(state: Int) {

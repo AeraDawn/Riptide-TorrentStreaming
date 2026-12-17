@@ -25,7 +25,8 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Built 2026-12-15 17:2x: P45 (seek piece's bytes ahead first, then next pieces to the run-ahead, then normal; see
-`CURRENT_TASK.md`). First: CI result (paste `e:` lines if it failed), then owner's resume test log ("(P45)" lines, no stall
-after start). Still open: first piece not requested for ~5 s after resume (12-12 log); owner tests of F1/F2/A8, compact
+Built 2026-12-17 04:2x: P46 (kick-start for every resume/seek, all peers, tail asleep once index here) and U12 (pause dismisses
+the up-next countdown); see `CURRENT_TASK.md`. First: CI result (paste `e:` lines if it failed), then owner's test logs:
+resume, fresh start, skip intro: no pause after playing starts. If a P45 hold still slows down: native `request_span` re-asking
+blocks stuck at a slow peer, or end the hold when the seek piece's rate falls. Still open: owner tests of F1/F2/A8, compact
 search, P39/P40, P34-P38, S9/S10; then release to main (1.8 build 129).
