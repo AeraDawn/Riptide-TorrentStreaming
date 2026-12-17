@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.LibTorrent
@@ -315,6 +317,14 @@ object TorrentEngine {
                     // At 1 minute (a first launch has no saved table yet), then every 5 minutes.
                     if (beats == 12 || beats % 60 == 0) runCatching { saveDhtState() }
                     if (beats % 12 == 0) runCatching { dropUnusedPrefetches() }
+                    runCatching { trimForStorage() }.onFailure { debug("STORAGE") { "window failed: $it" } }
+                    // F3: how fast what plays really streams, for search health.
+                    runCatching {
+                        val cs = currentStream?.takeIf { !it.isReleased }
+                        val th = cs?.let { managed[it.infoHash]?.takeIf { h -> h.isValid } }
+                        if (cs == null || th == null) StreamHistory.ended()
+                        else StreamHistory.sample(cs.infoHash, th.torrentFile()?.name() ?: cs.fileName, th.status().downloadPayloadRate().toLong())
+                    }
                 }
                 if (!verbose || !started.get()) continue
                 runCatching {
@@ -403,6 +413,27 @@ object TorrentEngine {
         isPrivate(ti, trackersByHash[hash].orEmpty(), Settings.current)
     }
     private val privateByHash = ConcurrentHashMap<String, Boolean>()
+
+    /** F3: a torrent Riptide already has (in the session or the library) that's private. */
+    fun knownPrivate(hash: String): Boolean =
+        isPrivateHash(hash) || runCatching { TorrentStore.load(hash)?.let { isPrivate(it) } }.getOrNull() == true
+
+    /**
+     * F3: how many peers the DHT knows for each of [hashes] (public torrents only: the caller,
+     * [io.github.aeradawn.riptide.search.TorrentHealth.check], never passes a private one), within
+     * [timeoutSec]. Lookups run side by side; one that fails or finds nothing is left out.
+     */
+    suspend fun dhtPeerCounts(hashes: List<String>, timeoutSec: Int): Map<String, Int> = withContext(Dispatchers.IO) {
+        if (!started.get() || !Settings.current.dhtOn || hashes.isEmpty()) return@withContext emptyMap()
+        if (!runCatching { session.isDhtRunning }.getOrDefault(false)) return@withContext emptyMap()
+        kotlinx.coroutines.coroutineScope {
+            hashes.map { h ->
+                async {
+                    h to runCatching { session.dhtGetPeers(org.libtorrent4j.Sha1Hash(h), timeoutSec)?.map { it.toString() }?.toSet()?.size ?: 0 }.getOrDefault(0)
+                }
+            }.awaitAll()
+        }.filter { it.second > 0 }.toMap()
+    }
 
     /** T2: where a torrent comes from, for Transfers: its first tracker's host (or "DHT / magnet"). */
     fun sourceOf(hash: String): String {
@@ -608,14 +639,15 @@ object TorrentEngine {
             }
             val limit = Settings.current.storageLimitBytes
             val fileSize = ti.files().fileSize(fileIndex)
-            if (limit > 0 && fileSize > limit) {
-                throw IOException(
-                    "This video is ${formatBytes(fileSize)}, bigger than your ${formatBytes(limit)} " +
-                        "storage limit. Raise the limit in Settings → Storage."
-                )
-            }
+            // P52: a video bigger than the limit plays anyway: as much as fits is kept, and the
+            // storage window frees what's far behind (or far from a seek) as playback moves on.
+            if (limit > 0 && fileSize > limit && windowAvailable)
+                log("APP", "${ti.files().fileName(fileIndex)} is ${formatBytes(fileSize)}, over the ${formatBytes(limit)} storage limit: streaming it with a rolling window")
+            else if (limit > 0 && fileSize > limit) throw IOException(
+                "This video is ${formatBytes(fileSize)}, bigger than your ${formatBytes(limit)} storage limit. Raise the limit in Settings → Storage."
+            )
             // Make room for this file by clearing the least recently watched downloads.
-            enforceStorageLimit(keepHash = hash, reserveBytes = fileSize)
+            enforceStorageLimit(keepHash = hash, reserveBytes = if (limit > 0) minOf(fileSize, limit) else fileSize)
 
             TorrentStore.remember(t, fileIndex)
             TorrentStore.setLastFile(hash, fileIndex)
@@ -728,17 +760,23 @@ object TorrentEngine {
     @Volatile private var warmed: String? = null
 
     /**
-     * A title's page opened: get the episode you're most likely to play moving before you press
-     * play. The torrent is loaded and connects to its peers (remembered fast ones first), and the
-     * start of the file (what the player reads first) and its last piece come in at top priority.
-     * Pressing play then finds the swarm already running instead of starting it (a test start
-     * spent 14 of its 22 s getting the first piece from a swarm that had just been woken).
-     * Nothing happens while another video plays, off Wi-Fi when that's paused, or if the file
-     * is already here.
+     * A title's page or the home screen's Continue watching opened: get the episode you're most
+     * likely to play moving before you press play. The torrent is loaded and connects to its peers
+     * (remembered fast ones first, uTP attempts raced to TCP), and what the player reads first
+     * comes in. Pressing play then finds the swarm already running (a test start spent 14 of its
+     * 22 s getting the first piece from a swarm that had just been woken; P51, owner log 12-17
+     * 08:40: 0 peers 1.4 s in, 67 uTP connects timed out, 8.9 s to play a resume).
+     *
+     * P51: with Riptide's block requests, only exact bytes: the file's first and last 2 MB (header,
+     * MKV index, an MP4 index at the end) and, for a resume at [positionMs] of [durationMs], 6 MB
+     * around its likely byte. Their pieces are wanted but left to those requests only (exact-only),
+     * so peers stay interested without whole 16-32 MB pieces coming in. Undone after
+     * [WARM_HOLD_MS] if the episode wasn't played. Without them, the whole first and last pieces.
+     * Nothing happens while another video plays, off Wi-Fi when that's paused, or if the file is
+     * already here.
      */
-    fun warmUp(hash: String, fileIndex: Int) {
-        // A few MB to tens of MB per title page (pieces can be 16 MB): only on Wi-Fi or another
-        // unmetered network.
+    fun warmUp(hash: String, fileIndex: Int, positionMs: Long = 0, durationMs: Long = 0) {
+        // A few MB (whole pieces: up to tens of MB) per title: only on Wi-Fi or another unmetered network.
         if (!Settings.current.warmUp || Settings.current.pureStream || networkPaused || !onUnmeteredNetwork()) return
         val key = "$hash:$fileIndex"
         if (warmed == key || currentStream != null) return
@@ -761,17 +799,53 @@ object TorrentEngine {
                 val pl = ti.pieceLength().toLong()
                 val off = fs.fileOffset(fileIndex)
                 val size = fs.fileSize(fileIndex)
-                val first = (off / pl).toInt()
-                val headEnd = ((off + minOf(size, 2L * 1024 * 1024) - 1) / pl).toInt()
-                val last = ((off + size - 1) / pl).toInt()
-                var n = 0
-                for (p in ((first..headEnd) + last).distinct()) if (!th.havePiece(p)) {
-                    runCatching { th.piecePriority(p, Priority.TOP_PRIORITY) }; n++
+                if (size <= 0) return@launch
+                val exact = canRequestBlocks && exactOnlyOk
+                // Byte ranges of the torrent (not the file) the player will read first.
+                val mb = 1024L * 1024
+                val ranges = mutableListOf(off until off + minOf(size, 2 * mb), off + size - minOf(size, 2 * mb) until off + size)
+                if (exact && positionMs > 0 && durationMs > positionMs) {
+                    // Bitrate varies, so a guess: the player starts at a keyframe a little before.
+                    val at = off + (size.toDouble() * positionMs / durationMs).toLong()
+                    ranges += maxOf(off, at - 2 * mb) until minOf(off + size, at + 4 * mb)
                 }
-                if (n == 0) return@launch
+                val pieces = if (exact) ranges.flatMap { r -> ((r.first / pl).toInt()..((r.last) / pl).toInt()).toList() }.distinct()
+                    else listOf((off / pl).toInt(), ((off + size - 1) / pl).toInt()).distinct()
+                val missing = pieces.filter { !th.havePiece(it) }
+                if (missing.isEmpty()) return@launch
+                val before = runCatching { th.piecePriorities() }.getOrNull()
+                for (p in missing) runCatching { th.piecePriority(p, Priority.TOP_PRIORITY) }
+                if (exact) setExactOnly(th, missing.toIntArray())
                 runCatching { th.resume() }
                 connectRemembered(th, hash)
-                log("STREAM", "Warming up ${fs.fileName(fileIndex)}: connecting to peers and fetching its first ${n} piece${if (n == 1) "" else "s"}")
+                log("STREAM", "Warming up ${fs.fileName(fileIndex)}: connecting to peers and fetching " +
+                    if (exact) "its first and last 2 MB${if (ranges.size > 2) " and 6 MB at the resume spot" else ""} (exact bytes)"
+                    else "its first ${missing.size} piece${if (missing.size == 1) "" else "s"}")
+                if (!exact) return@launch
+                // Peers arrive over the first seconds: keep racing uTP attempts to TCP and asking
+                // for the bytes (asks with no peers yet go nowhere), until played or done.
+                val t0 = System.currentTimeMillis()
+                while (System.currentTimeMillis() - t0 < WARM_ASK_MS && currentStream == null && th.isValid) {
+                    raceTcp(th)
+                    // In read order, each block to the peer due soonest; blocks already on order are skipped.
+                    for (r in ranges) {
+                        val p = (r.first / pl).toInt()
+                        val block = ((r.first - p * pl) / (16 * 1024)).toInt()
+                        requestBlocks(th, p, block, ((r.last + 1 - r.first + 16 * 1024 - 1) / (16 * 1024)).toInt(), 64)
+                    }
+                    delay(1000)
+                }
+                // Not played: back to how it was, so the torrent doesn't keep these pieces wanted.
+                // Played (even if closed again since): the stream has set its own priorities.
+                while (System.currentTimeMillis() - t0 < WARM_HOLD_MS) {
+                    if (currentStream?.infoHash == hash) return@launch
+                    delay(2000)
+                }
+                if (currentStream?.infoHash == hash || !th.isValid || warmed != key) return@launch
+                setExactOnly(th, IntArray(0))
+                if (before != null) for (p in missing) if (p < before.size) runCatching { th.piecePriority(p, before[p]) }
+                warmed = null
+                debug("STREAM") { "warm-up of ${hash.take(8)} undone (not played)" }
             }.onFailure { log("STREAM", "Couldn't warm up ${hash.take(8)}: ${it.message}") }
         }
     }
@@ -1385,7 +1459,16 @@ object TorrentEngine {
         if (now - (raceSince[key] ?: now) > RACE_GIVE_UP_MS &&
             runCatching { handle.status().numPeers() }.getOrDefault(1) == 0) {
             raceOff.add(key)
-            log("STREAM", "No peers for ${key.take(8)} with TCP racing: uTP left alone for this wait")
+            // P54: and peers already raced go back to uTP (they stayed TCP-only for the whole wait).
+            try {
+                org.libtorrent4j.swig.RiptideExtra.raceTcp(session.swig(), handle.swig(), -1)
+            } catch (e: Throwable) {
+                debug("STREAM") { "TCP race end failed: $e" }
+            }
+            runCatching { handle.forceReannounce() }
+            // DHT only for public torrents with DHT on (never for a private one).
+            if (Settings.current.dhtOn && !isPrivateHash(key)) runCatching { handle.javaClass.methods.firstOrNull { it.name == "forceDHTAnnounce" && it.parameterCount == 0 }?.invoke(handle) }
+            log("STREAM", "No peers for ${key.take(8)} with TCP racing: uTP left alone for this wait, raced peers back on uTP, trackers asked again")
             return
         }
         try {
@@ -1460,6 +1543,13 @@ object TorrentEngine {
      */
     private const val TCP_RACE_AFTER_MS = 2_000
     private const val RACE_GIVE_UP_MS = 6_000L
+    /** P52: storage window: never freed within this far behind / ahead of playback, nor kept smaller than WINDOW_MIN. */
+    private const val WINDOW_BACK = 64L * 1024 * 1024
+    private const val WINDOW_AHEAD = 256L * 1024 * 1024
+    private const val WINDOW_MIN = 512L * 1024 * 1024
+    /** P51: warm-up keeps asking for its bytes this long, and undoes itself after this if not played. */
+    private const val WARM_ASK_MS = 20_000L
+    private const val WARM_HOLD_MS = 120_000L
 
     /** When each torrent was last re-announced because it had no peers while the player waited. */
     private val lonelyAnnounce = ConcurrentHashMap<String, Long>()
@@ -1801,6 +1891,71 @@ object TorrentEngine {
                 deleteData(hash)
             }
         }
+    }
+
+    @Volatile private var forgetOk = true
+    /** P52: the storage window needs riptide.9 (forgetPieces) and Riptide's block requests. */
+    private val windowAvailable get() = forgetOk && canRequestBlocks
+    /** P52: whether the window has stopped background downloading beyond the read-ahead. */
+    @Volatile private var windowCapped = false
+
+    /**
+     * P52, owner 12-17: with a storage limit, the playing video keeps at most what fits. Every 5 s:
+     * this torrent's share is the limit minus what everything else takes (your downloads included);
+     * over it, pieces are freed (riptide.9 forgetPieces, then a hole in the file) until it's 10%
+     * under: first those farthest behind playback from the start of the file, then those farthest
+     * ahead from the end. Never the header, the index, [WINDOW_BACK] behind or [WINDOW_AHEAD] ahead
+     * of playback, or your downloads. Near the limit, background downloading stops past the
+     * read-ahead (so it doesn't fill up and free again). A seek into a freed part is a normal seek:
+     * kick-start fetches it again.
+     */
+    private fun trimForStorage() {
+        val limit = Settings.current.storageLimitBytes
+        val s = currentStream
+        if (limit <= 0 || s == null || s.isReleased || !windowAvailable) { windowCapped = false; return }
+        if (DownloadPins.isPinned(s.infoHash, s.fileIndex)) return
+        val th = managed[s.infoHash]?.takeIf { it.isValid } ?: return
+        val ti = th.torrentFile() ?: return
+        val others = diskUsage().filterKeys { it != s.infoHash }.values.sum()
+        val budget = maxOf(limit - others, WINDOW_MIN)
+        val pl = ti.pieceLength().toLong()
+        val w = s.windowInfo(WINDOW_BACK, WINDOW_AHEAD)
+        val had = w.pieces.filter { th.havePiece(it) }
+        val mine = (had.size + w.keep.count { it !in w.pieces && th.havePiece(it) }) * pl
+        // Near the limit: nothing more in the background past the read-ahead.
+        val capNow = mine >= budget * 0.9
+        if (capNow) {
+            val prios = th.piecePriorities()
+            var changed = false
+            // Behind too: the stream's own background priorities would otherwise fetch freed parts again.
+            for (p in w.pieces) if (p !in w.keep && !th.havePiece(p) && prios[p] != Priority.IGNORE) { prios[p] = Priority.IGNORE; changed = true }
+            if (changed) th.prioritizePieces(prios)
+            if (!windowCapped) log("STORAGE", "Storage limit: ${s.fileName} keeps ${formatBytes(budget)}; no more in the background past the read-ahead")
+        }
+        windowCapped = capNow
+        if (mine <= budget) return
+        // Behind playback from the start of the file, then ahead of it from the end.
+        val order = had.filter { it !in w.keep && it < w.playPiece }.sorted() + had.filter { it !in w.keep && it > w.playPiece }.sortedDescending()
+        val drop = mutableListOf<Int>()
+        var left = mine
+        for (p in order) { if (left <= budget * 0.9) break; drop += p; left -= pl }
+        if (drop.isEmpty()) return
+        try {
+            org.libtorrent4j.swig.RiptideExtra.forgetPieces(session.swig(), th.swig(), drop.toIntArray())
+        } catch (e: UnsatisfiedLinkError) { forgetOk = false; return }
+        // Not fetched again unless playback goes there (a seek's kick-start wants them again).
+        val prios = th.piecePriorities()
+        for (p in drop) prios[p] = Priority.IGNORE
+        th.prioritizePieces(prios)
+        var holes = 0
+        val path = s.file.absolutePath
+        for (p in drop) {
+            val r = s.pieceFileRange(p)
+            if (!r.isEmpty() && runCatching { org.libtorrent4j.swig.RiptideExtra.punchHole(path, r.first, r.last - r.first + 1) }.getOrDefault(false)) holes++
+        }
+        log("STORAGE", "Storage limit: freed ${drop.size} piece${if (drop.size == 1) "" else "s"} (${formatBytes(drop.size * pl)}) of ${s.fileName}" +
+            " (${drop.count { it < w.playPiece }} behind, ${drop.count { it > w.playPiece }} ahead of playback)" +
+            if (holes < drop.size) "; ${drop.size - holes} couldn't be given back to the file system" else "")
     }
 
     /**

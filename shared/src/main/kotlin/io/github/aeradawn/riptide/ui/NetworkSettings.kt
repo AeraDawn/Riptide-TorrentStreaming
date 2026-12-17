@@ -60,8 +60,8 @@ internal fun StreamingSettings(d: SettingsDraft) {
     }
     Group("Faster starts and seeks") {
         Toggle(
-            "Warm up when a title opens",
-            "Opening a show's or film's page connects to the peers of what you'd play next and fetches its first pieces, so pressing play doesn't wait for the swarm to wake up. Downloads up to a few pieces per title opened (a few MB, more for torrents with big pieces).",
+            "Warm up what you'll play next",
+            "Opening a show's or film's page, or the home screen with something in Continue watching, connects to the peers of what you'd play next and fetches the bytes it starts with (and where you left off), so pressing play doesn't wait for the swarm to wake up. Wi-Fi only, about 10 MB each.",
             s.warmUp,
         ) { s = s.copy(warmUp = it) }
         Toggle(

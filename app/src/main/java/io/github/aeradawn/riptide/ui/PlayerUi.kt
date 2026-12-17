@@ -74,6 +74,7 @@ import androidx.media3.ui.PlayerView
 import io.github.aeradawn.riptide.PlayerController
 import io.github.aeradawn.riptide.cast.CastManager
 import io.github.aeradawn.riptide.Settings
+import io.github.aeradawn.riptide.SlowSwarm
 import io.github.aeradawn.riptide.formatDuration
 import kotlinx.coroutines.delay
 
@@ -367,6 +368,37 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
             }
         }
 
+        // P53: the swarm is slower than the video needs.
+        (c.slowNotice ?: c.bufferingFirst)?.let { v ->
+            val holding = c.bufferingFirst != null
+            Column(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .safeDrawingPadding()
+                    .padding(top = 72.dp, start = 24.dp, end = 24.dp)
+                    .widthIn(max = 520.dp)
+                    .clip(RoundedCornerShape(r(14)))
+                    .background(Palette.Dusk.copy(alpha = 0.94f))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    if (holding) "Buffering first: ${SlowSwarm.waitText(v.waitSec)} left"
+                    else "This video needs ${SlowSwarm.speed(v.bitrate)}; the swarm sends ${SlowSwarm.speed(v.rate)}",
+                    color = Palette.Text, style = MaterialTheme.typography.labelLarge,
+                )
+                Text(
+                    if (holding) "Plays on its own once it can go to the end without stopping."
+                    else "It will keep stopping. Buffer first (${SlowSwarm.waitText(v.waitSec)}) to watch it straight through.",
+                    color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!holding) SlowAction("Buffer first", Palette.Mint) { c.slowBufferFirst() }
+                    SlowAction(if (holding) "Play now" else "Play anyway", Palette.Coral) { if (holding) c.slowStopBuffering() else c.slowPlayAnyway() }
+                }
+            }
+        }
+
         if (c.introMode != "OFF" && c.inIntro(position) && !c.locked) {
             SkipIntroButton(Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = if (showUi) 150.dp else 32.dp)) { c.skipIntro(); poke() }
         }
@@ -463,4 +495,18 @@ internal fun Modifier.introFade(start: Float): Modifier = this.graphicsLayer {
     val a = PlayerIntro.stage(start, (start + 0.35f).coerceAtMost(1f))
     alpha = a
     translationY = (1f - a) * 12.dp.toPx()
+}
+
+/** P53: one action on the slow-swarm card. */
+@Composable
+private fun SlowAction(label: String, color: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    Text(
+        label,
+        color = color,
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier
+            .clip(RoundedCornerShape(r(10)))
+            .bouncyClickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
 }

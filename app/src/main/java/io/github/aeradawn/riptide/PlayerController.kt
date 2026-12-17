@@ -158,6 +158,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
 
     fun open(s: TorrentStream, hash: String, index: Int, forCast: Boolean = false) {
         stream = s
+        resetSlowSwarm()
         TestHooks.player = probe
         subtitlesChecked = false
         autoChecked = false
@@ -1337,6 +1338,104 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         return attrs.screenBrightness
     }
 
+    // ---- P53: slow swarm ----
+
+    /** The swarm can't keep up with this video and you haven't chosen yet: the notice shows. */
+    var slowNotice by mutableStateOf<SlowSwarm.Verdict?>(null)
+        private set
+    /** Holding playback until enough is on disk to play to the end ("Buffer first"). */
+    var bufferingFirst by mutableStateOf<SlowSwarm.Verdict?>(null)
+        private set
+    private enum class SlowChoice { NONE, BUFFER, ANYWAY }
+    private var slowChoice = SlowChoice.NONE
+    private val slowMeter = SlowSwarm.Meter()
+    /** After a stall on a slow swarm: held (paused) since, until 30 s of video is on disk. */
+    private var stallHoldSince = 0L
+    private var stallSince = 0L
+
+    private fun resetSlowSwarm() {
+        slowNotice = null; bufferingFirst = null; slowChoice = SlowChoice.NONE
+        slowMeter.clear(); stallHoldSince = 0L; stallSince = 0L
+    }
+
+    /** Once a second, with fresh [stats]. */
+    private fun checkSlowSwarm(s: TorrentStream) {
+        val st = stats ?: return
+        if (st.complete || st.fileLength <= 0) { if (slowNotice != null || bufferingFirst != null) resetSlowSwarm(); return }
+        slowMeter.add(st.downloadRate.toLong())
+        if (!slowMeter.ready) return
+        val dur = player.duration.takeIf { it > 0 } ?: return
+        val v = SlowSwarm.assess(st.fileLength, dur, player.currentPosition, slowMeter.average, st.bufferedAheadBytes)
+        bufferingFirst?.let {
+            if (v == null || v.waitSec == 0L) {
+                bufferingFirst = null
+                TorrentEngine.note("PLAYER", "Slow swarm: enough on disk now (${st.bufferedAheadBytes / 1048576} MB ahead), playing (P53)")
+                player.play()
+            } else bufferingFirst = v
+            return
+        }
+        if (v == null) { slowNotice = null; stallHoldSince = 0L; return }
+        when (slowChoice) {
+            SlowChoice.NONE -> {
+                if (slowNotice == null) TorrentEngine.note("PLAYER", "Slow swarm: ${s.fileName} needs ${SlowSwarm.speed(v.bitrate)}, the swarm sends ${SlowSwarm.speed(v.rate)}; " +
+                    "${v.needAhead / 1048576} MB ahead would play it through (${SlowSwarm.waitText(v.waitSec)}) (P53)")
+                slowNotice = v
+            }
+            SlowChoice.ANYWAY -> holdAfterStall(v, st.bufferedAheadBytes)
+            SlowChoice.BUFFER -> {}
+        }
+    }
+
+    /**
+     * Playing anyway on a slow swarm: ExoPlayer restarts after 5 s of buffer, which a slow swarm
+     * drains again at once (stall, 5 s, stall...). After a stall of 3 s, pause until 30 s of video
+     * is on disk ahead (2 min at the most), then play: fewer, longer waits.
+     */
+    private fun holdAfterStall(v: SlowSwarm.Verdict, ahead: Long) {
+        val now = System.currentTimeMillis()
+        if (stallHoldSince > 0) {
+            if (ahead >= (v.bitrate * 30).toLong() || now - stallHoldSince > 120_000) {
+                stallHoldSince = 0L
+                TorrentEngine.note("PLAYER", "Slow swarm: ${ahead / 1048576} MB ahead after the stall, playing on (P53)")
+                player.play()
+            }
+            return
+        }
+        val stalled = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady
+        if (!stalled) { stallSince = 0L; return }
+        if (stallSince == 0L) { stallSince = now; return }
+        if (now - stallSince >= 3_000) {
+            stallSince = 0L
+            stallHoldSince = now
+            TorrentEngine.note("PLAYER", "Slow swarm: stalled, holding until 30 s of video is on disk (P53)")
+            player.pause()
+        }
+    }
+
+    /** "Buffer first": pause until enough is on disk to play to the end without stopping. */
+    fun slowBufferFirst() {
+        val v = slowNotice ?: return
+        slowChoice = SlowChoice.BUFFER
+        slowNotice = null
+        bufferingFirst = v
+        TorrentEngine.note("PLAYER", "Slow swarm: buffering first, ${v.needAhead / 1048576} MB (P53)")
+        player.pause()
+    }
+
+    /** "Play anyway": keep playing; stalls are held a little longer so they come less often. */
+    fun slowPlayAnyway() {
+        slowChoice = SlowChoice.ANYWAY
+        slowNotice = null
+        TorrentEngine.note("PLAYER", "Slow swarm: playing anyway (P53)")
+    }
+
+    /** Stop buffering first and play now (from the buffering card). */
+    fun slowStopBuffering() {
+        bufferingFirst = null
+        slowChoice = SlowChoice.ANYWAY
+        player.play()
+    }
+
     // Last in the class on purpose: the lifecycle scope starts these loops immediately, so every
     // property they read must already be initialised (they once ran before creditsStartMs was).
     init {
@@ -1367,6 +1466,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
                     stats = withContext(Dispatchers.IO) { runCatching { s.stats() }.getOrNull() }
                     light = lightTracker.update(stats, durationNow().coerceAtLeast(0))
                     pieces = withContext(Dispatchers.IO) { runCatching { s.pieceMap(160) }.getOrDefault(BooleanArray(0)) }
+                    runCatching { checkSlowSwarm(s) }
                 }
                 delay(1000)
             }

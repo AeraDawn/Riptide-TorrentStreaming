@@ -3,6 +3,14 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-17
+- 4K resume no longer stalls at the end of the first big piece: the next piece is asked for before playback reaches it (P50).
+- Warm-up: Home/Library/Details connect the swarm before Play is pressed (P51).
+- Files bigger than the storage limit play: rolling window frees played parts, keeps header and index (P52).
+- Slow swarm card: when the video needs more than the swarm sends, offers "Buffer first" (P53, Android).
+- Big swarms start faster: racing ends and raced peers go back to uTP; focus no longer thrashes on the index (P54).
+- Second subtitle track with the same name stays picked (P54b).
+- Search: health grade per result (SS..F), live DHT/scrape counts for public results only, local stream history (F3).
+- libtorrent4j riptide.9: silent-peer re-ask in requestSpanFast, forgetPieces, punchHole, raceTcp(-1).
 - Faster start: blocks at the play position stuck at slow or snubbed peers are asked again from faster ones; the first 256 KB
   from 2-3 peers (libtorrent4j riptide.8 `requestSpanFast`, P48).
 - Stutter log: a "smoothness" line every 10 s while playing (frames dropped/skipped, decoder lead, audio underruns, heat,

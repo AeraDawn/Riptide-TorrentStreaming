@@ -315,6 +315,9 @@ data class AppSettings(
         // more candidate peers, let a new torrent open more connections at once, accept peers on
         // low ports (a few clients use them), and unchoke more peers so more trade with us.
         sp.setInteger(settings_pack.int_types.connection_speed.swigValue(), 100)
+        // P54: a raced peer (uTP cut, TCP tried) has 2 fails already; libtorrent's default of 3 then
+        // dropped it at its next miss, before it could be tried over uTP again (Arcane, owner log 12-17 09:14).
+        sp.setInteger(settings_pack.int_types.max_failcount.swigValue(), 5)
         sp.setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 7)
         sp.setInteger(settings_pack.int_types.max_peerlist_size.swigValue(), 6000)
         sp.setInteger(settings_pack.int_types.torrent_connect_boost.swigValue(), 80)

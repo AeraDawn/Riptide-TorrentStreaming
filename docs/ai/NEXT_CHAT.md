@@ -25,7 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Written 12-17, waiting for "build": P50-P54, P54b (subtitles), F3 health grades (+ public-only, DHT, history), fork riptide.9; see `CURRENT_TASK.md`.
-First: apply `docs/ai/wip/pending-12-17.patch` (and the fork patch to AeraDawn/Libtorrent4j-block-request) if the tree is clean; run scripts/check.sh --quick.
-Then wait for "build" (fork first, pin its maven, one Riptide commit). Then owner's logs.
+Built 12-17 10:0x: P50-P54, P54b, F3, fork riptide.9 (see `CURRENT_TASK.md`). Fix CI errors if any, then the owner's logs.
 Open: W2 Windows parity, W3/R7 Linux + mpv, R8 server + web UI (research), P53 on desktop, "Find a smaller version".

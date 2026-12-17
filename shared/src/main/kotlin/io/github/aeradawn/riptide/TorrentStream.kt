@@ -427,6 +427,14 @@ class TorrentStream(
         runCatching {
             val prios = handle.piecePriorities()
             if (on) {
+                // P54: needed again right after it was lifted, on the same piece: keep it this time
+                // until that piece is really in (see watchFocus).
+                val nowMs = System.currentTimeMillis()
+                stickyFocus = around == liftedAround && nowMs - liftedAt < 3_000
+                if (stickyFocus && !stickyLogged) {
+                    stickyLogged = true
+                    TorrentEngine.log("STREAM", "Focus on piece $around was lifted and needed again at once: kept until it's in (P54)")
+                }
                 unfocused = prios.copyOf()
                 // Kick-start (P19): wanted is only what the player needs next. Whole head pieces
                 // only when blocks can't be read early (then the header needs its whole piece).
@@ -495,6 +503,7 @@ class TorrentStream(
                 // piece: a 50% seek needed 3.8 MB but waited for all 16 MB (owner log 12-09 10:02).
                 if (!atEnd) startSeekExact(around)
                 heldAfterSeek = hold
+                heldCrossed = -1
                 heldSince = now
                 heldReadyTo = 0L
                 heldGrewAt = now
@@ -526,6 +535,7 @@ class TorrentStream(
                 focusSpots.clear()
                 focused = false
                 TorrentEngine.boostConnections(handle, false)
+                liftedAround = focusAround; liftedAt = System.currentTimeMillis(); stickyFocus = false
                 TorrentEngine.debug("STREAM") { "focus lifted; $fileName downloads in the background again" }
             }
         }.onFailure { TorrentEngine.debug("STREAM") { "focus change failed: $it" } }
@@ -533,6 +543,15 @@ class TorrentStream(
     }
 
     @Volatile private var focusAround = 0
+    /**
+     * P54: focus lifted and set again on the same piece every ~1 s for 16 s while the player read
+     * the index at the end of an MKV whose index place wasn't known (Arcane, owner log 12-17 09:15):
+     * each time the asks started over. [stickyFocus] keeps it until the piece is in.
+     */
+    @Volatile private var liftedAround = -1
+    @Volatile private var liftedAt = 0L
+    @Volatile private var stickyFocus = false
+    @Volatile private var stickyLogged = false
     /**
      * P29: where the focused reader is. With two readers (cast + converter) [playPosition] follows
      * whichever read last, so the other spot looked covered and focus flipped every 0.2 s (owner log 12-09 12:13).
@@ -552,6 +571,30 @@ class TorrentStream(
     /** P45: kick-start pieces after the exact seek piece, asleep until its rest is nearly in. */
     @Volatile private var heldAfterSeek = IntRange.EMPTY
     @Volatile private var heldSince = 0L
+    /** P50: the held piece after the seek piece already opened to exact asks, or -1. */
+    @Volatile private var heldCrossed = -1
+
+    /**
+     * P50: with less than [KICK_ASK] of the seek piece [sp] left ahead of [at], the next (held)
+     * piece is wanted but left to Riptide's exact asks, like the seek piece: the pump's asks then
+     * run on into it in read order, while libtorrent still doesn't fill peers' queues with it.
+     */
+    private fun crossIntoHeld(sp: Int, at: Long): Unit = synchronized(focusLock) {
+        val next = sp + 1
+        if (heldCrossed == next || next !in heldAfterSeek || released || !handle.isValid) return
+        val pieceEnd = (sp + 1L) * pieceLength - fileOffset
+        if (pieceEnd - at >= KICK_ASK) return
+        heldCrossed = next
+        runCatching {
+            if (handle.havePiece(next)) return@runCatching
+            TorrentEngine.setExactOnly(handle, intArrayOf(sp, next))
+            handle.piecePriority(next, org.libtorrent4j.Priority.TOP_PRIORITY)
+            focusApplied?.let { if (next < it.size) it[next] = org.libtorrent4j.Priority.TOP_PRIORITY }
+            TorrentEngine.debug("STREAM") { "kick-start: ${(pieceEnd - at) / 1048576} MB of piece $sp left, piece $next's bytes asked for in order too (P50)" }
+        }
+        Unit
+    }
+
     /** P45: how far the seek piece is readable from the play position, and when that last grew. */
     @Volatile private var heldReadyTo = 0L
     @Volatile private var heldGrewAt = 0L
@@ -695,7 +738,8 @@ class TorrentStream(
                     // P30: not while a reader waits inside the focus, nor in its first second: during a cast
                     // focus lifted and came back every 0.2 s on the same piece (owner log 12-09 15:21).
                     val waiting = waitingInFocus.get() > 0 || now - since < 1_000
-                    (!waiting && !kickIndex && kickCovered(focusPos)) || (!waiting && handle.status().isFinished) || now - since > 90_000
+                    val covered = kickCovered(focusPos) && (!stickyFocus || handle.havePiece(focusAround))
+                    (!waiting && !kickIndex && covered) || (!waiting && handle.status().isFinished) || now - since > 90_000
                 }.getOrDefault(true)
                 if (done) { setFocus(false, focusAround); break }
                 // Keep asking for the first missing block ahead, so the 16 MB fills in order
@@ -710,9 +754,13 @@ class TorrentStream(
                     if (at < length) {
                         val p = pieceAt(at)
                         val block = ((fileOffset + at - p.toLong() * pieceLength) / (16 * 1024)).toInt()
-                        // Spread over the peers by speed; while the rest sleeps, only to the seek piece's end.
-                        val upTo = if (holding && p == seekExactPiece) min(length, (p + 1L) * pieceLength - fileOffset) else length
-                        val blocks = ((min(upTo - at, KICK_ASK) + 16 * 1024 - 1) / (16 * 1024)).toInt()
+                        // Spread over the peers by speed, in read order, 8 MB ahead. P50: also past the seek
+                        // piece's end while the next pieces sleep (exact bytes work on sleeping pieces).
+                        // Stopping at its end, a 4K resume read up to the end of a 32 MB piece just as it
+                        // came in, and only then was the next one asked for: 3.9 s stall (owner log
+                        // 12-17 08:40). Whole pieces still wake only as P45 says.
+                        val blocks = ((min(length - at, KICK_ASK) + 16 * 1024 - 1) / (16 * 1024)).toInt()
+                        if (holding && p == seekExactPiece) crossIntoHeld(p, at)
                         // P46: every peer, not the 8 fastest: with the seek piece by exact bytes the only
                         // thing wanted, these asks are all the peers get, and 8 peers' worth fell from
                         // 13 MB/s to 0.6 MB/s while playback stalled 10 s after skipping the intro (owner
@@ -1077,7 +1125,8 @@ class TorrentStream(
         val st = handle.status()
         // havePiece() is bounds-safe; the raw piece bitfield can be empty and crash natively.
         var ahead = pieceAt(readPosition)
-        val limit = min(lastPiece, ahead + 256)
+        // P53: far enough to tell when a slow swarm has buffered enough to play to the end (GBs for a remux).
+        val limit = min(lastPiece, ahead + 2048)
         if (completeCached) ahead = lastPiece + 1 else while (ahead <= limit && handle.havePiece(ahead)) ahead++
         val bufferedEnd = min(length, ahead.toLong() * pieceLength - fileOffset)
         val wanted = st.totalWanted()
@@ -1354,6 +1403,33 @@ class TorrentStream(
         val st = handle.status().state()
         st == org.libtorrent4j.TorrentStatus.State.CHECKING_FILES || st == org.libtorrent4j.TorrentStatus.State.CHECKING_RESUME_DATA
     }.getOrDefault(false)
+
+    /**
+     * P52 (storage limit smaller than the video): what the storage window may free. [pieces]: the
+     * pieces wholly inside this file (the first and last are kept: they can hold other files'
+     * bytes, and they hold the header and often the index). [keep]: never freed: header, index,
+     * [backBytes] behind and [aheadBytes] ahead of where playback is, and second readers' spots.
+     */
+    internal class WindowInfo(val pieces: IntRange, val keep: Set<Int>, val playPiece: Int, val aheadEnd: Int)
+
+    internal fun windowInfo(backBytes: Long, aheadBytes: Long): WindowInfo {
+        val keep = HashSet<Int>()
+        keep += firstPiece; keep += lastPiece
+        keep += headerRange()
+        indexRange?.let { keep += pieceAt(it.first)..pieceAt(it.last) }
+        val pos = playPosition.coerceIn(0, max(0, length - 1))
+        val aheadEnd = pieceAt(min(length - 1, pos + aheadBytes))
+        keep += pieceAt(max(0, pos - backBytes))..aheadEnd
+        focusSpots.forEach { keep += it }
+        return WindowInfo((firstPiece + 1)..(lastPiece - 1), keep, pieceAt(pos), aheadEnd)
+    }
+
+    /** P52: the bytes of [piece] within this file, as file offsets (empty if none). */
+    internal fun pieceFileRange(piece: Int): LongRange {
+        val start = max(0L, piece * pieceLength - fileOffset)
+        val end = min(length, (piece + 1L) * pieceLength - fileOffset)
+        return start until end
+    }
 
     /** One line for the verbose log: where reading is, and what's downloaded around it. */
     fun debugState(): String {

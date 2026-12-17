@@ -1,14 +1,12 @@
 # Current task
 
-Updated 2026-12-17 09:3x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
+Updated 2026-12-17 10:0x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 This file is the only handoff: what's in flight and where the next group's code is.
 
-## Waiting for "build" (written 12-17 08:5x-09:3x): P50, P51, P52, P53, P54, P54b, F3 (+ public-only checks, DHT, history)
-Patch `docs/ai/wip/pending-12-17.patch` (all Riptide changes) and `docs/ai/wip/fork-riptide9.patch` (fork working tree).
-Fork AeraDawn/Libtorrent4j-block-request riptide.9 (uncommitted in the chat's clone; the patch holds it): requestSpanFast silent-peer
+## Built 2026-12-17 10:0x: P50, P51, P52, P53, P54, P54b, F3 (+ public-only checks, DHT, history)
+Fork AeraDawn/Libtorrent4j-block-request 842f818 (riptide.9), maven 200279e pinned in both settings.gradle.kts. Fork riptide.9: requestSpanFast silent-peer
 re-ask (~0.6 s) + 32 early blocks per peer cap, `forgetPieces`, `punchHole`, `raceTcp(-1)` = racing over, raced peers back on uTP.
-Syntax-checked against libtorrent 24a3adf. At "build": push fork, wait for its maven publish, pin that commit in both
-settings.gradle.kts (still riptide.8's 25ab05f; app/desktop build.gradle.kts already say 2.1.0-39-riptide.9), then one Riptide commit.
+Fork CI passed. Riptide never compiled before CI.
 Code map: TorrentStream (pump/crossIntoHeld P50, windowInfo P52, stickyFocus P54, bufferedAheadBytes 2048), TorrentEngine (warmUp P51,
 trimForStorage P52, raceTcp end P54, dhtPeerCounts/knownPrivate F3, StreamHistory sampling), Settings (max_failcount 5),
 SlowSwarm.kt + PlayerController.checkSlowSwarm + PlayerUi card (P53), SubtitlePicks.match (P54b), search/TorrentHealth.kt,
@@ -17,9 +15,7 @@ Owner to test: Home warm-up then resume GoT (fast, no stall at first piece end);
 never checked; Arcane remux: slow-swarm card, Buffer first; a file bigger than the storage limit plays ("rolling window", STORAGE lines);
 Arcane t3nzin cold start (log "raced peers back on uTP", "kept until it's in (P54)"); pick the second English subtitle: it stays.
 
-Notes from the 12-17 chat for whoever picks this up:
-- The code is NOT on the branch, only in the two patches. Apply: `git apply docs/ai/wip/pending-12-17.patch` in Riptide; in a clone of
-  the fork (branch it was on, at 8c183b5) `git apply <riptide>/docs/ai/wip/fork-riptide9.patch`. Then `scripts/check.sh --quick`.
+Notes from the 12-17 chat:
 - P54 index thrash: why focus lifted after ~1 s each time isn't fully pinned (likely `kickCovered`/`readyAhead` at the file's last
   piece, or the run of blocks to the file end counting as covered). `stickyFocus` stops the thrash either way; check the next log.
 - F3: `TorrentEngine.dhtPeerCounts` uses libtorrent4j `dhtGetPeers` (blocking, one per hash, run side by side on IO). If it's slow

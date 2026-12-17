@@ -305,9 +305,10 @@ object EpisodeFinder {
         }
         val matches = unique.mapNotNull { r -> match(t, r.title)?.let { r to it } }.toMap()
         val preferred = io.github.aeradawn.riptide.Settings.current.preferredResolution
+        // F3: health (seeders, and whether the swarm can keep up with the file's size), not seeders alone.
         val sorted = unique.sortedWith(
             compareByDescending<TorrentSearch.Result> { matches[it]?.covers ?: -1 }
-                .thenByDescending { ReleaseInfo.of(it.title).quality(preferred) * seederFactor(it.seeders) },
+                .thenByDescending { ReleaseInfo.of(it.title).quality(preferred) * TorrentHealth.of(it, null, matches[it]?.episodes?.size?.takeIf { n -> n > 1 }).score },
         )
         return sorted to matches
     }
@@ -405,21 +406,23 @@ object EpisodeFinder {
     /**
      * Picks good torrents that between them cover as much of what's wanted as they can: the
      * one adding the most new episodes, weighed by its quality (preferred resolution, source)
-     * and how well seeded it is, then the next, and so on. Big packs win where they're good
-     * enough, so a long show isn't a hundred single-episode torrents; single episodes fill what
-     * the packs leave. Results nobody seeds aren't picked. At most [limit] torrents.
+     * and its health (F3: seeders, live from its trackers when [live] has them, and whether the
+     * swarm can keep up with its size), then the next, and so on. Big packs win where they're
+     * good enough, so a long show isn't a hundred single-episode torrents; single episodes fill
+     * what the packs leave. Results nobody seeds aren't picked. At most [limit] torrents.
      */
-    fun plan(t: Target, matches: Map<TorrentSearch.Result, Match>, preferred: Int, limit: Int = 60): Plan {
+    fun plan(t: Target, matches: Map<TorrentSearch.Result, Match>, preferred: Int, limit: Int = 60, live: Map<String, TorrentHealth.Live> = emptyMap()): Plan {
         val left = t.wanted.toMutableSet()
         val picks = mutableListOf<TorrentSearch.Result>()
-        val pool = matches.entries.filter { it.key.seeders != 0 && it.value.episodes.isNotEmpty() }.toMutableList()
+        fun health(r: TorrentSearch.Result, m: Match) = TorrentHealth.of(r, TorrentHealth.hashOf(r)?.let { live[it] }, m.episodes.size.takeIf { it > 1 })
+        val pool = matches.entries.filter { (r, m) -> m.episodes.isNotEmpty() && health(r, m).seeders != 0 }.toMutableList()
         while (left.isNotEmpty() && picks.size < limit && pool.isNotEmpty()) {
             val best = pool.maxByOrNull { (r, m) ->
                 val gain = m.episodes.count { it in left }
-                gain * ReleaseInfo.of(r.title).quality(preferred) * seederFactor(r.seeders)
+                gain * ReleaseInfo.of(r.title).quality(preferred) * health(r, m).score
             } ?: break
             val gain = best.value.episodes.count { it in left }
-            if (gain == 0 || ReleaseInfo.of(best.key.title).quality(preferred) * seederFactor(best.key.seeders) < 0.05) break
+            if (gain == 0 || ReleaseInfo.of(best.key.title).quality(preferred) * health(best.key, best.value).score < 0.05) break
             picks += best.key
             left -= best.value.episodes
             pool.remove(best)

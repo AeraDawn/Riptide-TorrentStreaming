@@ -256,6 +256,12 @@ private fun LibraryScreenContent(
     // Home: at most the look's number of titles (with a button for the rest); the other tabs show all.
     var showAll by rememberSaveable { mutableStateOf(false) }
     val homeLimit = if (mode == LibraryMode.HOME && query.isBlank() && genre == null && !showAll && home.limit > 0) home.limit else Int.MAX_VALUE
+    // P51: the top of Continue watching is what you'll most likely press: get its swarm moving now.
+    val firstUp = continueWatching.firstOrNull()?.first
+    androidx.compose.runtime.LaunchedEffect(mode, firstUp?.infoHash, firstUp?.fileIndex) {
+        if (mode == LibraryMode.HOME && firstUp != null)
+            io.github.aeradawn.riptide.TorrentEngine.warmUp(firstUp.infoHash, firstUp.fileIndex, firstUp.positionMs, firstUp.durationMs)
+    }
     val hero = remember(continueWatching, all) {
         continueWatching.firstOrNull()?.second ?: all.filter { it.backdropUrl != null }.maxByOrNull { it.addedAt }
     }

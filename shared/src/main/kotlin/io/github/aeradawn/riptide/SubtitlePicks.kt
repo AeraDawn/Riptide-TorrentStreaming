@@ -65,6 +65,10 @@ object SubtitlePicks {
     fun match(pick: Pick, tracks: List<Track>): Int? {
         if (pick.off) return null
         fun same(a: String?, b: String?) = a.orEmpty().equals(b.orEmpty(), ignoreCase = true)
+        // Its own place first when that track still fits: a file can carry two tracks of the same
+        // name and language (Arcane: two "English"). Matching by name, picking the second one came
+        // back as the first, and the player put the first back every 0.2 s (owner log 12-17 09:17).
+        if (pick.ordinal in tracks.indices && same(tracks[pick.ordinal].label, pick.label) && same(tracks[pick.ordinal].language, pick.language)) return pick.ordinal
         tracks.indexOfFirst { pick.label != null && same(it.label, pick.label) && same(it.language, pick.language) }.takeIf { it >= 0 }?.let { return it }
         tracks.indexOfFirst { pick.label != null && same(it.label, pick.label) }.takeIf { it >= 0 }?.let { return it }
         if (pick.ordinal in tracks.indices && same(tracks[pick.ordinal].language, pick.language)) return pick.ordinal

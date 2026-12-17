@@ -55,14 +55,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.aeradawn.riptide.formatBytes
+import io.github.aeradawn.riptide.search.TorrentHealth
 import io.github.aeradawn.riptide.search.TorrentSearch
 import kotlinx.coroutines.launch
 
-private enum class ResultSort(val label: String) { SEEDERS("Most seeders"), SIZE("Largest"), SMALL("Smallest"), NEWEST("Newest") }
+private enum class ResultSort(val label: String) { HEALTH("Healthiest"), SEEDERS("Most seeders"), SIZE("Largest"), SMALL("Smallest"), NEWEST("Newest") }
 
 /** Search the indexers set up in Jackett / Prowlarr and add results to the library. */
 @Composable
@@ -74,7 +78,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
     var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var addError by remember { mutableStateOf<String?>(null) }
-    var sort by remember { mutableStateOf(ResultSort.SEEDERS) }
+    var sort by remember { mutableStateOf(ResultSort.HEALTH) }
     var indexerFilter by remember { mutableStateOf<String?>(null) }
     // Results being added (spinner) and already added (check mark), by key; you can add several at once.
     val adding = remember { androidx.compose.runtime.mutableStateListOf<String>() }
@@ -92,6 +96,9 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
     var searched by remember { mutableStateOf(target) }
     var packFilter by remember { mutableStateOf<io.github.aeradawn.riptide.search.EpisodeFinder.Pack?>(null) }
     var addingAll by remember { mutableStateOf(false) }
+    // F3: live seeders/leechers from the results' own trackers (by info-hash), once a search is done.
+    var live by remember { mutableStateOf<Map<String, TorrentHealth.Live>>(emptyMap()) }
+    fun healthOf(r: TorrentSearch.Result) = TorrentHealth.of(r, TorrentHealth.hashOf(r)?.let { live[it] }, matches[r]?.episodes?.size?.takeIf { it > 1 })
     var autoDone by remember { mutableStateOf(false) }
     // Results from sites searched again after their browser check passed (kept when the main
     // search's later results arrive), and those searches.
@@ -125,13 +132,13 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
         if (query.isBlank() || !TorrentSearch.configured) return
         searchJob?.cancel()
         siteJobs.forEach { it.cancel() }; siteJobs.clear(); extra = emptyList()
-        loading = true; error = null; indexerFilter = null; packFilter = null; results = null; progress = 0 to 0; matches = emptyMap()
+        loading = true; error = null; indexerFilter = null; packFilter = null; results = null; progress = 0 to 0; matches = emptyMap(); live = emptyMap()
         // Checks asked for by this search only (an old one isn't opened when you come back later).
         io.github.aeradawn.riptide.search.SiteSearch.needsCheck.value = emptyMap()
         val q = query
         searchedYear = if (target == null) Regex("""\b(19[0-9]{2}|20[0-9]{2})\s*$""").find(q.trim())?.groupValues?.get(1)?.toInt() else null
         if (target != null && q == initialQuery) {
-            sort = ResultSort.SEEDERS
+            sort = ResultSort.HEALTH
             searchJob = scope.launch {
                 try {
                     val (rs, ms) = io.github.aeradawn.riptide.search.EpisodeFinder.find(
@@ -141,11 +148,13 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                         onTarget = { t -> scope.launch { searched = t } },
                     )
                     withExtra(rs, ms)
+                    // F3: live counts first (a few seconds at most), so picks go to the healthiest.
+                    live = runCatching { TorrentHealth.check(ms.keys.toList()) }.getOrDefault(emptyMap())
                     // "Pick for me": add the picks now (once), without waiting to be asked.
                     val t = searched
                     if (t != null && t.auto && !autoDone) {
                         autoDone = true
-                        val plan = io.github.aeradawn.riptide.search.EpisodeFinder.plan(t, ms, io.github.aeradawn.riptide.Settings.current.preferredResolution)
+                        val plan = io.github.aeradawn.riptide.search.EpisodeFinder.plan(t, ms, io.github.aeradawn.riptide.Settings.current.preferredResolution, live = live)
                         if (plan.picks.isNotEmpty()) addPicks(plan, t.mediaId)
                         else addError = "Nothing well seeded was found for these episodes. The results below are everything that turned up."
                     }
@@ -165,6 +174,8 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                 ).let { TorrentSearch.merge(it, extra) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (results.isNullOrEmpty()) error = e.message ?: e.toString() }
             loading = false
+            // F3: live counts for the grades (results show at once; grades firm up after a few seconds).
+            results?.takeIf { it.isNotEmpty() }?.let { rs -> live = runCatching { TorrentHealth.check(rs) }.getOrDefault(emptyMap()) }
         }
     }
     LaunchedEffect(Unit) { if (initialQuery.isNotBlank()) run() }
@@ -329,7 +340,8 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                         }.let { l ->
                             when (sort) {
                                 // When finding missing episodes, the ones that hold some come first.
-                                ResultSort.SEEDERS -> l.sortedWith(compareByDescending<TorrentSearch.Result> { if (matches.isEmpty()) 0 else if (it in matches) 1 else 0 }.thenByDescending { it.seeders })
+                                ResultSort.HEALTH -> l.sortedWith(compareByDescending<TorrentSearch.Result> { if (matches.isEmpty()) 0 else if (it in matches) 1 else 0 }.thenByDescending { healthOf(it).score }.thenByDescending { it.seeders })
+                                ResultSort.SEEDERS -> l.sortedWith(compareByDescending<TorrentSearch.Result> { if (matches.isEmpty()) 0 else if (it in matches) 1 else 0 }.thenByDescending { healthOf(it).seeders })
                                 ResultSort.SIZE -> l.sortedByDescending { it.size }
                                 ResultSort.SMALL -> l.sortedBy { it.size }
                                 ResultSort.NEWEST -> l.sortedByDescending { it.published.orEmpty() }
@@ -347,11 +359,11 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                             // Riptide's picks: good, seeded torrents that between them cover what's missing.
                             val t = searched
                             if (t != null && !loading && matches.isNotEmpty()) item {
-                                val plan = remember(matches, t) { io.github.aeradawn.riptide.search.EpisodeFinder.plan(t, matches, io.github.aeradawn.riptide.Settings.current.preferredResolution) }
-                                if (plan.picks.isNotEmpty()) PicksCard(plan, matches, addingAll, plan.picks.all { "${it.indexer}:${it.title}" in added }) { addPicks(plan, t.mediaId) }
+                                val plan = remember(matches, t, live) { io.github.aeradawn.riptide.search.EpisodeFinder.plan(t, matches, io.github.aeradawn.riptide.Settings.current.preferredResolution, live = live) }
+                                if (plan.picks.isNotEmpty()) PicksCard(plan, matches, ::healthOf, addingAll, plan.picks.all { "${it.indexer}:${it.title}" in added }) { addPicks(plan, t.mediaId) }
                             }
                             itemsIndexed(shown, key = { i, r -> "${r.indexer}:${r.title}:${r.magnet?.hashCode() ?: i}" }) { i, r ->
-                                ResultRow(r, "${r.indexer}:${r.title}" in adding, "${r.indexer}:${r.title}" in added, Modifier.entrance(i), matches[r]?.label, target != null && matches.isNotEmpty() && r !in matches) {
+                                ResultRow(r, healthOf(r), "${r.indexer}:${r.title}" in adding, "${r.indexer}:${r.title}" in added, Modifier.entrance(i), matches[r]?.label, target != null && matches.isNotEmpty() && r !in matches) {
                                     val key = "${r.indexer}:${r.title}"
                                     if (key in adding || key in added) return@ResultRow
                                     adding += key
@@ -374,6 +386,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
 private fun PicksCard(
     plan: io.github.aeradawn.riptide.search.EpisodeFinder.Plan,
     matches: Map<TorrentSearch.Result, io.github.aeradawn.riptide.search.EpisodeFinder.Match>,
+    health: (TorrentSearch.Result) -> TorrentHealth.Health,
     busy: Boolean,
     done: Boolean,
     onAddAll: () -> Unit,
@@ -393,7 +406,7 @@ private fun PicksCard(
         plan.picks.take(8).forEach { r ->
             val q = io.github.aeradawn.riptide.search.ReleaseInfo.of(r.title).label
             Text(
-                listOfNotNull(matches[r]?.label, q.ifEmpty { null }, if (r.seeders >= 0) "${r.seeders} seeders" else null).joinToString("  ·  "),
+                health(r).let { h -> listOfNotNull(matches[r]?.label, q.ifEmpty { null }, "Health ${h.grade}", if (h.seeders >= 0) "${h.seeders} seeders" else null) }.joinToString("  ·  "),
                 style = MaterialTheme.typography.labelMedium, color = Palette.Mint, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
@@ -411,7 +424,7 @@ private fun PicksCard(
 }
 
 @Composable
-private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, modifier: Modifier, holds: String? = null, unrelated: Boolean = false, onAdd: () -> Unit) {
+private fun ResultRow(r: TorrentSearch.Result, health: TorrentHealth.Health, busy: Boolean, done: Boolean, modifier: Modifier, holds: String? = null, unrelated: Boolean = false, onAdd: () -> Unit) {
     Row(
         modifier
             .graphicsLayer { alpha = if (unrelated) 0.55f else 1f }
@@ -434,9 +447,9 @@ private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, mod
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(r.indexer, style = MaterialTheme.typography.labelMedium, color = Palette.Coral, maxLines = 1)
                 if (r.size > 0) Text(formatBytes(r.size), style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
-                if (r.seeders >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (health.seeders >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.ArrowUpward, null, tint = Palette.Mint, modifier = Modifier.size(14.dp))
-                    Text("${r.seeders}", style = MaterialTheme.typography.labelMedium, color = Palette.Mint)
+                    Text("${health.seeders}", style = MaterialTheme.typography.labelMedium, color = Palette.Mint)
                 }
                 if (r.leechers >= 0) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.ArrowDownward, null, tint = Palette.TextFaint, modifier = Modifier.size(14.dp))
@@ -444,8 +457,12 @@ private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, mod
                 }
                 r.published?.take(10)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint) }
             }
+            // F3: why this grade (live or the site's seeders, and whether it keeps up with its size).
+            Text(health.why, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(10.dp))
+        HealthBadge(health)
+        Spacer(Modifier.width(8.dp))
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(r(12))).background(BrandGradient), contentAlignment = Alignment.Center) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = androidx.compose.ui.graphics.Color.White, strokeWidth = 2.dp)
             else androidx.compose.animation.Crossfade(done, label = "added") { d ->
@@ -454,3 +471,53 @@ private fun ResultRow(r: TorrentSearch.Result, busy: Boolean, done: Boolean, mod
         }
     }
 }
+
+/** F3: the result's health grade (SS best … F worst, ? unknown), coloured from mint to coral. SS and S: shiny gold. */
+@Composable
+private fun HealthBadge(h: TorrentHealth.Health) {
+    val i = TorrentHealth.GRADES.indexOf(h.grade)
+    val gold = h.grade == "SS" || h.grade == "S"
+    val color = when {
+        gold -> GoldLight
+        i < 0 -> Palette.TextFaint
+        i <= 2 -> Palette.Mint
+        i <= 4 -> Palette.Amber
+        else -> Palette.Coral
+    }
+    val shape = RoundedCornerShape(r(12))
+    // Owner (12-17): the top tiers get an animated gold sheen, a highlight sweeping across every
+    // ~2 s (still, with Reduce motion or Barebones on).
+    val sweep = if (gold && !ThemeState.reduceMotion) {
+        androidx.compose.animation.core.rememberInfiniteTransition(label = "gold").animateFloat(
+            -1f, 2f,
+            androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2200, easing = androidx.compose.animation.core.LinearEasing)),
+            label = "sweep",
+        ).value
+    } else 0.5f
+    val fill = if (gold) {
+        val w = 40f * androidx.compose.ui.platform.LocalDensity.current.density
+        androidx.compose.ui.graphics.Brush.linearGradient(
+            0f to GoldDeep, (sweep - 0.25f).coerceIn(0f, 1f) to GoldMid, sweep.coerceIn(0f, 1f) to GoldShine,
+            (sweep + 0.25f).coerceIn(0f, 1f) to GoldMid, 1f to GoldDeep,
+            start = androidx.compose.ui.geometry.Offset(0f, 0f), end = androidx.compose.ui.geometry.Offset(w, w),
+        )
+    } else androidx.compose.ui.graphics.SolidColor(color.copy(alpha = 0.14f))
+    Box(
+        Modifier.size(40.dp).clip(shape).background(fill)
+            .border(1.dp, if (gold) GoldShine.copy(alpha = 0.9f) else color.copy(alpha = 0.55f), shape)
+            .semantics { contentDescription = "Health ${h.grade}" + if (h.live) ", checked live" else "" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            h.grade, color = if (gold) GoldInk else color, maxLines = 1,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Black),
+        )
+        if (h.live) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(5.dp).clip(RoundedCornerShape(50)).background(if (gold) GoldInk else color))
+    }
+}
+
+private val GoldDeep = androidx.compose.ui.graphics.Color(0xFFB8860B)
+private val GoldMid = androidx.compose.ui.graphics.Color(0xFFE6B422)
+private val GoldLight = androidx.compose.ui.graphics.Color(0xFFFFD86B)
+private val GoldShine = androidx.compose.ui.graphics.Color(0xFFFFF6D0)
+private val GoldInk = androidx.compose.ui.graphics.Color(0xFF3A2600)
