@@ -433,7 +433,7 @@ class TorrentStream(
                 stickyFocus = around == liftedAround && nowMs - liftedAt < 3_000
                 if (stickyFocus && !stickyLogged) {
                     stickyLogged = true
-                    TorrentEngine.log("STREAM", "Focus on piece $around was lifted and needed again at once: kept until it's in (P54)")
+                    TorrentEngine.debug("STREAM") { "Focus on piece $around was lifted and needed again at once: kept until it's in (P54)" }
                 }
                 unfocused = prios.copyOf()
                 // Kick-start (P19): wanted is only what the player needs next. Whole head pieces

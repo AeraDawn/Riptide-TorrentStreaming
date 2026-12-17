@@ -429,7 +429,7 @@ object TorrentEngine {
         kotlinx.coroutines.coroutineScope {
             hashes.map { h ->
                 async {
-                    h to runCatching { session.dhtGetPeers(org.libtorrent4j.Sha1Hash(h), timeoutSec)?.map { it.toString() }?.toSet()?.size ?: 0 }.getOrDefault(0)
+                    h to runCatching { session.dhtGetPeers(org.libtorrent4j.Sha1Hash.parseHex(h), timeoutSec)?.map { it.toString() }?.toSet()?.size ?: 0 }.getOrDefault(0)
                 }
             }.awaitAll()
         }.filter { it.second > 0 }.toMap()
