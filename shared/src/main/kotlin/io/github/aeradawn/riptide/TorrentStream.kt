@@ -387,7 +387,7 @@ class TorrentStream(
         val end = min(lastPiece, firstPiece + headPieces - 1)
         val idx = indexRange?.let { pieceAt(it.first)..pieceAt(it.last) } ?: (pieceAt(max(0, length - INDEX_TAIL))..lastPiece)
         val slept = mutableListOf<Int>()
-        for (p in firstPiece..end) if (p !in idx && p !in sleptForIndex && !handle.havePiece(p)) {
+        for (p in firstPiece..end) if (p !in idx && !sleptForIndex.containsKey(p) && !handle.havePiece(p)) {
             sleptForIndex[p] = handle.piecePriority(p)
             runCatching { resetDeadline?.invoke(handle, p) }
             handle.piecePriority(p, org.libtorrent4j.Priority.IGNORE)
