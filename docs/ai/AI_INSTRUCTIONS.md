@@ -16,7 +16,7 @@ Do not re-explore what these files already say. If a doc is wrong, fix the doc i
 ## Owner rules (from the project owner; these win over anything else here)
 - Work on `Riptide-Beta`. `main` is stable (1.8, build 129) and is released to only when asked.
   Main release = beta tree as one commit on top of main, minus `shared/src/test`, `desktop/src/test`,
-  `shared/src/beta`, `docs/ai`, stream-check/site-check workflows. Stable releases are Android only.
+  `shared/src/beta`, `docs/ai`, `scripts/selftest-metrics.py`, stream-check/site-check workflows. Stable releases are Android only.
 - **Never build, commit or push until the owner says "build".** Before building, ask if they're
   ready or have more. Batch everything into one build.
 - Pushing to `Riptide-Beta` runs `.github/workflows/beta.yml` and publishes "Riptide Beta N-MM-DD-YYYY".
@@ -37,6 +37,9 @@ Do not re-explore what these files already say. If a doc is wrong, fix the doc i
   (separate Gradle project). Package everywhere: `io.github.aeradawn.riptide`.
 - Player, player controls, DB and casting code is duplicated in `app/` and `desktop/`. Windows is on hold:
   fix Android, note the Windows gap in `TASKS.md` W2 unless the owner asks for both.
+- Owner rule (12-18): the default path is always the fastest start, seek and resume (Beta 4 is the bar).
+  Extra measures (holds, smaller asks, waits) run only when a bad condition is detected (slow swarm,
+  big pieces, a stall), never on every start or seek. Each must name its trigger.
 - High risk, change narrowly: `TorrentEngine.kt`, `TorrentStream.kt`, storage cleanup, resume data,
   private-tracker behaviour. Startup is ~4 s for well-seeded torrents (exact-range index fetch +
   custom block requests); keep it that way.
@@ -59,6 +62,11 @@ To bump: change native code → bump VERSION → push → update the pin + versi
   so code is checked by CI after "build". Say so; never claim a build passed unless it ran.
 - `scripts/check.sh --quick` runs without Gradle and works locally.
 - Unit tests: `shared/src/test` (run by CI through the desktop project).
+- Self-test logs (owner 12-18): every one goes into `selftest-metrics.csv` (one row per film) with
+  `scripts/selftest-metrics.py <pastes id> --commit <sha> --note "..."` (commit: the release's, from
+  `gh api repos/AeraDawn/riptide-torrentstreaming/releases`). Check the log header's build is the one being
+  tested. A run spoiled by the network (VPN, tracker blocker) stays in with result FAIL and a note saying why.
+  Then compare with earlier rows of the same film; one run is noise (start times vary 2x on the same build).
 
 ## Definition of done for a change
 - Update `TASKS.md` status, `CURRENT_TASK.md` handoff, and `KNOWN_ISSUES.md` if it touches an issue.

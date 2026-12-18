@@ -19,8 +19,8 @@ Logs used: Beta 4 1JuTsAU9bC, Beta 9 tf2H6bGfKu, now gFcevgkMMe (api.pastes.dev)
   areas (TorrentEngine/TorrentStream priorities): check the first logs closely ("index:", "trace", "is all in" lines).
 - P60 seek regression (self-test 12-18: 47 s / 34 s, was ~2 s): pump asks ~2 s of download rate ahead, not 8 MB.
 
-## Next: H7 Drive sync of everything personal (owner 12-18)
-Plan and file list in `TASKS.md` H7. Start: `sync/SyncManager.kt` (`run`, Drive branch), `app/sync/Drive.kt`, `WatchHistory.kt`, `Favorites.kt`, `ShowPrefs.kt`, `SubtitlePicks.kt`, `DownloadPins.kt`.
+## Built 12-18 12:4x: P63-P65 (fast path by default) + H7 Drive sync of everything personal
+First compile in CI. How it works and limits: `TASKS.md` H7. Owner to test: two devices on one Drive: favourite, watch an episode partway, mark one watched, set a show's speed, pick a subtitle, remove a history entry; Sync now on both; all should match (log "updated N …"). Files: Start: `sync/SyncManager.kt` (`run`, Drive branch), `app/sync/Drive.kt`, `WatchHistory.kt`, `Favorites.kt`, `ShowPrefs.kt`, `SubtitlePicks.kt`, `DownloadPins.kt`.
 
 ## Latest: Beta 12-12-17-2026 (498ecc2, 12-17 23:5x), fork riptide.10 (b4b2a15, maven cac509c pinned)
 All built, owner to test. Details per task in `TASKS.md` (P55, P56, P57, F3b).
@@ -30,6 +30,15 @@ All built, owner to test. Details per task in `TASKS.md` (P55, P56, P57, F3b).
 Owner to test: Arcane E04/E05 countdown (log "Credits: ... another version's" or "... show's other episodes"; else the card,
 tap: link to theintrodb.org/tv/371028); search "?" legend and colours; a 4K start without a peer drop.
 Open from 12-17: why the part file write gave EAGAIN (after its deletion at 18:53); offline TheIntroDB also shows the card.
+
+## Self-test metrics (new process, owner 12-18)
+`docs/ai/selftest-metrics.csv`, filled by `scripts/selftest-metrics.py` from each self-test log (see `AI_INSTRUCTIONS.md`).
+Rows so far: the 12-18 bisect (Beta 4, Beta 9, Beta 2), a run spoiled by a tracker blocker (58MMRoRuqh), and m2uOacl6Ye
+(Beta 2 again), Z3xTpAPavu (Beta 3, first P61/P62 run).
+Findings (12-18 11:1x): use `open_ready_s` / `seek1_ready_s` / `seek2_ready_s` (from log lines), not the summary's step times.
+Night open→ready tracks how warm the swarm is: find 13.6 s → ready 2.4 s (Beta 4), 8.0 → 3.3, 7.0 → 6.1, 2.8 → 9.1 (Beta 2), 3.1 → 6.0 (Beta 3).
+Owner: not the swarm (old builds played smooth). Right: download rate after start is capped since P60 (P64, see `TASKS.md`).
+P62 works (no double kick-start, no early P50). Seeks still 2-4 s vs Beta 4's 1.2; one cause found and fixed (P63, in 1-2 seeks of every run).
 
 This file is the only handoff: what's in flight and where the next group's code is.
 

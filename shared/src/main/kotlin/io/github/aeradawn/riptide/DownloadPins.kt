@@ -28,6 +28,7 @@ object DownloadPins {
     private fun save() {
         runCatching { file.writeText(JSONArray(pins.toList()).toString()) }
         version.value++
+        io.github.aeradawn.riptide.sync.ExtrasSync.changed()
     }
 
     fun isPinned(hash: String, index: Int): Boolean { ensure(); return "$hash:$index" in pins }

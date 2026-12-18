@@ -16,7 +16,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Keeps "watched" (and, for Drive, resume positions) the same across devices.
+ * Keeps "watched" (and, for Drive, resume positions) the same across devices. Drive also carries
+ * the library (TorrentSync), settings (SettingsSync) and everything else personal (ExtrasSync, H7).
  *
  * Each run compares three things per service: what the library has now, what it had after the
  * last run, and what the service has. Changes made here are sent; changes made elsewhere are
@@ -152,6 +153,7 @@ object SyncManager {
 
     fun signOut(s: Service) {
         SyncStore.clearSession(s)
+        if (s == Service.DRIVE) ExtrasSync.reset()
         refreshStatus()
     }
 
@@ -184,7 +186,12 @@ object SyncManager {
             }
             // Library first, so torrents added elsewhere get their watched state in this same run.
             val libraryNote = if (s == Service.DRIVE && (syncTorrents || syncSettings)) TorrentSync { Drive.token() }.run(torrents = syncTorrents, settings = syncSettings) else null
-            val summary = run(s, remote, force).let { w -> libraryNote?.let { n -> if (w == "Up to date") n.replaceFirstChar { it.uppercase() } else "$w, $n" } ?: w }
+            // H7: favourites, watch history, every watched episode and resume point, show settings…
+            // after the torrents (so new ones get their marks) and before watched.json (so it sees them).
+            val extrasNote = if (s == Service.DRIVE) runCatching { TorrentSync { Drive.token() }.runExtras() }
+                .onFailure { note("Google Drive: extras sync failed: ${it.message}") }.getOrNull() else null
+            val extra = listOfNotNull(libraryNote, extrasNote).takeIf { it.isNotEmpty() }?.joinToString(", ")
+            val summary = run(s, remote, force).let { w -> extra?.let { n -> if (w == "Up to date") n.replaceFirstChar { it.uppercase() } else "$w, $n" } ?: w }
             SyncStore.putLong("${s.key}.lastSync", System.currentTimeMillis())
             SyncStore.put("${s.key}.lastError", null)
             note("${s.title}: $summary")

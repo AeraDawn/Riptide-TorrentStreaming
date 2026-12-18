@@ -168,6 +168,21 @@ internal class TorrentSync(private val token: suspend () -> String) {
         return note
     }
 
+    /** H7: extras.json in the app folder (watched/resume, history, favourites…); see [ExtrasSync]. */
+    suspend fun runExtras(): String? {
+        auth = token()
+        val id = list(ExtrasSync.FILE)[ExtrasSync.FILE]
+        // There but unreadable: stop, rather than take it as empty and send everything over it.
+        val remote = id?.let { JSONObject(download(it).decodeToString()) }
+        val r = ExtrasSync.merge(remote)
+        r.upload?.let { doc ->
+            val bytes = doc.toString().toByteArray()
+            if (id == null) create(ExtrasSync.FILE, bytes, "application/json") else update(id, bytes, "application/json")
+        }
+        ExtrasSync.commit(r)
+        return r.note
+    }
+
     private suspend fun entryFor(hash: String, name: String, added: Long): JSONObject {
         val o = JSONObject().put("name", name).put("added", added).put("removed", false).put("at", System.currentTimeMillis())
         val media = Library.dao.allVideosNow().firstOrNull { it.infoHash == hash }?.let { Library.dao.mediaNow(it.mediaId) }

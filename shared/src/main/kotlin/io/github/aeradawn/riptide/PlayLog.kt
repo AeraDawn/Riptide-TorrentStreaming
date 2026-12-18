@@ -43,15 +43,7 @@ object PlayLog {
         val list = mutableListOf<Session>()
         runCatching {
             val a = JSONArray(SafeFiles.readable(file)?.readText() ?: return@runCatching)
-            for (i in 0 until a.length()) {
-                val o = a.getJSONObject(i)
-                list += Session(
-                    o.getString("k"), o.optString("n"),
-                    o.optInt("s", -1).takeIf { it >= 0 }, o.optInt("e", -1).takeIf { it >= 0 },
-                    o.optString("l"), o.optLong("f"), o.optLong("t"), o.optLong("d"), o.optLong("a"), o.optLong("b"),
-                    o.optString("p").ifBlank { null },
-                )
-            }
+            for (i in 0 until a.length()) list += fromJson(a.getJSONObject(i))
         }
         list
     }
@@ -95,6 +87,7 @@ object PlayLog {
             sessions.removeAt(i)
         }
         save(force = true)
+        io.github.aeradawn.riptide.sync.ExtrasSync.changed()
     }
 
     /** Forget every sitting of one title. */
@@ -104,12 +97,14 @@ object PlayLog {
             if (!sessions.removeAll { it.titleKey == titleKey }) return
         }
         save(force = true)
+        io.github.aeradawn.riptide.sync.ExtrasSync.changed()
     }
 
     /** Forget the whole log. */
     fun clear() {
         synchronized(lock) { sessions.clear(); openKey = null }
         save(force = true)
+        io.github.aeradawn.riptide.sync.ExtrasSync.changed()
     }
 
     private fun trim(now: Long) {
@@ -128,12 +123,43 @@ object PlayLog {
         lastWrite = now
         runCatching {
             val a = JSONArray()
-            for (s in synchronized(lock) { sessions.toList() }) {
-                a.put(JSONObject().put("k", s.titleKey).put("n", s.title).put("s", s.season ?: -1).put("e", s.episode ?: -1)
-                    .put("l", s.label).put("f", s.fromMs).put("t", s.toMs).put("d", s.durationMs).put("a", s.startedAt).put("b", s.endedAt).apply { s.posterUrl?.let { put("p", it) } })
-            }
+            for (s in synchronized(lock) { sessions.toList() }) a.put(toJson(s))
             SafeFiles.write(file, a.toString())
         }
+    }
+
+    internal fun toJson(s: Session): JSONObject =
+        JSONObject().put("k", s.titleKey).put("n", s.title).put("s", s.season ?: -1).put("e", s.episode ?: -1)
+            .put("l", s.label).put("f", s.fromMs).put("t", s.toMs).put("d", s.durationMs).put("a", s.startedAt).put("b", s.endedAt)
+            .apply { s.posterUrl?.let { put("p", it) } }
+
+    internal fun fromJson(o: JSONObject) = Session(
+        o.getString("k"), o.optString("n"),
+        o.optInt("s", -1).takeIf { it >= 0 }, o.optInt("e", -1).takeIf { it >= 0 },
+        o.optString("l"), o.optLong("f"), o.optLong("t"), o.optLong("d"), o.optLong("a"), o.optLong("b"),
+        o.optString("p").ifBlank { null },
+    )
+
+    /** H7: one sitting's key across devices (when it started, what it was). */
+    internal fun syncKey(s: Session) = "${s.startedAt}|${s.titleKey}|${s.season ?: -1}|${s.episode ?: -1}"
+
+    /** H7: sittings from other devices ([puts] new or longer, [removes] by [syncKey]), kept in start order. */
+    internal fun syncApply(puts: Collection<Session>, removes: Set<String>) {
+        if (puts.isEmpty() && removes.isEmpty()) return
+        synchronized(lock) {
+            val before = sessions.lastOrNull()
+            val byKey = LinkedHashMap<String, Session>()
+            for (x in sessions) byKey[syncKey(x)] = x
+            removes.forEach { byKey.remove(it) }
+            puts.forEach { byKey[syncKey(it)] = it }
+            sessions.clear()
+            sessions += byKey.values.sortedBy { it.startedAt }
+            // The open sitting is no longer the last one: the next save starts a new sitting
+            // instead of stretching another device's.
+            if (sessions.lastOrNull() !== before) openKey = null
+            trim(System.currentTimeMillis())
+        }
+        save(force = true)
     }
 
     /** Write what's pending: the player closed (its last progress save lands a moment later). */

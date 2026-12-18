@@ -3,6 +3,9 @@
 Paste the prompt below as the first message of a new chat. Keep it up to date: the chat that
 ends rewrites the "Now" part (and `CURRENT_TASK.md`) before the owner switches.
 
+## Every self-test log
+Add it to `docs/ai/selftest-metrics.csv` (`scripts/selftest-metrics.py`, see `AI_INSTRUCTIONS.md`) and compare with earlier rows.
+
 ## When to switch (the AI warns the owner)
 Say "Time for a new chat" and give this prompt when any of these is true:
 - A build has just finished and the next piece of work is a different area.
@@ -26,4 +29,4 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 
 ## Now
 Built 12-18 09:1x: P61 (8 MB asks while starting), P62 (seek kick-start race, P50 cross waits for 1 MB readable), trace skips blocks already here. Owner to self-test twice; see "Built 12-18 09:1x" in `CURRENT_TASK.md`.
-Next job: H7 (Drive sync carries favourites, watch history + resume points, show prefs, subtitle picks, pins, library view; see `TASKS.md` H7). Then the P58 start-up lead (TCP racing on a fresh add).
+H7 Drive extras sync written, waiting for "build" (`docs/ai/wip/h7-drive-extras.patch`; if the working tree is fresh, `git apply` it). Then the P58 start-up lead (TCP racing on a fresh add).

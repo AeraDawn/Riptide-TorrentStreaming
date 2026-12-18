@@ -59,6 +59,27 @@ object SubtitlePicks {
             while (picks.size > MAX) picks.remove(picks.keys.first())
         }
         save()
+        io.github.aeradawn.riptide.sync.ExtrasSync.changed()
+    }
+
+    /** H7: Drive sync ("hash:index" → pick as JSON). */
+    internal fun syncAll(): Map<String, JSONObject> {
+        ensure()
+        return synchronized(this) {
+            picks.mapValues { (_, p) -> JSONObject().put("off", p.off).put("lang", p.language ?: "").put("label", p.label ?: "").put("ordinal", p.ordinal) }
+        }
+    }
+
+    /** H7: picks from another device ([puts]) and ones forgotten there ([removes]). */
+    internal fun syncApply(puts: Map<String, JSONObject>, removes: Set<String>) {
+        if (puts.isEmpty() && removes.isEmpty()) return
+        ensure()
+        synchronized(this) {
+            removes.forEach { picks.remove(it) }
+            for ((k, p) in puts) picks[k] = Pick(p.optBoolean("off"), p.optString("lang").ifEmpty { null }, p.optString("label").ifEmpty { null }, p.optInt("ordinal", -1))
+            while (picks.size > MAX) picks.remove(picks.keys.first())
+        }
+        save()
     }
 
     /** Which of [tracks] the pick means: same label and language, then same label, then same place and language. */

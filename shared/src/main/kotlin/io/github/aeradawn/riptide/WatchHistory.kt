@@ -34,9 +34,9 @@ object WatchHistory {
         map
     }
 
-    private fun titleKey(m: MediaEntity): String = m.imdbId ?: ("name:" + NameParser.normalize(m.detectedTitle.ifBlank { m.title }))
+    internal fun titleKey(m: MediaEntity): String = m.imdbId ?: ("name:" + NameParser.normalize(m.detectedTitle.ifBlank { m.title }))
 
-    private fun videoKey(m: MediaEntity, v: VideoEntity): String? = when {
+    internal fun videoKey(m: MediaEntity, v: VideoEntity): String? = when {
         m.kind == Kind.MOVIE -> "film"
         v.episode != null -> "${v.season ?: 1}:${v.episode}"
         else -> null
@@ -85,6 +85,19 @@ object WatchHistory {
             }
             if (latest > m.lastPlayedAt) dao.touchMedia(mediaId, latest)
         }
+    }
+
+    /** H7: every kept mark, title → (video key → mark), for Drive sync. */
+    internal fun all(): Map<String, Map<String, Mark>> = marks.mapValues { (_, inner) -> HashMap(inner) }
+
+    /** H7: a mark from another device, for a video this library doesn't have ([mark] null: forget it). */
+    internal fun put(title: String, key: String, mark: Mark?) {
+        if (mark == null) {
+            if (marks[title]?.remove(key) == null) return
+        } else {
+            marks.getOrPut(title) { ConcurrentHashMap() }[key] = mark
+        }
+        save()
     }
 
     private fun save() {

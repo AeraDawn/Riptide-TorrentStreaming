@@ -116,5 +116,9 @@ object ShowPrefsStore {
         }
         runCatching { SafeFiles.write(file(), o.toString()) }
         _changes.value++
+        io.github.aeradawn.riptide.sync.ExtrasSync.changed()
     }
+
+    /** H7: Drive sync: every show's choices except those kept by this device's library id. */
+    internal fun syncAll(): Map<String, JSONObject> { ensure(); return synchronized(this) { map.filterKeys { !it.startsWith("id:") }.mapValues { it.value.toJson() } } }
 }

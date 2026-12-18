@@ -11,10 +11,11 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 216 `shared/AnimeStills.kt` — Episode pictures for anime from TVmaze and Kitsu (both public, no key). Cinemeta's come from
 - 141 `shared/Backup.kt` — Backup to a single file: the library's torrents (with any manual matches), settings, and
 - 197 `shared/Credits.kt` — When the end credits start, from TheIntroDB (theintrodb.org): a free, community-built
-- 64 `shared/DownloadPins.kt` — Videos you chose to download (an episode, a season, a show or a film), as "hash:fileIndex".
+- 65 `shared/DownloadPins.kt` — Videos you chose to download (an episode, a season, a show or a film), as "hash:fileIndex".
 - 98 `shared/Duplicates.kt` — The same episode (or film) added more than once, from different torrents.
 - 121 `shared/EpisodeGuide.kt` — Every episode a show has (or will have), from its IMDb listing: so a show's page can show
-- 31 `shared/Favorites.kt` — Favourite shows, films and anime: shown in their own row at the top of the Shows, Movies and
+- 42 `shared/Favorites.kt` — Favourite shows, films and anime: shown in their own row at the top of the Shows, Movies and
+- 192 `shared/IndexTrace.kt` — P59 (owner 12-18): a block-by-block trace of the bytes the player needs right after a jump: the
 - 607 `shared/Library.kt` — The library: torrents grouped into movies and shows, with metadata and watch progress. 
 - 63 `shared/LifetimeStats.kt` — All-time totals of data downloaded and uploaded (across app restarts), for the
 - 96 `shared/LoadedTorrent.kt` — A parsed torrent plus its original .torrent bytes (saved for seeding after restarts)
@@ -25,31 +26,31 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 146 `shared/PeerMemory.kt` — Remembers which peers sent each torrent's data fastest, so the next time anything from that
 - 222 `shared/PictureLooks.kt` — R1: colour looks for the Android player. A look is a preset (one colour matrix, so one GPU pass)
 - 170 `shared/PieceTrace.kt` — Verbose-log summary of block traffic. libtorrent sends an alert for every 16 KB block
-- 143 `shared/PlayLog.kt` — H2: every sitting with a video — when it started and ended, and from where to where in the
+- 169 `shared/PlayLog.kt` — H2: every sitting with a video — when it started and ended, and from where to where in the
 - 57 `shared/PrepareAhead.kt` — Prepare episodes ahead (Settings → Streaming; off by default): while an episode plays, the
 - 59 `shared/Previews.kt` — Shows and films opened from the catalogue (search) that aren't in the library: their page
 - 148 `shared/Related.kt` — A show page's "Related" and "Cast" tabs (A8), from keyless sources only:
 - 34 `shared/SafeFiles.kt` — Saving small JSON files so a crash or power cut mid-save never loses them. 
 - 663 `shared/Settings.kt` — libtorrent alert categories: error, peer, port mapping, storage, tracker, status, performance, piece progress.
 - 220 `shared/ShaderFiles.kt` — Video effect shaders as files (R1). Two common formats are read, so shaders can be added on the fly:
-- 120 `shared/ShowPrefs.kt` — Video settings for one show or film (P13), set from the player ("Keep for this show") or the
+- 124 `shared/ShowPrefs.kt` — Video settings for one show or film (P13), set from the player ("Keep for this show") or the
 - 75 `shared/SlowSwarm.kt` — P53: a video whose bitrate is higher than what its swarm sends. Playing it as usual stalls
 - 93 `shared/StreamHistory.kt` — F3: how fast torrents actually streamed for you, kept for search health. While a video plays,
 - 52 `shared/StreamLight.kt` — The little light on the player's transfer stats: how the download is keeping up.
 - 63 `shared/SubtitleChoice.kt` — S10: which subtitle track to show. "Partial" tracks (forced, Signs, Songs, Signs & Songs) only
 - 22 `shared/SubtitleColors.kt` — Subtitle colours are stored as "#RRGGBB" (older settings used the names WHITE / YELLOW). 
 - 50 `shared/SubtitleFonts.kt` — S9: fonts you imported for subtitles (.ttf/.otf/.ttc), kept in the app's data folder like
-- 77 `shared/SubtitlePicks.kt` — The subtitle track you picked for each video ("hash:fileIndex"), so it comes back after the
+- 98 `shared/SubtitlePicks.kt` — The subtitle track you picked for each video ("hash:fileIndex"), so it comes back after the
 - 68 `shared/TestHooks.kt` — What the beta's self-test (Settings → Advanced, beta builds only) uses to drive and watch the
 - 2017 `shared/TorrentEngine.kt` — App-wide wrapper around a single libtorrent session.
 - 92 `shared/TorrentStore.kt` — Keeps the original .torrent files (the library is built on them) plus per-torrent seeding
-- 1572 `shared/TorrentStream.kt` — One file inside a torrent, exposed as a byte range that can be read while it downloads.
+- 1608 `shared/TorrentStream.kt` — One file inside a torrent, exposed as a byte range that can be read while it downloads.
 - 143 `shared/TorrentSubFiles.kt` — Subtitle and font files that come with a torrent, next to its videos: which belong to a
 - 152 `shared/Transfers.kt` — Live view of every torrent the app is downloading or seeding (Settings → Transfers). 
 - 166 `shared/UpdateCheck.kt` — Finds newer builds on the project's GitHub releases (each push makes one, tagged build-N) and
 - 18 `shared/Util.kt` — 83_000 -> "1:23", 3_723_000 -> "1:02:03". 
 - 453 `shared/VerboseLog.kt` — With "Verbose log" on, every diagnostics line is also written to a file, so a long session
-- 102 `shared/WatchHistory.kt` — What you've watched of a title, kept after its torrents are gone: watched marks, where you
+- 115 `shared/WatchHistory.kt` — What you've watched of a title, kept after its torrents are gone: watched marks, where you
 - 69 `shared/WebProxy.kt` — U2: with Settings → Network → Proxy → "Also for web requests", the app's own web requests
 - 110 `shared/cast/AirPlayClient.kt` — Controls an AirPlay video receiver (Apple TV, AirPlay TVs) with the AirPlay video HTTP
 - 34 `shared/search/AdultFilter.kt` — Recognises pornography in search results (Settings → Find torrents → Filter Pornography, on by
@@ -65,12 +66,13 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 300 `shared/search/TorrentHealth.kt` — F3: how healthy a search result is, as a grade: SS, S, A+, A, B, C, D, F (best first), ? unknown.
 - 295 `shared/search/TorrentSearch.kt` — Torrent search through the user's own Jackett or Prowlarr. Those tools manage the sites
 - 110 `shared/search/WebAccess.kt` — A page loaded in a real browser engine (see each app's WebRenderer). 
+- 273 `shared/sync/ExtrasSync.kt` — H7 (owner 12-18): everything personal travels with Drive, in extras.json in the app folder:
 - 49 `shared/sync/Http.kt` — A tiny HTTP helper for the sync services (JSON in, JSON/text out). 
 - 107 `shared/sync/SettingsSync.kt` — Settings travel with the library through Google Drive (settings.json in the app folder).
 - 195 `shared/sync/Simkl.kt` — Simkl (simkl.com): free watch tracker. Signs in with a code entered at simkl.com/pin. 
 - 78 `shared/sync/SyncCore.kt` — The watch-history services the library can sync with. 
-- 299 `shared/sync/SyncManager.kt` — Keeps "watched" (and, for Drive, resume positions) the same across devices.
-- 179 `shared/sync/TorrentSync.kt` — Library sync through Google Drive's hidden app folder: every .torrent in the library is
+- 306 `shared/sync/SyncManager.kt` — Keeps "watched" (and, for Drive, resume positions) the same across devices. Drive also carries
+- 194 `shared/sync/TorrentSync.kt` — Library sync through Google Drive's hidden app folder: every .torrent in the library is
 - 150 `shared/sync/Trakt.kt` — Trakt (trakt.tv). Signs in with a code entered at trakt.tv/activate. 
 - 230 `shared/ui/AddSheet.kt` — A title added by name: its page starts looking for torrents as soon as it opens. 
 - 608 `shared/ui/Backdrops.kt` — Vaporwave: a striped sun sinking behind a scrolling perspective grid. 

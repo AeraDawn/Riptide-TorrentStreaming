@@ -1,0 +1,12 @@
+date,time,build,commit,log,film,result,peers,peer_KBps,peers_s,start_s,seek_s,tv_convert_s,cast_s,cast_convert_s,cast_seek_s,find_s,open_ready_s,seek1_ready_s,seek2_ready_s,peak_MBps_30s,note
+2026-12-18,08:04,Beta 2-12-18-2026,0914315,gFcevgkMMe,Night of the Living Dead (1968),PASS,11,469,1.5,8.5,7.5,5.1,5.5,11.8,7.5,7.0,6.1,3.4,2.9,6.4,P58-P60 build; bisect run
+2026-12-18,08:04,Beta 2-12-18-2026,0914315,gFcevgkMMe,Charade (1963),PASS,8,24,0.5,9.5,6.5,5.3,,9.9,,1.8,6.1,2.8,2.5,8.0,P58-P60 build; bisect run
+2026-12-18,08:12,Beta 4-12-17-2026,a3cd9cf,1JuTsAU9bC,Night of the Living Dead (1968),PASS,11,1465,3.5,2.5,6.0,5.1,3.5,7.4,6.2,13.6,2.4,1.2,3.2,11.2,bisect: old Beta 4
+2026-12-18,08:12,Beta 4-12-17-2026,a3cd9cf,1JuTsAU9bC,Charade (1963),PASS,9,43,2.5,6.5,4.0,5.3,,8.1,,2.1,5.3,1.5,0.9,14.5,bisect: old Beta 4
+2026-12-18,08:19,Beta 9-12-17-2026,f7b2357,tf2H6bGfKu,Night of the Living Dead (1968),PASS,8,709,2.0,5.0,7.0,5.1,3.5,8.6,5.7,8.0,3.3,3.0,2.5,10.4,bisect: old Beta 9
+2026-12-18,08:19,Beta 9-12-17-2026,f7b2357,tf2H6bGfKu,Charade (1963),PASS,9,42,3.0,10.0,6.5,5.3,,12.4,,1.9,9.0,3.5,1.8,6.7,bisect: old Beta 9
+2026-12-18,10:27,Beta 2-12-18-2026,0914315,58MMRoRuqh,Night of the Living Dead (1968),FAIL: Peers found,,,FAIL,,,,,,,15.4,,,,0.2,"invalid: tracker-blocking tool on the phone, 372/373 connects timed out"
+2026-12-18,10:28,Beta 2-12-18-2026,0914315,m2uOacl6Ye,Night of the Living Dead (1968),PASS,13,147,1.5,11.5,6.5,5.1,5.5,9.6,6.2,2.8,9.1,1.8,3.4,5.2,tracker blocker off; still Beta 2 (P61/P62 not installed)
+2026-12-18,10:28,Beta 2-12-18-2026,0914315,m2uOacl6Ye,Charade (1963),PASS,9,200,1.5,8.5,6.5,5.3,,11.9,,2.0,6.8,3.3,2.2,3.4,tracker blocker off; still Beta 2 (P61/P62 not installed)
+2026-12-18,11:09,Beta 3-12-18-2026,4774007,Z3xTpAPavu,Night of the Living Dead (1968),PASS,8,0,0.0,10.0,8.5,5.1,4.5,8.9,8.5,3.1,6.0,3.7,3.0,6.5,first run of P61/P62
+2026-12-18,11:09,Beta 3-12-18-2026,4774007,Z3xTpAPavu,Charade (1963),PASS,8,49,0.5,12.5,9.0,5.3,,10.9,,1.4,9.9,1.9,5.6,5.5,first run of P61/P62

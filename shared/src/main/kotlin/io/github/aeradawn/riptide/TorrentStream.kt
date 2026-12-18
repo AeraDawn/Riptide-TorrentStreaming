@@ -563,7 +563,9 @@ class TorrentStream(
                 // looking back a little and playing on. Before, the pieces after the seek piece
                 // were wanted at once. Wanted, they filled every peer's queue first and the exact asks waited behind
                 // them: 1 MB/s for the seek piece at 8 MB/s down, stall 2 s after a resume (owner log 12-15 15:31).
-                val hold = if (!atEnd && seekExactFrom(around) >= 0 && around < kickLast) (around + 1)..kickLast else IntRange.EMPTY
+                // P65 (owner 12-18): only for big pieces, where the seek piece is seconds of video. With small ones
+                // (Night/Charade 0.5 MB) the hold slept 31 pieces for 1-3 s at every start and seek for nothing.
+                val hold = if (!atEnd && pieceLength >= HOLD_MIN_PIECE && seekExactFrom(around) >= 0 && around < kickLast) (around + 1)..kickLast else IntRange.EMPTY
                 val kept = { p: Int -> p !in hold && (p in keepHead || p in keepTail || p in keepNear) }
                 // First and last piece too: if shared with a neighbouring file, lifting focus
                 // gives it back its priority.
@@ -860,7 +862,11 @@ class TorrentStream(
                         // P61: the full 8 MB while starting: the rate is ~0 then, so 2 s of it was the 1 MB floor
                         // and open→playing went from 2.0 s (Beta 4) to 6.3 s (Night, self-test 12-18).
                         val rate = runCatching { handle.status().downloadPayloadRate().toLong() }.getOrDefault(0L)
-                        val ahead = if (!startedUp) KICK_ASK else (rate * ASK_AHEAD_MS / 1000).coerceIn(ASK_AHEAD_MIN, KICK_ASK)
+                        // P64 (owner 12-18: the fast path by default, extra measures only when things go wrong): the full
+                        // 8 MB, as Beta 4. Only a slow swarm (under 1.5 MB/s once playing) gets P60's 2 s of its rate: asking
+                        // by rate everywhere capped the rate itself (Night peaked at 4-7 MB/s with 25 peers, 10-14 MB/s in Beta 4/9).
+                        val slowSwarm = startedUp && rate < SLOW_SWARM_RATE
+                        val ahead = if (!slowSwarm) KICK_ASK else (rate * ASK_AHEAD_MS / 1000).coerceIn(ASK_AHEAD_MIN, KICK_ASK)
                         val blocks = ((min(length - at, ahead) + 16 * 1024 - 1) / (16 * 1024)).toInt()
                         // P62: not while the player still waits on the seek piece: with 0.5 MB pieces "0 MB left"
                         // was true at once and the next piece went to TOP 0.2 s in (Beta 9 self-test 12-18).
@@ -949,6 +955,13 @@ class TorrentStream(
                         // reader (GoT: piece 974 after 973 was "also pieces 974 (second reader)").
                         val movingOn = piece == kickLast + 1
                         if (!afterJump && !movingOn && now - focusReadAt < 1_500) addToFocus(piece) else setFocus(false, piece)
+                    } else if (focused && piece != focusAround && piece in focusAround..kickLast && !inFocusSpot(piece) &&
+                        jumpReadPending && now - jumpAskedAt < 5_000) {
+                        // P63: the jump's focus starts at the estimate's margin, before the player's spot (Charade
+                        // 14%: pieces 538..569, the player at 565). Its pieces had the earlier deadlines and the player's
+                        // came 3.3 s late at 4 MB/s (self-test 12-18 11:10). Start the focus at the player's piece.
+                        jumpReadPending = false
+                        setFocus(false, piece)
                     }
                     setFocus(true, piece)
                     // Focus may have been set at a jump before the player's exact spot was known.
@@ -1286,6 +1299,11 @@ class TorrentStream(
         private const val KICK_ASK = 8L * 1024 * 1024
         /** P60: the pump asks this long's worth of the torrent's download rate ahead, at least [ASK_AHEAD_MIN]. */
         private const val ASK_AHEAD_MS = 2000L
+        /** P64: below this (once playing) the swarm counts as slow and the pump asks by rate (P60). */
+        private const val SLOW_SWARM_RATE = 1536L * 1024
+        /** P65: the seek piece's followers are held (P45) only when pieces are at least this big. */
+        private const val HOLD_MIN_PIECE = 4L * 1024 * 1024
+        /** P62: readable bytes ahead of the player before the next held piece opens to exact asks. */
         private const val ASK_AHEAD_MIN = 1L * 1024 * 1024
         private const val BLOCK = 16L * 1024
         /** P59: a read this close to the file's end is an index read (MKV Cues, MP4 moov at the end). */

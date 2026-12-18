@@ -25,6 +25,17 @@ object Favorites {
         val next = if (on) _keys.value - old + k else _keys.value - k.toSet() - old
         _keys.value = next
         prefs.edit().putStringSet("keys", next).apply()
+        io.github.aeradawn.riptide.sync.ExtrasSync.changed()
+    }
+
+    /** H7: Drive sync: only favourites kept by IMDb id travel (library ids are this device's). */
+    internal fun syncKeys(): Set<String> = _keys.value.filter { it.startsWith("imdb:") }.toSet()
+
+    internal fun syncApply(add: Set<String>, remove: Set<String>) {
+        val next = _keys.value - remove + add
+        if (next == _keys.value) return
+        _keys.value = next
+        prefs.edit().putStringSet("keys", next).apply()
     }
 
     fun toggle(m: MediaEntity) = set(listOf(m), !isFavorite(m))
