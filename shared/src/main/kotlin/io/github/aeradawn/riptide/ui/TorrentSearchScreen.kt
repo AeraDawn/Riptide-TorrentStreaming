@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -205,6 +206,8 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
         }
     }
 
+    var showLegend by remember { mutableStateOf(false) }
+    if (showLegend) HealthLegend(onDismiss = { showLegend = false })
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         Aurora(Modifier.backdropArea(240.dp), intensity = 0.5f)
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
@@ -212,6 +215,9 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                 BackButton(onClick = onBack)
                 Spacer(Modifier.width(12.dp))
                 Text("Find torrents", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                // Owner (12-17): "?" opens the health grade legend.
+                CircleIconButton(androidx.compose.material.icons.Icons.Rounded.QuestionMark, "What the health grades mean", onClick = { showLegend = true })
+                Spacer(Modifier.width(8.dp))
                 CircleIconButton(Icons.Rounded.Settings, "Search settings", onClick = onOpenSettings)
             }
             // Sites whose browser check needs a person: open it (closes by itself once passed),
@@ -459,7 +465,17 @@ private fun ResultRow(r: TorrentSearch.Result, health: TorrentHealth.Health, bus
                 publishedDay(r.published)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 1) }
             }
             // F3: why this grade (live or the site's seeders, and whether it keeps up with its size).
-            Text(health.why, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // The "too slow to play" part in red (owner 12-17).
+            val errorColor = MaterialTheme.colorScheme.error
+            val whyText = remember(health.why, health.warn, errorColor) {
+                androidx.compose.ui.text.buildAnnotatedString {
+                    val w = health.warn
+                    val at = if (w != null) health.why.indexOf(w) else -1
+                    append(health.why)
+                    if (w != null && at >= 0) addStyle(androidx.compose.ui.text.SpanStyle(color = errorColor), at, at + w.length)
+                }
+            }
+            Text(whyText, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(10.dp))
         // Owner (12-17): grade above the add button, letters only.
@@ -485,6 +501,62 @@ private fun publishedDay(p: String?): String? {
     return t.take(10)
 }
 
+/** Owner (12-17): what the health grades mean, from the "?" button on the search screen. */
+@Composable
+private fun HealthLegend(onDismiss: () -> Unit) {
+    val rows = listOf(
+        "SS" to "Plenty of seeders, an active swarm, and fast enough for the file.",
+        "S" to "Nearly as good: lots of seeders and keeps up easily.",
+        "A+" to "Healthy. Should play smoothly.",
+        "A" to "Good. Should play, maybe a short wait to start.",
+        "B" to "Fair. Fewer seeders; may pause now and then.",
+        "C" to "Weak. Likely to pause, or the swarm is slow for its size.",
+        "D" to "Poor. Very few seeders; can drop out mid-play.",
+        "F" to "Nobody sharing it, or far too slow for the file.",
+        "?" to "The site didn't say how many seeders it has.",
+    )
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.Night,
+        title = { Text("Health grades") },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "How likely a result is to stream well. It weighs how many seeders it has, whether they can keep up " +
+                        "with the file's size, how active the swarm is, and how fast it or its release group streamed for you before.",
+                    color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
+                )
+                rows.forEach { (g, text) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) {
+                            HealthBadge(TorrentHealth.Health(0.0, g, -1, false, ""))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(text, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) {
+                        HealthBadge(TorrentHealth.Health(0.0, "A", -1, true, ""))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text("Dot: seeders checked live just now (public sites only), not the site's own count.", style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    "too slow to play",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium,
+                )
+                Text(
+                    "Shown in red under a result when its peers probably can't send data as fast as the video plays. " +
+                        "Expect stalls; pick a smaller file or one with more seeders.",
+                    color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Got it", color = Palette.Coral) } },
+    )
+}
+
 /** F3: the result's health grade (SS best … F worst, ? unknown): solid letters in the brand font (gold for SS/S)
  *  (gold ones with a shine passing over them), no box. */
 @Composable
@@ -494,8 +566,8 @@ private fun HealthBadge(h: TorrentHealth.Health) {
     val color = when {
         gold -> GoldMid
         i < 0 -> Palette.TextFaint
-        i <= 2 -> Palette.Mint
-        i <= 4 -> Palette.Amber
+        i <= 4 -> Palette.Sky // A+, A, B (owner 12-17)
+        i <= 5 -> Palette.Amber // C
         else -> Palette.Coral
     }
     // Owner (12-17): solid letters; SS/S gold with a soft shine band passing over them only

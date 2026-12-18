@@ -632,6 +632,69 @@ internal fun UpNext(
     }
 }
 
+/**
+ * P56 (owner 12-17): TheIntroDB had no usable credits time for this video. Shown 50 s before the
+ * end in Up Next's place; tapping it explains how to submit the time on TheIntroDB's site.
+ */
+@Composable
+internal fun CreditsMissing(c: PlayerController, modifier: Modifier = Modifier) {
+    var closed by remember(c.video) { mutableStateOf(false) }
+    var explain by remember(c.video) { mutableStateOf(false) }
+    if (closed) return
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    Row(
+        modifier
+            .width(320.dp)
+            .clip(RoundedCornerShape(r(22)))
+            .background(Palette.Night.copy(alpha = 0.95f))
+            .border(1.dp, Palette.Text.copy(alpha = 0.08f), RoundedCornerShape(r(22)))
+            .bouncyClickable { explain = true }
+            .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Couldn't find where the credits start", style = MaterialTheme.typography.titleSmall, color = Palette.Text)
+            Text("Tap to help fix it", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+        }
+        CircleIconButton(Icons.Rounded.Close, "Close") { closed = true }
+    }
+    if (explain) {
+        val label = listOfNotNull(
+            c.media?.title,
+            c.video?.let { v -> v.episode?.let { "S${v.season ?: 1} · E$it" } },
+            c.video?.episodeTitle,
+        ).joinToString(" · ")
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { explain = false },
+            containerColor = Palette.Night,
+            title = { Text("Credits time missing") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Riptide finds the start of the credits on TheIntroDB, a free database that viewers fill in. " +
+                            "It has no time that fits this video${if (label.isNotEmpty()) " ($label)" else ""}, so the next " +
+                            "episode won't count down until the very end.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "You can add it: note where the credits start, open TheIntroDB, sign in, find this " +
+                            "${if (c.video?.episode != null) "episode" else "film"} and submit the credits time. " +
+                            "Riptide uses it once it's approved.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "Open TheIntroDB",
+                        color = Palette.Coral,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.then(Modifier.bouncyClickable { runCatching { uri.openUri(io.github.aeradawn.riptide.Credits.pageUrl(c.media, c.video)) } }),
+                    )
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { explain = false }) { Text("OK", color = Palette.Coral) } },
+        )
+    }
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 internal fun SidePanelView(c: PlayerController, panel: SidePanel, onClose: () -> Unit) {

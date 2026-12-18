@@ -407,6 +407,11 @@ fun PlayerScreen(c: PlayerController, onBack: () -> Unit) {
         val atCredits = c.creditsReached && Settings.current.upNextAtCredits
         if ((c.playbackState == Player.STATE_ENDED || atCredits) && c.next != null && Settings.current.autoPlayNext) {
             UpNext(c, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(24.dp)) { c.playNext() }
+        } else if (c.creditsUnknown && !c.casting && duration > 0 && position >= duration - 50_000 &&
+            c.playbackState != Player.STATE_ENDED
+        ) {
+            // P56 (owner 12-17): no usable credits time; 50 s before the end, where Up Next would be.
+            CreditsMissing(c, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(24.dp))
         }
 
         c.error?.let { err ->

@@ -22,6 +22,7 @@ class TorrentHealthTest {
         val h = TorrentHealth.of(r("Arcane.S01E01.2160p.UHD.BluRay.REMUX", (29.5 * gb).toLong(), 12), null)
         assertTrue(TorrentHealth.GRADES.indexOf(h.grade) >= TorrentHealth.GRADES.indexOf("C"), h.toString())
         assertTrue("too slow" in h.why, h.why)
+        assertTrue(h.warn != null && h.warn!! in h.why, h.toString())
     }
 
     @Test fun live4kEpisodeWithGoodSwarmIsHigh() {

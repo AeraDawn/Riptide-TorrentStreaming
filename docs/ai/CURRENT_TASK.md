@@ -1,6 +1,15 @@
 # Current task
 
 Updated 2026-12-17 10:0x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
+Built 12-17 23:4x (fork riptide.10 b4b2a15, maven cac509c pinned): search reason line (few seeders + needs/gives numbers, "too slow to play" red),
+A+/A/B blue and C amber, "?" health legend; P56 credits chain (owner 12-17): TheIntroDB's version closest in length -> its other version (asked without
+duration_ms, cache key +"|any", also for a missing intro) if it fits -> the show's learned credits length before the end
+(credits-tails.json) -> none: "Couldn't find where the credits start" card 50 s before the end in Up Next's place; tap
+explains and links to theintrodb.org/tv/<tvdb_id> (TVDB id saved from TheIntroDB's answers; old saved answers fetched once
+more for it). No 2-minute guess. Length re-check on >1 s change (was 2 %);
+P57 fork riptide.10 (patch/libtorrent-try-again.patch: part file "Try again" no longer stops the torrent; Arcane S01E03 4K
+lost all peers for ~60 s, 49.6 s start).
+Owner 12-17 23:22: E05 has the same TheIntroDB problem as E04 (check the P56 chain handles it).
 Beta CI: Windows no longer builds on push (owner 12-17); run "Build beta" by hand with "Also build Windows" ticked to get it.
 Built 12-17 16:4x: P55 next-episode prompt on resume inside credits (phone), search grade above the add button (letters only, shine on SS/S), publish date from Unix seconds.
 This file is the only handoff: what's in flight and where the next group's code is.

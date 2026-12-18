@@ -178,6 +178,7 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         firstCueLogged = false
         prefetchedNext = false
         creditsStartMs = null
+        creditsUnknown = false
         creditsReached = false
         creditsLooked = false
         creditsLookedFor = 0
@@ -228,6 +229,9 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     /** Playback has reached the end credits. */
     var creditsReached by mutableStateOf(false)
         private set
+    /** P56: the credits lookup finished with nothing usable for this video (shows "couldn't find the credits"). */
+    var creditsUnknown by mutableStateOf(false)
+        private set
     private var creditsLooked = false
 
     /** Last length the phone's player knew (it forgets once stopped for casting). */
@@ -248,10 +252,14 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         val dur = durationNow().takeIf { it > 0 } ?: return
         // The length first used can be off (an early estimate, or the TV's): look again with the
         // right one, or a credits time meant for another cut could stand (P6). Cached, so cheap.
-        if (creditsLooked && !creditsReached && kotlin.math.abs(dur - creditsLookedFor) > dur / 50) {
+        // P56: any change over a second, not 2 %: Arcane S01E04 was looked up with an early 38:50
+        // (the episode is ~40 min), TheIntroDB's 38:55 was thrown out as past the end, and the real
+        // length stayed under 2 % away, so it was never checked again: no countdown (owner 12-17).
+        if (creditsLooked && !creditsReached && kotlin.math.abs(dur - creditsLookedFor) > 1_000) {
             TorrentEngine.note("PLAYER", "Video length changed (${creditsLookedFor / 1000}s → ${dur / 1000}s); checking the credits time again")
             creditsLooked = false
             creditsStartMs = null
+            creditsUnknown = false
         }
         if (creditsLooked) return
         val v = video ?: return
@@ -259,7 +267,10 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
         creditsLookedFor = dur
         val m = media
         scope.launch {
-            creditsStartMs = runCatching { Credits.startMs(m, v, dur) }.getOrNull()
+            val r = runCatching { Credits.startMs(m, v, dur) }
+            creditsStartMs = r.getOrNull()
+            // Only a real "nothing usable" answer, and only for a known film or episode.
+            creditsUnknown = r.isSuccess && creditsStartMs == null && m != null && (m.tmdbId != null || m.imdbId != null)
             if (introMode != "OFF") introMs = runCatching { Credits.introMs(m, v, dur) }.getOrNull()
         }
     }
@@ -878,6 +889,8 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
     }
 
     private var castSuspended = false
+    /** Playing on a TV (the phone's position and length aren't the video's). */
+    val casting get() = castSuspended
 
     /**
      * While a TV plays, stop this phone's player completely. A paused player keeps buffering,

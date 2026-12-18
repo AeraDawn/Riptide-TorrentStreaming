@@ -12,7 +12,7 @@ dependencyResolutionManagement {
         // Read from a fixed commit of its `maven` branch, not the branch itself: a commit can't
         // change afterwards, so what ships is exactly what was reviewed. After publishing a new
         // version there, put the branch's new commit here (and in the other settings file).
-        maven("https://raw.githubusercontent.com/AeraDawn/Libtorrent4j-block-request/200279e1d536fe1fa8291cddf9db62464b4e1e29") {
+        maven("https://raw.githubusercontent.com/AeraDawn/Libtorrent4j-block-request/cac509c2966c04295fa0a4c4aabbcbb2727bbe9b") {
             content { includeVersionByRegex("org\\.libtorrent4j", ".*", ".*-riptide\\..*") }
         }
         google()

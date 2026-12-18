@@ -3,6 +3,10 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-17
+- Credits: when TheIntroDB's closest version can't be right, its other version, then the show's usual credits length; else a
+  "Couldn't find where the credits start" card 50 s before the end, linking to the show on TheIntroDB (P56).
+- A part file "Try again" no longer stops the torrent and drops its peers (fork riptide.10, P57).
+- Search: "?" legend for health grades; A+/A/B blue, C amber; reason line says few seeders and needs/gives speed, "too slow to play" in red.
 - Next-episode prompt shows when a phone playback resumes inside the credits (P55); verbose log shows the saved credits time.
 - Search: grade sits above the add button as letters only (SS/S gold with a passing shine); Unix-second publish dates show as dates.
 - Beta CI: Windows only when "Build beta" is run by hand with "Also build Windows".

@@ -46,6 +46,8 @@ object TorrentHealth {
         val live: Boolean,
         /** One line: why this grade. */
         val why: String,
+        /** The part of [why] warning that peers likely can't keep up with playback (shown red), or null. */
+        val warn: String? = null,
     )
 
     /** The result's info-hash in lowercase hex, from its magnet; null without one. */
@@ -247,6 +249,7 @@ object TorrentHealth {
             (if (mine != null && fit >= 1.0) 0.03 else 0.0)).coerceIn(0.0, 1.0)
         val grade = gradeFor(score)
         val mb = 1024.0 * 1024
+        var warn: String? = null
         val why = buildString {
             append("$seeds seeder${if (seeds == 1) "" else "s"}")
             append(when {
@@ -255,15 +258,27 @@ object TorrentHealth {
                 fromDht != null -> " (about, from ${live.dhtPeers} peers on the DHT)"
                 else -> " (the site's count)"
             })
+            // Owner (12-17): "fast enough for its size" next to a D read as nonsense. Say what drives
+            // the grade (few seeders) and give the numbers instead of a verdict.
             when {
                 seeds == 0 -> append(" · nobody is sharing it")
-                fit < 0.8 -> append(" · likely too slow for its size: needs ~%.0f MB/s, peers give ~%.0f".format(java.util.Locale.US, need / mb, speed / mb))
-                else -> append(" · fast enough for its size")
+                seeds < FEW_SEEDS -> append(" · few seeders, can drop out mid-play")
+                seeds < 15 -> append(" · some seeders")
+                else -> append(" · plenty of seeders")
+            }
+            if (seeds > 0 && need > 0) {
+                val num = { v: Double -> if (v / mb < 1) "%.1f".format(java.util.Locale.US, v / mb) else "%.0f".format(java.util.Locale.US, v / mb) }
+                val speedPart = "needs ~${num(need)} MB/s, peers give ~${num(speed)}"
+                if (fit < 0.8) {
+                    // Owner (12-17): shown red.
+                    warn = "too slow to play: $speedPart"
+                    append(" · $warn")
+                } else append(" · $speedPart")
             }
             if (mine != null) append(" · streamed ~%.1f MB/s for you".format(java.util.Locale.US, mine.bytesPerSecond / mb))
             else if (groupSpeed != null) append(" · $group releases streamed ~%.1f MB/s for you".format(java.util.Locale.US, groupSpeed.bytesPerSecond / mb))
         }
-        return Health(score, grade, seeds, isLive, why)
+        return Health(score, grade, seeds, isLive, why, warn)
     }
 
     /** Owner (12-17): SS, S, A+, A, B, C, D, F, best first. SS: plenty of seeders, active, keeps up with its size. */
@@ -280,4 +295,6 @@ object TorrentHealth {
     /** Typical swarm speed: about SWARM_MAX at many seeders, ~63% of it at SWARM_SEEDS (owner logs 12-17: 12 seeds ~3 MB/s, 31 ~5-7). */
     private const val SWARM_MAX = 6.0 * 1024 * 1024
     private const val SWARM_SEEDS = 12.0
+    /** Below this many seeders the reason line warns that the swarm can vanish. */
+    private const val FEW_SEEDS = 5
 }
