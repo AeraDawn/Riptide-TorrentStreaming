@@ -2,8 +2,12 @@
 
 Updated 2026-12-18 05:1x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 
-## Waiting for "build" (12-18): P58 slow-swarm card only after a 60 s stall
-`PlayerController.checkSlowSwarm` (`slowStallSince`, `SLOW_CARD_AFTER_STALL_MS`). Not compiled.
+## Built 12-18 07:2x (P58, P59, P60), owner to test
+- P58 slow-swarm card only after a 60 s stall: `PlayerController.checkSlowSwarm` (`slowStallSince`, `SLOW_CARD_AFTER_STALL_MS`).
+- P59 only the playing episode downloads until it's all in; block asks clamped to the file; header asleep while the index
+  comes in (and through a resume); `IndexTrace` block trace in the playback log. Details in `TASKS.md` P59. High-risk
+  areas (TorrentEngine/TorrentStream priorities): check the first logs closely ("index:", "trace", "is all in" lines).
+- P60 seek regression (self-test 12-18: 47 s / 34 s, was ~2 s): pump asks ~2 s of download rate ahead, not 8 MB.
 
 ## Latest: Beta 12-12-17-2026 (498ecc2, 12-17 23:5x), fork riptide.10 (b4b2a15, maven cac509c pinned)
 All built, owner to test. Details per task in `TASKS.md` (P55, P56, P57, F3b).

@@ -330,6 +330,7 @@ object TorrentEngine {
                 runCatching {
                     val ss = session.stats()
                     PieceTrace.sweep()?.let { log("TRAFFIC", it) }
+                    IndexTrace.tick() // P59
                     log("HEARTBEAT", "session down=${call(session, "downloadRate")}B/s up=${call(session, "uploadRate")}B/s dhtNodes=${ss.dhtNodes()} torrents=${managed.size}")
                     for ((hash, th) in managedTorrents()) {
                         // A torrent being removed right now answers with no status: skip it
@@ -651,9 +652,10 @@ object TorrentEngine {
 
             TorrentStore.remember(t, fileIndex)
             TorrentStore.setLastFile(hash, fileIndex)
-            // Your downloads keep going; episodes watched earlier only share what's on disk
-            // (T3: they used to finish in the background, downloads nobody chose).
-            val wanted = DownloadPins.files(hash).associateWith { Priority.DEFAULT } + (fileIndex to Priority.TOP_PRIORITY)
+            // P59 (owner 12-18): only the file being played, until all of it is in. Your downloads
+            // of this torrent's other files wait (`afterFileDone` restores them); episodes watched
+            // earlier only share what's on disk (T3).
+            val wanted = streamWanted(hash, fileIndex, ti.files().fileSize(fileIndex))
 
             val th = addOrFind(t, wanted)
             // Take the torrent being watched out of libtorrent's queue: with several other
@@ -675,10 +677,10 @@ object TorrentEngine {
     private var holdRelease: kotlinx.coroutines.Job? = null
 
     /**
-     * While a newly chosen video starts, every other torrent (downloads, finished ones seeding,
+     * While a chosen video downloads, every other torrent (downloads, finished ones seeding,
      * cache sharing) is paused: their peers and requests used connection slots and bandwidth the
-     * new video needed, so switching shows or episodes was slow. They carry on once the video
-     * has a good start (16 MB ahead), or after 30 s at the most, or when the stream closes.
+     * video needed. P59 (owner 12-18): they carry on only once the video's file is all in, or when
+     * the stream closes or another video takes over (was: 16 MB ahead or 30 s).
      */
     private fun holdOthers(s: TorrentStream) {
         heldForStart -= s.infoHash
@@ -694,17 +696,25 @@ object TorrentEngine {
         // Magnets only opened for their file list: stopped while the video starts. They're for
         // looking at, and keep their peers' addresses for when one is played.
         for (h in prefetched.keys) if (h != s.infoHash) prefetchedHandle(h)?.let { runCatching { it.pause() } }
-        if (heldForStart.isEmpty()) return
-        log("STREAM", "Paused ${heldForStart.size} other torrent${if (heldForStart.size == 1) "" else "s"} while ${s.fileName} starts")
+        if (heldForStart.isNotEmpty()) log("STREAM", "Paused ${heldForStart.size} other torrent${if (heldForStart.size == 1) "" else "s"} until ${s.fileName} is all in (P59)")
         holdRelease?.cancel()
         holdRelease = holdScope.launch {
-            val t0 = System.currentTimeMillis()
-            while (System.currentTimeMillis() - t0 < 30_000 && currentStream === s && !s.isReleased) {
-                if (runCatching { s.stats().bufferedAheadBytes }.getOrDefault(0L) >= 16L * 1024 * 1024) break
-                kotlinx.coroutines.delay(500)
+            while (currentStream === s && !s.isReleased) {
+                if (runCatching { s.stats().complete }.getOrDefault(false)) break
+                kotlinx.coroutines.delay(2000)
             }
             // A newer video took over: it holds them now.
             if (currentStream !== s && currentStream?.isReleased == false) return@launch
+            // P59: the file is all in: your downloads of this torrent's other files carry on.
+            if (currentStream === s && !s.isReleased) runCatching {
+                val th = managed[s.infoHash]?.takeIf { it.isValid } ?: return@runCatching
+                val ti = th.torrentFile() ?: return@runCatching
+                val w = backgroundWanted(s.infoHash)
+                if (w.size > 1) {
+                    th.prioritizeFiles(Array(ti.numFiles()) { w[it] ?: Priority.IGNORE })
+                    log("STREAM", "${s.fileName} is all in: ${w.size - 1} other file${if (w.size == 2) "" else "s"} of this torrent download again (P59)")
+                }
+            }
             releaseHeld()
         }
     }
@@ -731,9 +741,12 @@ object TorrentEngine {
         val t = TorrentStore.load(hash) ?: throw IOException("This torrent's file isn't saved on this device")
         files.forEach { TorrentStore.remember(t, it) }
         val wanted = backgroundWanted(hash)
-        files.forEach { wanted.putIfAbsent(it, Priority.DEFAULT) }
+        // P59: while a file of this torrent plays and isn't all in, the download waits (it starts then).
+        val waits = streamingIncomplete(hash)
+        if (!waits) files.forEach { wanted.putIfAbsent(it, Priority.DEFAULT) }
         addOrFind(t, wanted)
-        log("APP", "Downloading ${files.size} file${if (files.size == 1) "" else "s"} of ${hash.take(8)}")
+        log("APP", "Downloading ${files.size} file${if (files.size == 1) "" else "s"} of ${hash.take(8)}" +
+            if (waits) " once the video playing from it is all in (P59)" else "")
         SeedService.start()
     }
 
@@ -878,11 +891,10 @@ object TorrentEngine {
     private fun afterStart(s: TorrentStream) {
         if (Settings.current.prepareAhead == "OFF" || Settings.current.pureStream) return
         holdScope.launch {
-            val t0 = System.currentTimeMillis()
-            // Not while it's starting: it would take bandwidth from the video being opened.
-            while (System.currentTimeMillis() - t0 < 30_000 && currentStream === s && !s.isReleased) {
-                if (runCatching { s.stats().bufferedAheadBytes }.getOrDefault(0L) >= 16L * 1024 * 1024) break
-                kotlinx.coroutines.delay(1000)
+            // P59: not until the video's file is all in: until then nothing else gets bandwidth.
+            while (currentStream === s && !s.isReleased) {
+                if (runCatching { s.stats().complete }.getOrDefault(false)) break
+                kotlinx.coroutines.delay(2000)
             }
             if (currentStream !== s || s.isReleased) return@launch
             runCatching { PrepareAhead.afterStart(s.infoHash, s.fileIndex) }.onFailure { log("APP", "Preparing next episodes failed: $it") }
@@ -962,7 +974,26 @@ object TorrentEngine {
      * (with Keep seeding) the last episode watched from it, so it finishes and
      * seeds. Earlier episodes aren't fetched any further. The file playing keeps top priority.
      */
+    /**
+     * P59: what a torrent wants when [fileIndex] of it starts playing: that file alone while it isn't
+     * all in (nothing for its other episodes, your downloads included), else the usual background set.
+     */
+    private fun streamWanted(hash: String, fileIndex: Int, size: Long): Map<Int, Priority> {
+        val done = runCatching { managed[hash]?.takeIf { it.isValid }?.fileProgress()?.getOrNull(fileIndex) == size }.getOrDefault(false)
+        return if (done) DownloadPins.files(hash).associateWith { Priority.DEFAULT } + (fileIndex to Priority.TOP_PRIORITY)
+        else mapOf(fileIndex to Priority.TOP_PRIORITY)
+    }
+
+    /** P59: the file being played isn't all in yet: everything else waits. */
+    private fun streamingIncomplete(hash: String? = null): Boolean {
+        val s = currentStream ?: return false
+        if (s.isReleased || (hash != null && s.infoHash != hash)) return false
+        return !runCatching { s.stats().complete }.getOrDefault(false)
+    }
+
     private fun backgroundWanted(hash: String): MutableMap<Int, Priority> {
+        // P59: the torrent being played, its file not all in yet: that file only.
+        if (streamingIncomplete(hash)) currentStream?.let { return mutableMapOf(it.fileIndex to Priority.TOP_PRIORITY) }
         val m = DownloadPins.files(hash).associateWith { Priority.DEFAULT }.toMutableMap()
         val s = Settings.current
         if (s.keepSeeding && !s.pureStream) TorrentStore.lastFile(hash)?.let { m.putIfAbsent(it, Priority.DEFAULT) }
@@ -1321,6 +1352,7 @@ object TorrentEngine {
         try { awaitPieceLoop(handle, piece, isClosed, since, ready, fromBlock) { now -> if (verbose && now - reported >= 3000) { reported = now; true } else false } }
         finally {
             val took = System.currentTimeMillis() - since
+            runCatching { IndexTrace.readWait(handle.infoHash().toHex(), piece, took) } // P59
             if (took >= 1000) debug("STREAM") { "piece $piece wait over after ${took}ms (have=${runCatching { handle.havePiece(piece) }.getOrDefault(false)})" }
         }
     }
@@ -1373,8 +1405,15 @@ object TorrentEngine {
     /** Recent asks (piece + block → when): two readers taking turns (TV converter) beat a one-entry memory (owner log 12-09 09:46). */
     private val recentBlockAsks = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
-    internal fun requestBlocks(handle: TorrentHandle, piece: Int, fromBlock: Int, count: Int = SPAN_BLOCKS, peers: Int = SPAN_PEERS) {
+    internal fun requestBlocks(handle: TorrentHandle, piece: Int, fromBlock: Int, wantCount: Int = SPAN_BLOCKS, peers: Int = SPAN_PEERS) {
         if (!blockRequests || !Settings.current.blockRequests) return
+        // P59: never past the end of the file being played (the rest is other episodes).
+        var count = wantCount
+        currentStream?.takeIf { it.handleIs(handle) }?.let { s ->
+            count = minOf(count, s.blocksInFile(piece, fromBlock))
+            if (count <= 0) return
+            if (verbose) IndexTrace.asked(s.infoHash, piece, fromBlock, count) // P59
+        }
         // Reading a piece early means many short waits on it (one per small read): ask once a
         // second at most, not on every read. Asking on every read flooded peers with the same
         // 16 blocks (one was "asked" 5,600 times) and slowed everything else, the seek index too.

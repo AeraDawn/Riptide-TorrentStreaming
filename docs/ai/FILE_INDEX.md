@@ -24,7 +24,7 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 106 `shared/NameParser.kt` — Pulls title / year / season / episode out of scene-style release names, e.g.
 - 146 `shared/PeerMemory.kt` — Remembers which peers sent each torrent's data fastest, so the next time anything from that
 - 222 `shared/PictureLooks.kt` — R1: colour looks for the Android player. A look is a preset (one colour matrix, so one GPU pass)
-- 169 `shared/PieceTrace.kt` — Verbose-log summary of block traffic. libtorrent sends an alert for every 16 KB block
+- 170 `shared/PieceTrace.kt` — Verbose-log summary of block traffic. libtorrent sends an alert for every 16 KB block
 - 143 `shared/PlayLog.kt` — H2: every sitting with a video — when it started and ended, and from where to where in the
 - 57 `shared/PrepareAhead.kt` — Prepare episodes ahead (Settings → Streaming; off by default): while an episode plays, the
 - 59 `shared/Previews.kt` — Shows and films opened from the catalogue (search) that aren't in the library: their page
@@ -41,9 +41,9 @@ Paths drop the `src/main/{kotlin,java}/io/github/aeradawn/riptide/` part.
 - 50 `shared/SubtitleFonts.kt` — S9: fonts you imported for subtitles (.ttf/.otf/.ttc), kept in the app's data folder like
 - 77 `shared/SubtitlePicks.kt` — The subtitle track you picked for each video ("hash:fileIndex"), so it comes back after the
 - 68 `shared/TestHooks.kt` — What the beta's self-test (Settings → Advanced, beta builds only) uses to drive and watch the
-- 1978 `shared/TorrentEngine.kt` — App-wide wrapper around a single libtorrent session.
+- 2017 `shared/TorrentEngine.kt` — App-wide wrapper around a single libtorrent session.
 - 92 `shared/TorrentStore.kt` — Keeps the original .torrent files (the library is built on them) plus per-torrent seeding
-- 1478 `shared/TorrentStream.kt` — One file inside a torrent, exposed as a byte range that can be read while it downloads.
+- 1572 `shared/TorrentStream.kt` — One file inside a torrent, exposed as a byte range that can be read while it downloads.
 - 143 `shared/TorrentSubFiles.kt` — Subtitle and font files that come with a torrent, next to its videos: which belong to a
 - 152 `shared/Transfers.kt` — Live view of every torrent the app is downloading or seeding (Settings → Transfers). 
 - 166 `shared/UpdateCheck.kt` — Finds newer builds on the project's GitHub releases (each push makes one, tagged build-N) and

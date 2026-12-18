@@ -25,5 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Waiting for "build": P58 (slow-swarm card only after a 60 s stall). Then the owner's logs from Beta 12-12-17-2026 and
+Built 12-18: P58 (slow-swarm card after a 60 s stall), P59 (playing episode only, index first, block trace), P60 (seek regression: ask-ahead by rate). Then the owner's logs from Beta 12-12-17-2026 and
 the P58 start-up lead (TCP racing on a fresh add); see "Next group" in `CURRENT_TASK.md`.

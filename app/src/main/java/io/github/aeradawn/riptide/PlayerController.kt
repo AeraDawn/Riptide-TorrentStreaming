@@ -1369,8 +1369,13 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
 
     private fun resetSlowSwarm() {
         slowNotice = null; bufferingFirst = null; slowChoice = SlowChoice.NONE
-        slowMeter.clear(); stallHoldSince = 0L; stallSince = 0L
+        slowMeter.clear(); stallHoldSince = 0L; stallSince = 0L; slowStallSince = 0L
     }
+
+    /** P58: when playback started waiting in the current stall (0 = not stalled). */
+    private var slowStallSince = 0L
+    /** P58: the slow-swarm card shows only after a stall this long. */
+    private val SLOW_CARD_AFTER_STALL_MS = 60_000L
 
     /** Once a second, with fresh [stats]. */
     private fun checkSlowSwarm(s: TorrentStream) {
@@ -1388,9 +1393,18 @@ class PlayerController(private val activity: ComponentActivity, val player: ExoP
             } else bufferingFirst = v
             return
         }
-        if (v == null) { slowNotice = null; stallHoldSince = 0L; return }
+        if (v == null) { slowNotice = null; stallHoldSince = 0L; slowStallSince = 0L; return }
         when (slowChoice) {
             SlowChoice.NONE -> {
+                // P58 (owner 12-18): only after playback has been stuck waiting for 60 s in a row; the
+                // swarm's average alone fired at start-up and after short dips (GoT 4K: at 0:21 of a start).
+                if (slowNotice == null) {
+                    val now = System.currentTimeMillis()
+                    val stuck = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady
+                    if (!stuck) { slowStallSince = 0L; return }
+                    if (slowStallSince == 0L) slowStallSince = now
+                    if (now - slowStallSince < SLOW_CARD_AFTER_STALL_MS) return
+                }
                 if (slowNotice == null) TorrentEngine.note("PLAYER", "Slow swarm: ${s.fileName} needs ${SlowSwarm.speed(v.bitrate)}, the swarm sends ${SlowSwarm.speed(v.rate)}; " +
                     "${v.needAhead / 1048576} MB ahead would play it through (${SlowSwarm.waitText(v.waitSec)}) (P53)")
                 slowNotice = v

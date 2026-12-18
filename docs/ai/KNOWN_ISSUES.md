@@ -6,6 +6,7 @@ lead. Fixed-and-built items live in `TASKS.md` / `TASKS_ARCHIVE.md`; the old lis
 
 | ID | Problem | Evidence | Cause / lead | Status |
 |---|---|---|---|---|
+| P60 | Seeks take 20-47 s in the self-test (was ~2 s) | Self-test 12-18 07:12 | Lead (strong): 8 MB of pump asks queue ahead of urgent blocks at the one sending peer | Fix written 12-18 |
 | P58 | Long start when a torrent is added at play (GoT 4K 22 s) | Log 12-18 05:13 (nRFecJv7pX) | Proven: 0 peers for 9 s, TCP racing connects all time out and uTP waits until 6 s. Lead: MKV index (~17 blocks) read at a trickle for 11.6 s, cause not visible in the log | Open (card part written) |
 | P57 | Part file write fails with "Try again" | Log 12-17 20:11 (x605h7S6M6) | Followed a deleted part file (18:53, "No such file"); EAGAIN cause unknown | Effect fixed in fork riptide.10 (built 12-17); root cause open |
 | P56 | TheIntroDB credits time doesn't fit some files | Arcane S01E04/E05 4K, 12-17 | Proven: TheIntroDB's 38:50 entry says 38:55 (past its end); the 40:42 entry fits | Fallback chain built 12-17, owner to test |

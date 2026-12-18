@@ -2,6 +2,12 @@
 
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
+## 2026-12-18
+- Seeks and starts no longer wait behind 8 MB of queued asks: the ask-ahead follows the download speed (~2 s, 1-8 MB) (P60).
+- Only the playing episode downloads until it's all in; other torrents stay paused till then; block asks stop at the file's end (P59).
+- Header pieces sleep while the seek index comes in, and through a resume; block-by-block trace of header/index/seek reads in the playback log (P59).
+- Slow-swarm card only after playback has been stuck 60 s in a row (P58).
+
 ## 2026-12-17
 - Credits: when TheIntroDB's closest version can't be right, its other version, then the show's usual credits length; else a
   "Couldn't find where the credits start" card 50 s before the end, linking to the show on TheIntroDB (P56).

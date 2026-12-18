@@ -31,6 +31,24 @@ class TorrentStream(
     val length: Long = files.fileSize(fileIndex)
     val file = File(saveDir, files.filePath(fileIndex))
 
+    /**
+     * P59: how many 16 KB blocks from [fromBlock] of [piece] still lie inside this file (0 if none).
+     * Asks never run past its end: in a season pack the rest of the last piece is the next episode
+     * (GoT 4K 12-18: 64 blocks asked for a 17-block index, 47 of them the next episode's).
+     */
+    /** For [IndexTrace]: where the file starts in the torrent, and the piece size. */
+    internal fun traceBase(): Pair<Long, Long> = fileOffset to pieceLength
+
+    /** Whether [h] is this stream's torrent. */
+    internal fun handleIs(h: TorrentHandle): Boolean = h === handle || runCatching { h.infoHash().toHex() == infoHash }.getOrDefault(false)
+
+    internal fun blocksInFile(piece: Int, fromBlock: Int): Int {
+        val at = piece.toLong() * pieceLength + fromBlock.toLong() * BLOCK
+        val end = fileOffset + length
+        if (at >= end || at + BLOCK <= fileOffset) return 0
+        return ((end - at + BLOCK - 1) / BLOCK).toInt().coerceAtLeast(0)
+    }
+
     private val firstPiece = pieceAt(0)
     private val lastPiece = pieceAt(max(0, length - 1))
     private val windowPieces = (Settings.current.readaheadMb * 1024L * 1024 / pieceLength).toInt().coerceIn(2, 128)
@@ -318,12 +336,73 @@ class TorrentStream(
         // Already reading from here (the player reopens at the same place, e.g. after reading
         // a header): keep the deadlines that are set.
         val piece = pieceAt(position)
+        // P59 fix 1: reading the index: the header's pieces sleep until the player comes back.
+        val indexRead = inIndex(position) || position >= length - INDEX_TAIL
+        if (indexRead) sleepHeadForIndex() else afterIndex(position)
+        IndexTrace.start(this, position, indexRead)
         if (windowStart >= 0 && piece in windowStart..windowEnd) { moveWindow(piece); return }
         leaveWindow()
         moveWindow(piece)
         // Opening (or re-reading the header) still needs the file's ends; keep them queued.
-        if (pieceAt(position) <= firstPiece + headPieces) prioritizeHead()
+        // P59: not while resuming: the header comes by exact bytes then, and a deadline on its
+        // piece fetched all 32 MB of it at top urgency ahead of the index and the resume spot.
+        if (pieceAt(position) <= firstPiece + headPieces && !resumeStart) prioritizeHead()
         prioritizeTail()
+    }
+
+    /**
+     * P59 (owner 12-18): a read outside the index. Playing from the start: the header is the first
+     * frames, so its pieces wake at top priority. Resuming (or any read elsewhere): they stay asleep;
+     * the first frames are at the resume spot, and that's what the kick-start fetches first.
+     */
+    private fun afterIndex(position: Long) {
+        if (sleptForIndex.isEmpty()) return
+        if (!resumeStart && pieceAt(position) <= firstPiece + headPieces - 1) { wakeHead(); return }
+        if (resumeStart && pieceAt(position) <= firstPiece + headPieces - 1) return // still reading the header's exact bytes
+        TorrentEngine.debug("STREAM") { "index: in; header pieces stay asleep, the first frames are at ${position / 1048576} MB (P59)" }
+        asleepUntilLift.putAll(sleptForIndex)
+        sleptForIndex.clear()
+    }
+
+    /** P59: header pieces kept asleep through a resume; back as they were when focus lifts or the stream closes. */
+    private val asleepUntilLift = java.util.concurrent.ConcurrentHashMap<Int, org.libtorrent4j.Priority>()
+
+    private fun wakeAfterResume() {
+        if (asleepUntilLift.isEmpty()) return
+        for ((p, pr) in asleepUntilLift) runCatching { if (handle.isValid && !handle.havePiece(p)) handle.piecePriority(p, pr) }
+        asleepUntilLift.clear()
+    }
+
+    /** P59 fix 1: head pieces asleep while the index comes in: piece → its priority before. */
+    private val sleptForIndex = java.util.concurrent.ConcurrentHashMap<Int, org.libtorrent4j.Priority>()
+
+    /**
+     * P59 fix 1 (GoT 4K 12-18): the header's pieces had deadlines from the open, so libtorrent fetched
+     * the whole 32 MB first piece at top urgency while the 17-block index waited behind it in every
+     * peer's queue (11.6 s). While the player reads the index, they sleep (no deadline, priority 0;
+     * exact asks still reach them) and wake when it reads anywhere else.
+     */
+    private fun sleepHeadForIndex() = runCatching {
+        if (complete() || !handle.isValid) return@runCatching
+        val end = min(lastPiece, firstPiece + headPieces - 1)
+        val idx = indexRange?.let { pieceAt(it.first)..pieceAt(it.last) } ?: (pieceAt(max(0, length - INDEX_TAIL))..lastPiece)
+        val slept = mutableListOf<Int>()
+        for (p in firstPiece..end) if (p !in idx && p !in sleptForIndex && !handle.havePiece(p)) {
+            sleptForIndex[p] = handle.piecePriority(p)
+            runCatching { resetDeadline?.invoke(handle, p) }
+            handle.piecePriority(p, org.libtorrent4j.Priority.IGNORE)
+            slept += p
+        }
+        if (slept.isNotEmpty()) TorrentEngine.debug("STREAM") { "index: header pieces ${slept.first()}..${slept.last()} asleep while the index comes in (P59)" }
+    }
+
+    /** P59 fix 1: the player reads past the index: the header's pieces as they were. */
+    private fun wakeHead() {
+        if (sleptForIndex.isEmpty()) return
+        val woke = sleptForIndex.keys.sorted()
+        for ((p, pr) in sleptForIndex) runCatching { if (handle.isValid) handle.piecePriority(p, pr) }
+        sleptForIndex.clear()
+        TorrentEngine.debug("STREAM") { "index: header pieces ${woke.first()}..${woke.last()} awake again (P59)" }
     }
 
     /**
@@ -534,6 +613,7 @@ class TorrentStream(
                 focusApplied = null
                 focusSpots.clear()
                 focused = false
+                wakeHead(); wakeAfterResume() // P59: the header's pieces fill in with the rest
                 TorrentEngine.boostConnections(handle, false)
                 liftedAround = focusAround; liftedAt = System.currentTimeMillis(); stickyFocus = false
                 TorrentEngine.debug("STREAM") { "focus lifted; $fileName downloads in the background again" }
@@ -759,7 +839,13 @@ class TorrentStream(
                         // Stopping at its end, a 4K resume read up to the end of a 32 MB piece just as it
                         // came in, and only then was the next one asked for: 3.9 s stall (owner log
                         // 12-17 08:40). Whole pieces still wake only as P45 says.
-                        val blocks = ((min(length - at, KICK_ASK) + 16 * 1024 - 1) / (16 * 1024)).toInt()
+                        // P60 (owner self-test 12-18): about 2 s of what the torrent is really getting
+                        // (1-8 MB), not a fixed 8 MB. Peers send requests in the order they get them: with
+                        // one peer sending 1 MB/s, 8 MB of asks queued 8 s ahead of the block the player
+                        // waited on (Night 14% jump 22 s, piece 469 13/32 blocks for 7 s while 473..508 came).
+                        val rate = runCatching { handle.status().downloadPayloadRate().toLong() }.getOrDefault(0L)
+                        val ahead = (rate * ASK_AHEAD_MS / 1000).coerceIn(ASK_AHEAD_MIN, KICK_ASK)
+                        val blocks = ((min(length - at, ahead) + 16 * 1024 - 1) / (16 * 1024)).toInt()
                         if (holding && p == seekExactPiece) crossIntoHeld(p, at)
                         // P46: every peer, not the 8 fastest: with the seek piece by exact bytes the only
                         // thing wanted, these asks are all the peers get, and 8 peers' worth fell from
@@ -1180,6 +1266,12 @@ class TorrentStream(
         private const val SEEK_EXACT_AHEAD = 4L * 1024 * 1024
         /** P45: asked for ahead of the first missing byte, every 0.25 s while focused. */
         private const val KICK_ASK = 8L * 1024 * 1024
+        /** P60: the pump asks this long's worth of the torrent's download rate ahead, at least [ASK_AHEAD_MIN]. */
+        private const val ASK_AHEAD_MS = 2000L
+        private const val ASK_AHEAD_MIN = 1L * 1024 * 1024
+        private const val BLOCK = 16L * 1024
+        /** P59: a read this close to the file's end is an index read (MKV Cues, MP4 moov at the end). */
+        private const val INDEX_TAIL = 4L * 1024 * 1024
         /** P46: peers those asks are spread over (all of them, in practice). */
         private const val KICK_PEERS = 64
         /** P45: the pieces after the seek piece wake if nothing more of it came in for this long. */
@@ -1464,6 +1556,8 @@ class TorrentStream(
     }
 
     fun release() {
+        IndexTrace.stop(this, "stream closed")
+        wakeHead(); wakeAfterResume()
         VerboseLog.playbackEnd()
         if ((kickIndex || seekExactPiece >= 0) && handle.isValid) { TorrentEngine.setExactOnly(handle, IntArray(0)); seekExactPiece = -1 }
         if (focused) { released = false; setFocus(false, 0) }

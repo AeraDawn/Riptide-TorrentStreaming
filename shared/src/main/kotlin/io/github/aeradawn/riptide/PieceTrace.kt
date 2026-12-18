@@ -63,6 +63,7 @@ internal object PieceTrace {
         }
         val peer = runCatching { (alert as org.libtorrent4j.alerts.PeerAlert<*>).endpoint().toString().removePrefix("tcp://") }.getOrDefault("?")
         val hash = hashOf(alert) ?: return true
+        IndexTrace.see(hash, piece, block, type, peer) // P59
         val p = pieces.getOrPut("$hash:$piece") { Piece(System.currentTimeMillis()) }
         synchronized(p) {
             p.touched = System.currentTimeMillis()
