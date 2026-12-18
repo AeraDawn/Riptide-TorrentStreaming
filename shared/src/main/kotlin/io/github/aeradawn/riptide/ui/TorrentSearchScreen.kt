@@ -8,6 +8,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.QuestionMark
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -216,7 +217,7 @@ fun TorrentSearchScreen(initialQuery: String, onBack: () -> Unit, onOpenSettings
                 Spacer(Modifier.width(12.dp))
                 Text("Find torrents", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 // Owner (12-17): "?" opens the health grade legend.
-                CircleIconButton(androidx.compose.material.icons.Icons.Rounded.QuestionMark, "What the health grades mean", onClick = { showLegend = true })
+                CircleIconButton(Icons.Rounded.QuestionMark, "What the health grades mean", onClick = { showLegend = true })
                 Spacer(Modifier.width(8.dp))
                 CircleIconButton(Icons.Rounded.Settings, "Search settings", onClick = onOpenSettings)
             }
