@@ -26,4 +26,4 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 
 ## Now
 Built 12-18 09:1x: P61 (8 MB asks while starting), P62 (seek kick-start race, P50 cross waits for 1 MB readable), trace skips blocks already here. Owner to self-test twice; see "Built 12-18 09:1x" in `CURRENT_TASK.md`.
-Then the P58 start-up lead (TCP racing on a fresh add).
+Next job: H7 (Drive sync carries favourites, watch history + resume points, show prefs, subtitle picks, pins, library view; see `TASKS.md` H7). Then the P58 start-up lead (TCP racing on a fresh add).

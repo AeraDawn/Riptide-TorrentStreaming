@@ -19,6 +19,9 @@ Logs used: Beta 4 1JuTsAU9bC, Beta 9 tf2H6bGfKu, now gFcevgkMMe (api.pastes.dev)
   areas (TorrentEngine/TorrentStream priorities): check the first logs closely ("index:", "trace", "is all in" lines).
 - P60 seek regression (self-test 12-18: 47 s / 34 s, was ~2 s): pump asks ~2 s of download rate ahead, not 8 MB.
 
+## Next: H7 Drive sync of everything personal (owner 12-18)
+Plan and file list in `TASKS.md` H7. Start: `sync/SyncManager.kt` (`run`, Drive branch), `app/sync/Drive.kt`, `WatchHistory.kt`, `Favorites.kt`, `ShowPrefs.kt`, `SubtitlePicks.kt`, `DownloadPins.kt`.
+
 ## Latest: Beta 12-12-17-2026 (498ecc2, 12-17 23:5x), fork riptide.10 (b4b2a15, maven cac509c pinned)
 All built, owner to test. Details per task in `TASKS.md` (P55, P56, P57, F3b).
 - P56 credits chain + "Couldn't find where the credits start" card; P55 resume inside credits; P57 fork "Try again" fix.
