@@ -35,3 +35,10 @@ Lasting decisions. Add new ones at the end: date, decision, why.
 - **W-2 One commit per build**, not per file.
 - **W-3 `FILE_INDEX.md` is generated** by `scripts/file-index.sh`; use it instead of exploring.
 - **W-4 Unbuilt code is committed on Riptide-Beta but not pushed** until "build" (a push is a build). If a session must end first, save it as a patch in `docs/ai/wip/`.
+- **W-5 Docs-only pushes use `[skip ci]`** (2026-12-18): every push to Riptide-Beta otherwise makes a beta.
+
+## From the owner (2026-12-17/18)
+- **O-9 Windows is on hold for betas.** Beta CI builds Android only; Windows only when asked (manual run).
+- **O-10 No guessed credits time.** When TheIntroDB has nothing that fits, say so and link to submit it
+  (no fixed "2 minutes before the end").
+- **O-11 Slow-swarm card only after a 60 s stall**, not from the swarm's average alone.

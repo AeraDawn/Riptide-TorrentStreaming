@@ -1,30 +1,22 @@
 # Known issues
 
-Reported problems and what's known about each. IDs match `TASKS.md`. "Cause" is proven only when
-it says so; otherwise it's the best lead. Mark fixed only after the owner confirms on a build.
+Open problems only. IDs match `TASKS.md`. "Cause" is proven only when it says so; otherwise it's the best
+lead. Fixed-and-built items live in `TASKS.md` / `TASKS_ARCHIVE.md`; the old list is in
+`archive/known-issues-2026-12-09.md`.
 
 | ID | Problem | Evidence | Cause / lead | Status |
 |---|---|---|---|---|
-| A1 | Anime episodes 480, 720, 1080… never playable (greyed out) | Owner report, One Piece screenshot (480 greyed) | Proven: `NameParser` rejected 360–2160 as episode numbers | Fixed in beta-73, owner to test |
-| A2 | Anime resume button shows S/E | Owner report | Proven: `v.label` instead of `EpisodeGuide.label` | Fixed in beta-73, owner to test |
-| A3 | Episode names/pictures missing until re-match | GoT screenshot (file names, one backdrop) | Proven: only written at match/add; a failed listing fetch is silent | Fixed in beta-73, owner to test |
-| A4 | Long anime: one picture repeated for every episode | One Piece screenshot | Proven: metahub's stock picture for episodes it lacks | Kitsu pictures built; Kitsu had 53 for One Piece and was unreachable: TVmaze added (built, test) |
-| W1 | Windows layout previews broken | Owner report | Home preview overflowed its wide canvas; player unknown | Home fix in patch; player needs screenshot |
-| W2 | Cloudflare check fails on Windows | Owner report | Check window kept DevTools attached to the page; Turnstile fails | Fix in patch |
-| P1 | Stutter on fully downloaded episodes | Logs; 2026-12-06 self-test log (pastes.dev kwTIx41NnO) | PR #3 confirmed: Wi-Fi-only pause/resume behaves (the 20 s pause at 18:08:54 was the owner leaving Wi-Fi). Stutter cause not found yet | Needs a stutter log |
-| P2 | 4K stutter | Owner report | — | Needs log |
-| P3 | Frame-rate problems | Log promised | — | Waiting on owner |
-| P4 | SIGABRT when returning to the app during playback | Partial native trace | — | Waiting on a log (Diagnostics → Upload log, or the crash text) |
-| P6 | GoT S01E03 up-next prompt too early after time in background | Owner report | Lead: `Credits.startMs` (earliest TheIntroDB segment, accepts > half duration) with a stale duration | Open |
-| P7 | Casting skips an episode | Owner report | Lead: next episode started twice (credits + end) | Open |
-| P8 | Private trackers: 0 peers on well-seeded torrents | Owner report | Re-announce exists; PR #3 resume guard is a new suspect | Open |
-| P9 | Play buttons misaligned with the row below | Screenshot | Proven from screenshot: play button wider than its column | Open |
+| P58 | Long start when a torrent is added at play (GoT 4K 22 s) | Log 12-18 05:13 (nRFecJv7pX) | Proven: 0 peers for 9 s, TCP racing connects all time out and uTP waits until 6 s. Lead: MKV index (~17 blocks) read at a trickle for 11.6 s, cause not visible in the log | Open (card part written) |
+| P57 | Part file write fails with "Try again" | Log 12-17 20:11 (x605h7S6M6) | Followed a deleted part file (18:53, "No such file"); EAGAIN cause unknown | Effect fixed in fork riptide.10 (built 12-17); root cause open |
+| P56 | TheIntroDB credits time doesn't fit some files | Arcane S01E04/E05 4K, 12-17 | Proven: TheIntroDB's 38:50 entry says 38:55 (past its end); the 40:42 entry fits | Fallback chain built 12-17, owner to test |
+| P54 | MKV index focus lifted after ~1 s and needed again | Logs 12-17 | Lead: `kickCovered`/`readyAhead` at the file's last piece | `stickyFocus` built 12-17; cause not pinned |
+| P1 | Stutter on fully downloaded episodes | Logs; 2026-12-06 self-test | Not found | Needs a stutter log (P49 smoothness lines help) |
+| P3 | Frame-rate problems | — | — | Waiting on a log |
+| P4 | SIGABRT when returning to the app during playback | Partial native trace | — | Waiting on a log |
+| P8 | Private trackers: 0 peers on well-seeded torrents | Owner report | Re-announce exists; resume guard suspected | Open |
+| P9 | Play buttons misaligned with the row below | Screenshot | Proven: play button wider than its column | Open |
 | P11 | Wave seek bar draws the bar behind the wave | Owner report | — | Open |
-| S1 | Subtitle choice lost after app switch / player exit | Owner report | Lead: track override lost on every media reload; nothing saved per video | Open |
-| T3 | Content queued for download nobody chose; over-limit not deleted | Screenshot | Proven: watched episodes kept downloading; pinned torrents' cache never cleared | Fixed (unbuilt) |
 | U7 | Dropdown opens on the wrong side | Screenshot | — | Open |
-| U9 | Tomatometer / Metacritic misaligned with OMDb key | Screenshot | — | Open |
-| C1 | Cast fails "TV didn't respond" or needs a restart | Self-test log 2026-12-09 (Charade, 02:49:54); owner's own use | Proven: the previous cast's 60 s connect timer fired on the next cast (exactly 60 s after the first began) | Fix built 2026-12-09, owner to test |
-| A7 | Lone anime episode file added as a film ("One Piece!" 1999) | Screenshot 2026-12-09 | Proven: one-file torrents counted as shows only with a season number | Fix built 2026-12-09, owner to test |
+| W1 | Windows player layout preview broken | Owner report | Needs a screenshot | Windows on hold (beta builds Android only since 12-17) |
 
 When investigating: note steps, platform/version, the log link, and the proven cause before fixing.

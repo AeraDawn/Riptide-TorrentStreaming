@@ -25,6 +25,5 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Beta 12-12-17-2026 is out (P55, P56, P57 + fork riptide.10, F3b; see `CURRENT_TASK.md`). Read the owner's logs from it.
-Open: W2 Windows parity, W3/R7 Linux + mpv, R8 server + web UI (research), P53 on desktop, "Find a smaller version",
-part file EAGAIN root cause.
+Waiting for "build": P58 (slow-swarm card only after a 60 s stall). Then the owner's logs from Beta 12-12-17-2026 and
+the P58 start-up lead (TCP racing on a fresh add); see "Next group" in `CURRENT_TASK.md`.

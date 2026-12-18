@@ -29,7 +29,7 @@ Do not treat resolution tokens as disposable until their roles in release parsin
 ## Findings (2026-12-04/08)
 - `NameParser` anime numbering refused 360/480/576/720/1080/1440/2160 as episode numbers, so
   "One Piece - 480" files became extras and episode 480 stayed greyed out. A resolution always carries
-  its "p", which the patterns already exclude, so the refusal was dropped (wip patch) + reparse v3.
+  its "p", which the patterns already exclude, so the refusal was dropped (built 12-08) + reparse v3.
 - Episode names/pictures are written to the DB only in `Library.fetchEpisodes` (match/add time, inside
   `runCatching`). One Piece's Cinemeta listing is ≈1.3 MB and timed out at the 20 s read limit, so long
   anime never got names/pictures. The show page only loaded `EpisodeGuide` when "missing episodes" or

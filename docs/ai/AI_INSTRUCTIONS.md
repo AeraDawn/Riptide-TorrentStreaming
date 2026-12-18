@@ -20,7 +20,8 @@ Do not re-explore what these files already say. If a doc is wrong, fix the doc i
 - **Never build, commit or push until the owner says "build".** Before building, ask if they're
   ready or have more. Batch everything into one build.
 - Pushing to `Riptide-Beta` runs `.github/workflows/beta.yml` and publishes "Riptide Beta N-MM-DD-YYYY".
-  Push, then stop or check CI once. Don't poll CI in a loop.
+  Push, then stop or check CI once. Don't poll CI in a loop. Beta builds are Android only (Windows on hold
+  since 2026-12-17; manual "Build beta" run with "Also build Windows"). A docs-only push uses `[skip ci]`.
 - One commit per build (or a few, by area). Not one commit per file or per doc tweak.
 - Never commit .torrent files, passkeys, keys or secrets. Keystore + password are GitHub secrets; never print them.
 - No client spoofing. Tests stay out of main builds.
@@ -34,7 +35,8 @@ Do not re-explore what these files already say. If a doc is wrong, fix the doc i
 ## Code rules
 - `shared/` = common logic + UI for both apps. `app/` = Android only. `desktop/` = Windows only
   (separate Gradle project). Package everywhere: `io.github.aeradawn.riptide`.
-- Player, player controls, DB and casting code is duplicated in `app/` and `desktop/`: fix both.
+- Player, player controls, DB and casting code is duplicated in `app/` and `desktop/`. Windows is on hold:
+  fix Android, note the Windows gap in `TASKS.md` W2 unless the owner asks for both.
 - High risk, change narrowly: `TorrentEngine.kt`, `TorrentStream.kt`, storage cleanup, resume data,
   private-tracker behaviour. Startup is ~4 s for well-seeded torrents (exact-range index fetch +
   custom block requests); keep it that way.
@@ -45,8 +47,10 @@ Do not re-explore what these files already say. If a doc is wrong, fix the doc i
 ## Custom libtorrent4j
 Repo `AeraDawn/Libtorrent4j-block-request` adds `requestBlocks` / `requestRange` JNI calls
 (`patch/riptide_jni.cpp`, `patch/RiptideExtra.java`). A push to its main publishes `VERSION`
-(now `2.1.0-39-riptide.8`: `requestBlocks`, `requestRange`, `requestSpan`, `requestSpanFast` (.8), `raceTcp` (both ways since .7), `setExactOnly`;
-the one libtorrent source change is `patch/libtorrent-exact-only.patch`) to its `maven` branch. Riptide pins that branch by commit in
+(now `2.1.0-39-riptide.10`: `requestBlocks`, `requestRange`, `requestSpan`, `requestSpanFast` (.8, silent-peer re-ask .9),
+`raceTcp` (both ways since .7, `-1` = racing over .9), `setExactOnly`, `forgetPieces`, `punchHole` (.9)). libtorrent source changes:
+`patch/libtorrent-exact-only.patch` and `patch/libtorrent-try-again.patch` (.10: "Try again" disk errors don't stop the torrent).
+It goes to the fork's `maven` branch (build ~20 min). Riptide pins that branch by commit in
 `settings.gradle.kts` and `desktop/settings.gradle.kts`; the version is in `app/` and `desktop/build.gradle.kts`.
 To bump: change native code → bump VERSION → push → update the pin + version in Riptide.
 
@@ -61,6 +65,7 @@ To bump: change native code → bump VERSION → push → update the pin + versi
 - Add a line to `CHANGELOG_DEV.md` when it ships in a build.
 - Run `scripts/file-index.sh` if files were added, moved or split.
 - Keep doc edits short: paths, symbols, findings. No long code excerpts.
+- Old handoff notes, changelog entries and closed issues go to `docs/ai/archive/` (not deleted).
 
 ## Saving tokens (agreed approach)
 - Warn the owner when it's time for a new chat and give the prompt in `NEXT_CHAT.md` (rules there).

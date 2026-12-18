@@ -9,7 +9,7 @@
 
 ## Current workflow behavior
 - `beta.yml` calls the reusable `build-app.yml`; beta changes are compared against the last successful beta run.
-- Android and Windows package jobs are independently selected from changed paths; shared source triggers both.
+- Beta builds make the Android APK only (owner 2026-12-17); Windows builds on a manual "Build beta" run with "Also build Windows". Stable builds both.
 - A quick, no-Gradle check runs on every beta push.
 - The Gradle test/lint job is skipped for docs-only changes and runs `scripts/check.sh --ci` for source/build/workflow changes.
 - `check.yml` uses the PR base/head diff (or push before/after diff) to run quick checks for all changes, changed-code checks only when relevant, and Android compilation when app/shared sources change.

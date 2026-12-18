@@ -16,10 +16,11 @@
 
 ## CI change selection
 - Beta builds compare changes with the last successful beta build, so failed/cancelled build changes are not accidentally skipped.
-- Android APK and Windows packages are built independently when their platform paths change; shared source affects both.
+- Beta builds make the Android APK only (owner 2026-12-17). Windows builds only on a manual "Build beta" run with
+  "Also build Windows" ticked. Stable builds on `main` build both.
 - The beta workflow always runs the quick check. It starts the Gradle check job only for app, desktop, shared, scripts, Gradle/configuration, version, or workflow changes.
 - Pull requests and non-release branches run quick checks for every change. Changed-code checks are selected by path; Android compile is added for app/shared changes.
-- Documentation-only changes should therefore avoid Gradle setup and platform builds while still receiving repository/static validation.
+- Every push to Riptide-Beta starts "Build beta"; for a docs-only push put `[skip ci]` in the commit message.
 - Stable builds on `main` continue to build both platforms and run full checks.
 
 ## Typical Gradle task discovery
@@ -39,7 +40,10 @@ Use the wrapper and inspect available tasks before choosing a build:
 - Maven Central, Google Maven and the Gradle plugin portal are blocked from the AI workspace, so
   `./gradlew` can't resolve dependencies there. Code is compiled and tested by CI after a push.
 - `scripts/check.sh --quick` (no Gradle) works locally; run it before every commit.
-- Web pages (Cinemeta etc.) are reachable through the fetch tool, not from the shell.
+- Web pages and APIs (Cinemeta, TheIntroDB, pastes.dev logs) are reachable through the fetch tool; pastes.dev also
+  from the shell with curl. `gh` works for CI runs and releases.
+- Fork builds take ~20 min (native libtorrent for 4 Android ABIs, Linux, Windows); push the fork first, wait for its
+  maven publish, then pin it in Riptide.
 
 ## Environment notes
 - Windows builds may require a Windows runner or compatible environment.
