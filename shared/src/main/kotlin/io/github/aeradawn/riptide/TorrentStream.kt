@@ -39,6 +39,9 @@ class TorrentStream(
     /** For [IndexTrace]: where the file starts in the torrent, and the piece size. */
     internal fun traceBase(): Pair<Long, Long> = fileOffset to pieceLength
 
+    /** P59 trace: bytes already readable in order from [pos], up to [cap] (blocks here aren't traced). */
+    internal fun traceReady(pos: Long, cap: Long): Long = runCatching { readyAhead(pos, cap) }.getOrDefault(0L)
+
     /** Whether [h] is this stream's torrent. */
     internal fun handleIs(h: TorrentHandle): Boolean = h === handle || runCatching { h.infoHash().toHex() == infoHash }.getOrDefault(false)
 
@@ -456,8 +459,13 @@ class TorrentStream(
         // P29: however far off the estimate is (GoT, 32 MB pieces: 160 MB, owner log 12-09 12:12).
         val readerHere = lastSeekAt >= jumpAskedAt
         val around = if (readerHere) pieceAt(playPosition) else start
-        if (focused && focusAround == around) return
-        if (!nearbyReady(around)) { setFocus(false, around); setFocus(true, around) }
+        // P62: checked under the focus lock. This runs on its own thread: the player's read set focus
+        // on the seek piece just after the check, then this lifted it and ran the kick-start again
+        // (Beta 9 self-test 12-18, 50% jump: "lifted and needed again at once" 3 ms after it was set).
+        synchronized(focusLock) {
+            if (focused && focusAround == around) return
+            if (!nearbyReady(around)) { setFocus(false, around); setFocus(true, around) }
+        }
     }
 
     private fun moveWindow(start: Int) {
@@ -786,6 +794,8 @@ class TorrentStream(
     /** The next [KICK_AHEAD] bytes (or up to the end of the file) are all readable. */
     private fun kickCovered(pos: Long): Boolean = runCatching { readyAhead(pos) >= min(length, pos + kickAhead) - pos }.getOrDefault(true)
 
+    /** P61: false until the first kick-start after opening is in (the pump asks [KICK_ASK] until then). */
+    @Volatile private var startedUp = false
     @Volatile private var kickCheckedAt = 0L
     @Volatile private var lastPump = 0L
 
@@ -821,7 +831,11 @@ class TorrentStream(
                     val covered = kickCovered(focusPos) && (!stickyFocus || handle.havePiece(focusAround))
                     (!waiting && !kickIndex && covered) || (!waiting && handle.status().isFinished) || now - since > 90_000
                 }.getOrDefault(true)
-                if (done) { setFocus(false, focusAround); break }
+                if (done) {
+                    // P61: the first run-ahead after opening is in: from here on the pump asks by rate.
+                    if (!kickIndex && !resumeStart) startedUp = true
+                    setFocus(false, focusAround); break
+                }
                 // Keep asking for the first missing block ahead, so the 16 MB fills in order
                 // from the fastest peers, not in whatever order libtorrent picks inside a piece.
                 // P45: every 0.25 s and up to 8 MB ahead for the whole kick-start, so the run-ahead fills
@@ -843,10 +857,14 @@ class TorrentStream(
                         // (1-8 MB), not a fixed 8 MB. Peers send requests in the order they get them: with
                         // one peer sending 1 MB/s, 8 MB of asks queued 8 s ahead of the block the player
                         // waited on (Night 14% jump 22 s, piece 469 13/32 blocks for 7 s while 473..508 came).
+                        // P61: the full 8 MB while starting: the rate is ~0 then, so 2 s of it was the 1 MB floor
+                        // and open→playing went from 2.0 s (Beta 4) to 6.3 s (Night, self-test 12-18).
                         val rate = runCatching { handle.status().downloadPayloadRate().toLong() }.getOrDefault(0L)
-                        val ahead = (rate * ASK_AHEAD_MS / 1000).coerceIn(ASK_AHEAD_MIN, KICK_ASK)
+                        val ahead = if (!startedUp) KICK_ASK else (rate * ASK_AHEAD_MS / 1000).coerceIn(ASK_AHEAD_MIN, KICK_ASK)
                         val blocks = ((min(length - at, ahead) + 16 * 1024 - 1) / (16 * 1024)).toInt()
-                        if (holding && p == seekExactPiece) crossIntoHeld(p, at)
+                        // P62: not while the player still waits on the seek piece: with 0.5 MB pieces "0 MB left"
+                        // was true at once and the next piece went to TOP 0.2 s in (Beta 9 self-test 12-18).
+                        if (holding && p == seekExactPiece && at - focusPos >= ASK_AHEAD_MIN) crossIntoHeld(p, at)
                         // P46: every peer, not the 8 fastest: with the seek piece by exact bytes the only
                         // thing wanted, these asks are all the peers get, and 8 peers' worth fell from
                         // 13 MB/s to 0.6 MB/s while playback stalled 10 s after skipping the intro (owner

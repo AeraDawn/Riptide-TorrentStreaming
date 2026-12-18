@@ -3,6 +3,7 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-18
+- Start-up back to full 8 MB asks until the first run-ahead is in (P61); seek kick-start no longer runs twice, next piece not asked before the seek piece reads (P62); trace skips blocks already here.
 - Docs: self-test bisect (Beta 4 / Beta 9 / Beta 2-12-18): P60 confirmed for seeks; new P61 (start-up slower since P60) and P62 (seeks slower since the Beta 9 batch), not yet fixed.
 - Seeks and starts no longer wait behind 8 MB of queued asks: the ask-ahead follows the download speed (~2 s, 1-8 MB) (P60).
 - Only the playing episode downloads until it's all in; other torrents stay paused till then; block asks stop at the file's end (P59).

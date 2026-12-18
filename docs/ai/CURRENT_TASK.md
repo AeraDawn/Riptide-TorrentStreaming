@@ -2,12 +2,15 @@
 
 Updated 2026-12-18 08:4x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 
-## Next: P61 + P62 (start-up / seek regression), from 12-18 self-test bisect
-Night open→playing: Beta 4 2.0 s, Beta 9 3.4 s, now 6.3 s. Seeks: Beta 4 6.0/4.0 s, Beta 9 and now ~7/6.5 s.
-- P61 (bigger): P60's ask-ahead starts at 1 MB because the rate is ~0 at start. Keep 8 MB while starting.
-- P62: P54 re-runs the seek kick-start; P50 wakes the next piece at TOP before the seek piece is in.
-Details in `TASKS.md`. Logs: Beta 4 1JuTsAU9bC, Beta 9 tf2H6bGfKu, now gFcevgkMMe (api.pastes.dev).
-Also: `IndexTrace` counts blocks the torrent already has ("0/128 never asked"); skip them.
+## Built 12-18 09:1x: P61 + P62 + trace fix, owner to test
+All in `TorrentStream.kt` (+ `IndexTrace.start`). Never compiled; CI checks it.
+- P61: `startedUp` flag; pump asks `KICK_ASK` (8 MB) until the first kick-start is in, then by rate (P60).
+- P62: `expect()` check + focus toggle under `focusLock` (race made the double kick-start); P50 `crossIntoHeld`
+  only once >= 1 MB is readable from the play position.
+- `IndexTrace.start` traces from the first missing byte (`TorrentStream.traceReady`); all here → one line.
+Owner to test: self-test twice; Night open→playing should be back near 2-3 s, seeks near Beta 4 (6.0/4.0 s); the
+50% jump log should have no "lifted and needed again at once" and no "P50" line before the seek piece reads.
+Logs used: Beta 4 1JuTsAU9bC, Beta 9 tf2H6bGfKu, now gFcevgkMMe (api.pastes.dev).
 
 ## Built 12-18 07:2x (P58, P59, P60), P60 confirmed
 - P58 slow-swarm card only after a 60 s stall: `PlayerController.checkSlowSwarm` (`slowStallSince`, `SLOW_CARD_AFTER_STALL_MS`).

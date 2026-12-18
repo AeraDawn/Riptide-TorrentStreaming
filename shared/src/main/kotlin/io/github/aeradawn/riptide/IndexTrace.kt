@@ -60,12 +60,19 @@ internal object IndexTrace {
             position < 2L * 1024 * 1024 -> "header"
             else -> "seek"
         }
+        // Blocks already here aren't traced (a header already in showed "0/128 in, 128 never asked").
+        val from = position + s.traceReady(position, to - position)
         synchronized(lock) {
             trace?.let { finish(it, "another read started") }
-            val t = Trace(s, label, s.infoHash.lowercase(), (offset + position) / BLOCK, (offset + to - 1) / BLOCK, pieceLength)
+            if (from >= to) {
+                trace = null
+                TorrentEngine.debug("STREAM") { "trace $label: all ${(to - position) / 1024} KB from ${position / 1024} KB already here (P59)" }
+                return
+            }
+            val t = Trace(s, label, s.infoHash.lowercase(), (offset + from) / BLOCK, (offset + to - 1) / BLOCK, pieceLength)
             trace = t
             TorrentEngine.debug("STREAM") {
-                "trace $label: ${t.last - t.first + 1} blocks from ${position / 1024} KB (${(to - position) / 1024} KB), " +
+                "trace $label: ${t.last - t.first + 1} blocks from ${from / 1024} KB (${(to - from) / 1024} KB), " +
                     "pieces ${(t.first * BLOCK / pieceLength)}..${(t.last * BLOCK / pieceLength)} (P59)"
             }
         }
