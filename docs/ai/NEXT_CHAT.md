@@ -28,5 +28,7 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Built 12-18 09:1x: P61 (8 MB asks while starting), P62 (seek kick-start race, P50 cross waits for 1 MB readable), trace skips blocks already here. Owner to self-test twice; see "Built 12-18 09:1x" in `CURRENT_TASK.md`.
-H7 Drive extras sync written, waiting for "build" (`docs/ai/wip/h7-drive-extras.patch`; if the working tree is fresh, `git apply` it). Then the P58 start-up lead (TCP racing on a fresh add).
+Built 12-18 12:4x (a58e0c1): P63 seek focus at the player's piece, P64 pump 8 MB unless slow swarm, P65 seek hold only for big pieces, H7 Drive extras sync.
+Owner to self-test twice: add each log to `selftest-metrics.csv`; peak_MBps_30s should be back near 10+ and open_ready_s near Beta 4. Test H7 on two devices.
+Then: TCP racing on every fresh add (P58 lead; fork) under the fast-path rule.
+
