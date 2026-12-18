@@ -25,5 +25,6 @@ Now: see "Now" in docs/ai/NEXT_CHAT.md.
 ```
 
 ## Now
-Built 12-18: P58 (slow-swarm card after a 60 s stall), P59 (playing episode only, index first, block trace), P60 (seek regression: ask-ahead by rate). Then the owner's logs from Beta 12-12-17-2026 and
-the P58 start-up lead (TCP racing on a fresh add); see "Next group" in `CURRENT_TASK.md`.
+Built 12-18: P58 (slow-swarm card after a 60 s stall), P59 (playing episode only, index first, block trace), P60 (seek regression: ask-ahead by rate). P60 confirmed, but the self-test bisect (Beta 4 / Beta 9 / now) found a start-up
+regression (P61, from P60) and a seek one (P62, from the Beta 9 batch). Do P61 + P62 first; see "Next" in `CURRENT_TASK.md`.
+Then the P58 start-up lead (TCP racing on a fresh add).

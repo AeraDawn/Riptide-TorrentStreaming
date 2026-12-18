@@ -3,6 +3,7 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-18
+- Docs: self-test bisect (Beta 4 / Beta 9 / Beta 2-12-18): P60 confirmed for seeks; new P61 (start-up slower since P60) and P62 (seeks slower since the Beta 9 batch), not yet fixed.
 - Seeks and starts no longer wait behind 8 MB of queued asks: the ask-ahead follows the download speed (~2 s, 1-8 MB) (P60).
 - Only the playing episode downloads until it's all in; other torrents stay paused till then; block asks stop at the file's end (P59).
 - Header pieces sleep while the seek index comes in, and through a resume; block-by-block trace of header/index/seek reads in the playback log (P59).

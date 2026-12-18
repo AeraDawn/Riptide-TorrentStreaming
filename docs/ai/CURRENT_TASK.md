@@ -1,8 +1,15 @@
 # Current task
 
-Updated 2026-12-18 05:1x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
+Updated 2026-12-18 08:4x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 
-## Built 12-18 07:2x (P58, P59, P60), owner to test
+## Next: P61 + P62 (start-up / seek regression), from 12-18 self-test bisect
+Night open→playing: Beta 4 2.0 s, Beta 9 3.4 s, now 6.3 s. Seeks: Beta 4 6.0/4.0 s, Beta 9 and now ~7/6.5 s.
+- P61 (bigger): P60's ask-ahead starts at 1 MB because the rate is ~0 at start. Keep 8 MB while starting.
+- P62: P54 re-runs the seek kick-start; P50 wakes the next piece at TOP before the seek piece is in.
+Details in `TASKS.md`. Logs: Beta 4 1JuTsAU9bC, Beta 9 tf2H6bGfKu, now gFcevgkMMe (api.pastes.dev).
+Also: `IndexTrace` counts blocks the torrent already has ("0/128 never asked"); skip them.
+
+## Built 12-18 07:2x (P58, P59, P60), P60 confirmed
 - P58 slow-swarm card only after a 60 s stall: `PlayerController.checkSlowSwarm` (`slowStallSince`, `SLOW_CARD_AFTER_STALL_MS`).
 - P59 only the playing episode downloads until it's all in; block asks clamped to the file; header asleep while the index
   comes in (and through a resume); `IndexTrace` block trace in the playback log. Details in `TASKS.md` P59. High-risk
