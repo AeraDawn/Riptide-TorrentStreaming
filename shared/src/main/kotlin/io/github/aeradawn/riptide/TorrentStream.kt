@@ -255,6 +255,8 @@ class TorrentStream(
     private fun prioritizeTail() {
         if (!Settings.current.prioritizeEdges) return
         if (indexHidden && !indexFetching) return // held back until playing is steady
+        // P66: the index's place is known: its exact bytes are fetched, no whole pieces from the end.
+        if (indexRange != null) return
         // An MP4 whose index is being looked for, was found at the start, or is being fetched
         // byte by byte: nothing to fetch from the end as whole pieces.
         if (mp4Tail != Mp4Tail.PIECES) return
@@ -530,7 +532,9 @@ class TorrentStream(
                 // came in whole during a resume's kick-start and took ~46 MB of 60 from the seek piece
                 // (10.7 s stall, owner log 12-15 20:47).
                 val indexDone = indexRange != null && indexReady()
-                val keepTail = if (indexDone || (indexHidden && !indexFetching) || mp4Tail != Mp4Tail.PIECES) IntRange.EMPTY else max(firstPiece, lastPiece - 1)..lastPiece
+                // P66: nor once the index's place is known: only its own bytes are fetched (indexPieces below);
+                // the second-to-last piece came in whole, 18 MB for a 269 KB index (owner log 12-18 11:27).
+                val keepTail = if (indexDone || indexRange != null || (indexHidden && !indexFetching) || mp4Tail != Mp4Tail.PIECES) IntRange.EMPTY else max(firstPiece, lastPiece - 1)..lastPiece
                 // Pieces holding an index being fetched by exact bytes: wanted (libtorrent
                 // won't take block requests for a piece it isn't downloading), but at low
                 // priority, so libtorrent doesn't go after the rest of them first. Once the
@@ -887,7 +891,9 @@ class TorrentStream(
                         val pieceEnd = if (sp < 0) 0L else min(length, (sp + 1L) * pieceLength - fileOffset)
                         val readyTo = if (sp < 0) 0L else focusPos + readyAhead(focusPos, pieceEnd - focusPos)
                         if (readyTo > heldReadyTo) { heldReadyTo = readyTo; heldGrewAt = now }
-                        if (sp < 0 || readyTo >= pieceEnd || now - heldGrewAt > SEEK_HOLD_STUCK_MS) wakeHeld(true)
+                        // P66: also once 8 MB are in past the play position. Waiting for a 32 MB piece's end held the next
+                        // piece 13.9 s, then the player waited on it from nothing (9.2 s stall, owner log 12-18 11:27).
+                        if (sp < 0 || readyTo >= pieceEnd || readyTo - focusPos >= HOLD_WAKE_AHEAD || now - heldGrewAt > SEEK_HOLD_STUCK_MS) wakeHeld(true)
                     }
                 }
             }
@@ -1303,6 +1309,8 @@ class TorrentStream(
         private const val SLOW_SWARM_RATE = 1536L * 1024
         /** P65: the seek piece's followers are held (P45) only when pieces are at least this big. */
         private const val HOLD_MIN_PIECE = 4L * 1024 * 1024
+        /** P66: the held pieces wake once this much is in from the play position, even if the seek piece isn't all in. */
+        private const val HOLD_WAKE_AHEAD = KICK_ASK
         /** P62: readable bytes ahead of the player before the next held piece opens to exact asks. */
         private const val ASK_AHEAD_MIN = 1L * 1024 * 1024
         private const val BLOCK = 16L * 1024

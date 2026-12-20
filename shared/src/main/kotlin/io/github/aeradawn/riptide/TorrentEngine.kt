@@ -342,6 +342,8 @@ object TorrentEngine {
                             Transfers.completion(hash, th, st).let { (d, w) -> "progress=${"%.4f".format(if (w > 0) d.toDouble() / w else 0.0)} " } +
                             (if (hash == currentStream?.infoHash) "kick=${"%.4f".format(st.progress())} " else "") +
                             "down=${st.downloadRate()} up=${st.uploadRate()} peers=${st.numPeers()} seeds=${st.numSeeds()} connects=${call(st, "numConnections")} " +
+                            // P66: useful speed (payload only), and bytes that came twice (same block from two peers) or failed the hash check.
+                            "useful=${call(st, "downloadPayloadRate")} gotPayload=${call(st, "totalPayloadDownload")} dup=${call(st, "totalRedundantBytes")} failed=${call(st, "totalFailedBytes")} " +
                             "wanted=${st.totalWanted()} wantedDone=${st.totalWantedDone()} pieces=${st.numPieces()} error=${call(call(st, "errorCode"), "message")}")
                     }
                     currentStream?.let { log("HEARTBEAT", it.debugState()) }

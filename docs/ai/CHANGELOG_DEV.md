@@ -3,6 +3,7 @@
 What changed on Riptide-Beta, newest first. One line per change; Git has the detail.
 
 ## 2026-12-18
+- 4K resume: no whole tail pieces once the index's place is known, held pieces wake at 8 MB past the play position, heartbeat shows useful/dup/failed bytes (P66); fresh install is Galaxy (U13).
 - Fast path by default (owner rule): pump always asks 8 MB, rate-based only in a slow swarm (P64); seek hold only for pieces >= 4 MB (P65); seek focus starts at the player's piece (P63). Drive sync carries favourites, watch history, every watched episode and resume point, show settings, subtitle picks and pins (H7). Self-test metrics sheet + script.
 - Start-up back to full 8 MB asks until the first run-ahead is in (P61); seek kick-start no longer runs twice, next piece not asked before the seek piece reads (P62); trace skips blocks already here.
 - Docs: self-test bisect (Beta 4 / Beta 9 / Beta 2-12-18): P60 confirmed for seeks; new P61 (start-up slower since P60) and P62 (seeks slower since the Beta 9 batch), not yet fixed.

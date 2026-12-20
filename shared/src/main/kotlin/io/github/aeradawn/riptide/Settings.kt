@@ -614,8 +614,12 @@ object Settings {
             storageLimitGb = prefs.getInt("storage_limit_gb", d.storageLimitGb),
             autoPlayNext = prefs.getBoolean("auto_play_next", d.autoPlayNext),
             showDiagnostics = prefs.getBoolean("show_diagnostics", d.showDiagnostics),
-            themeMode = "DEFAULT", brightness = if (prefs.getBoolean("light_theme", false)) "LIGHT" else "DARK",
-        )
+        ).let { base ->
+            // Only a real old install keeps the old plain theme. A fresh install has none of these keys
+            // and gets the defaults (Galaxy); this used to force "DEFAULT" on every first run.
+            val old = listOf("light_theme", "dht", "port", "enc", "ul", "dl").any { prefs.contains(it) }
+            if (old) base.copy(themeMode = "DEFAULT", brightness = if (prefs.getBoolean("light_theme", false)) "LIGHT" else "DARK") else base
+        }
     }
 
     /**
