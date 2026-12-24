@@ -10,3 +10,4 @@ date,time,build,commit,log,film,result,peers,peer_KBps,peers_s,start_s,seek_s,tv
 2026-12-18,10:28,Beta 2-12-18-2026,0914315,m2uOacl6Ye,Charade (1963),PASS,9,200,1.5,8.5,6.5,5.3,,11.9,,2.0,6.8,3.3,2.2,3.4,tracker blocker off; still Beta 2 (P61/P62 not installed)
 2026-12-18,11:09,Beta 3-12-18-2026,4774007,Z3xTpAPavu,Night of the Living Dead (1968),PASS,8,0,0.0,10.0,8.5,5.1,4.5,8.9,8.5,3.1,6.0,3.7,3.0,6.5,first run of P61/P62
 2026-12-18,11:09,Beta 3-12-18-2026,4774007,Z3xTpAPavu,Charade (1963),PASS,8,49,0.5,12.5,9.0,5.3,,10.9,,1.4,9.9,1.9,5.6,5.5,first run of P61/P62
+2026-12-24,00:27,Beta 1-12-23-2026,7496294,racsiWklOK,Game of Thrones S2E1 (4K HDR TrueHD),PASS,29,0,4.5,5.5,7.5,14.3,25.8,15.1,12.0,,6.9,2.9,3.7,11.8,"first run of P66 (no tail pieces, dup/failed counters); find_s not in paste; 28.3 s stall in summary is the phone player idle during cast; dup about 12 percent of payload"

@@ -4,7 +4,8 @@
 ## Built 12-18: P66 + U13, owner to test
 Never compiled; CI checks it. P66 in `TorrentStream.kt` (`setFocus` keepTail, `prioritizeTail`, pump `wakeHeld`, `HOLD_WAKE_AHEAD`) and `TorrentEngine.kt` (heartbeat `useful/gotPayload/dup/failed`); U13 in `Settings.kt` `legacy()`. Details in `TASKS.md`.
 Owner to test: GoT 4K resume (log: no whole piece 9448-type tail piece, "pieces ... wanted again" well before the piece ends, no stall at the piece end); fresh install is Galaxy; read `dup=` / `useful=` in the next 4K log.
-Not yet done: self-test logs from a58e0c1 (add to `selftest-metrics.csv`), H7 two-device test.
+Self-test on this build (racsiWklOK, GoT S2E1 4K): all 17 PASS, row added to `selftest-metrics.csv`. Index fetched as exact 243 KB only, no whole tail piece; dup about 12% of payload (25% in the first 5 s), failed 0. The heartbeat `useful=` is only the payload rate (includes dups): rename it and add `gotPayload-dup` next build.
+Owner next: resume test (GoT S04E01 4K, resume from the middle, verbose log on) to prove the hold fix: look for "wanted again" well before the seek piece ends and no stall at its end. Not yet done: H7 two-device test.
 Updated 2026-12-18 08:4x. Branch `Riptide-Beta` = the 2026-12-09 kick-start build (see below). `main` = 1.7, build 128.
 
 ## Built 12-18 09:1x: P61 + P62 + trace fix, owner to test
